@@ -19,6 +19,7 @@ import { AuthTokens } from '@/lib/auth';
 import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
 import { notify } from '../context/notifier';
+import { TrustedPasskeyChainManager } from '@/lib/trusted-passkey-chain';
 
 const walletBackendUrl = config.BACKEND_URL;
 
@@ -125,11 +126,13 @@ export interface BackendApi {
 export type UseApiProps = {
 	isOnline: boolean;
 	authTokens: AuthTokens;
+	trustedPasskeyChain: TrustedPasskeyChainManager | null;
 }
 
 export function useApi({
 	isOnline: isOnlineProp = true,
 	authTokens,
+	trustedPasskeyChain,
 }: UseApiProps): BackendApi {
 	const isOnline = useMemo(() => isOnlineProp === null ? true : isOnlineProp, [isOnlineProp]);
 	const authServer = useAuthServerClient();
@@ -175,7 +178,12 @@ export function useApi({
 		clearStoredTenant(); // Clear tenant on logout
 		clearOIDCState('registration'); // Clear OIDC gate tokens on logout
 		clearOIDCState('login');
-	}, [authServer, authTokens, clearSessionStorage, removePrivateDataEtag, tenantId]);
+		try {
+			await trustedPasskeyChain?.reset();
+		} catch (e) {
+			logger.error('Failed to reset trusted passkey chain', e);
+		}
+	}, [authServer, authTokens, clearSessionStorage, removePrivateDataEtag, tenantId, trustedPasskeyChain]);
 
 	// Stable ref for clearSession to avoid stale closures in token refresh
 	const clearSessionRef = useRef<() => Promise<void>>(clearSession);
@@ -534,6 +542,7 @@ export function useApi({
 			// validates that the new session works end-to-end).
 			let userRecord: any;
 			let serializedPrivateData: Uint8Array;
+
 			if (isOnline) {
 				const finishResult = await authServer.loginFinish(
 					beginData.challengeId!,
@@ -569,6 +578,7 @@ export function useApi({
 					...userRecord,
 					userHandle: new Uint8Array(response.userHandle),
 				},
+				isOnline ? trustedPasskeyChain ?? undefined : undefined,
 			);
 			if (privateDataUpdate) {
 				const [newPrivateData, keystoreCommit] = privateDataUpdate;
@@ -672,9 +682,10 @@ export function useApi({
 				logger.debug("created", credential);
 
 				try {
-					const privateData = await keystore.initPrf(
+					const { privateData, trustedPasskeyChainStep } = await keystore.initPrf(
 						credential,
 						prfSalt,
+						trustedPasskeyChain,
 						promptForPrfRetry,
 						{ displayName: name, userHandle: beginData.createOptions.publicKey.user.id },
 					);
@@ -686,6 +697,7 @@ export function useApi({
 							credential,
 							name,
 							serializedPrivateData,
+							trustedPasskeyChainStep,
 							storedTenant,
 							oidcIdToken,
 						);
@@ -852,7 +864,7 @@ export function useApi({
  * Helper hook to create a set of request functions that automatically include
  * the appropriate authorization headers for the given token kind.
  */
-function useTokenRequest(
+export function useTokenRequest(
 	authTokens: AuthTokens,
 	tokenKind: keyof typeof AuthTokens.MANIFEST,
 	getPrivateDataEtag?: () => string,
@@ -953,5 +965,17 @@ function useTokenRequest(
 		}
 	}), [withTokenRejection, mutationHeaders]);
 
-	return useMemo(() => ({ get, post, del }), [get, post, del]);
+	const put = useCallback(async (
+		path: string,
+		body: Uint8Array,
+		headers: Record<string, string> = {},
+	): Promise<AxiosResponse> => withTokenRejection(async () => {
+		return axios.put(`${walletBackendUrl}${path}`, body, {
+			headers: { 'Content-Type': 'application/octet-stream', ...(await authHeaders(headers)) },
+			withCredentials: true,
+			transformResponse: transformTaggedResponse,
+		});
+	}), [withTokenRejection, authHeaders]);
+
+	return useMemo(() => ({ get, post, put, del }), [get, post, put, del]);
 }

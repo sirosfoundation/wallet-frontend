@@ -17,7 +17,7 @@ type KdfAead = { kdfId: number; aeadId: number }
 type KeyConfig = { keyId: number; kemId: number; publicKey: Uint8Array; pairs: KdfAead[] }
 
 export type HttpRequestParameters = {
-	method: "GET" | "POST",
+	method: "GET" | "POST" | "PUT",
 	url: string,
 	headers: Record<string, string>,
 	body?: string | object

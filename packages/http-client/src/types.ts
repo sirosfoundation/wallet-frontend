@@ -12,7 +12,7 @@ export type HttpClientRequestOptions = {
 };
 
 export type HttpTransportRequest = {
-	method: 'GET' | 'POST';
+	method: 'GET' | 'POST' | 'PUT';
 	url: string;
 	body?: string | object;
 	headers: Record<string, string>;

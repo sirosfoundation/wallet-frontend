@@ -15,7 +15,7 @@ export type HttpClientOptions = {
 	transport?: HttpTransport;
 	decorateHeaders?: (req: {
 		url: string;
-		method: 'GET' | 'POST';
+		method: 'GET' | 'POST' | 'PUT';
 	}) => Record<string, string>;
 	indexedDB?: IndexedDB;
 };
@@ -32,7 +32,7 @@ export class HttpClient {
 	#transport: HttpTransport;
 	#decorateHeaders?: (req: {
 		url: string;
-		method: 'GET' | 'POST';
+		method: 'GET' | 'POST' | 'PUT';
 	}) => Record<string, string>;
 	#indexedDB?: IndexedDB;
 	#inFlightRequests = new Map<string, Promise<HttpResponse>>();
@@ -76,8 +76,17 @@ export class HttpClient {
 		return this.#request('POST', url, body, headers, options);
 	}
 
+	public async put(
+		url: string,
+		body: string | object,
+		headers?: Record<string, string>,
+		options?: HttpClientRequestOptions,
+	): Promise<HttpResponse> {
+		return this.#request('PUT', url, body, headers, options);
+	}
+
 	async #request(
-		method: 'GET' | 'POST',
+		method: 'GET' | 'POST' | 'PUT',
 		url: string,
 		body?: string | object,
 		headers?: Record<string, string>,
@@ -129,7 +138,7 @@ export class HttpClient {
 	}
 
 	async #executeRequest(
-		method: 'GET' | 'POST',
+		method: 'GET' | 'POST' | 'PUT',
 		url: string,
 		body: string | object | undefined,
 		headers: Record<string, string> | undefined,

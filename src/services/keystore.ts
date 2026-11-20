@@ -17,6 +17,7 @@ import { COSEKeyToJWK } from "cose-kit";
 import { withHintsFromAllowCredentials } from "@/lib/utils/webauthn";
 import { addDeleteKeypairEvent, addNewKeypairEvent, CurrentSchema, foldState, SchemaV1, SchemaV2, SchemaV4 } from "./WalletStateSchema";
 import { logger } from "../logger";
+import { TrustedPasskeyChainManager } from "@/lib/trusted-passkey-chain";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateContainerV2 = SchemaV2.WalletStateContainer;
@@ -709,6 +710,7 @@ async function createPrfKey(
 	mainKeyInfo: EphemeralEncapsulationInfo,
 	mainKey: CryptoKey,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
+	trustedPasskeyChain?: TrustedPasskeyChainManager,
 ): Promise<WebauthnPrfEncryptionKeyInfoV2> {
 	const [prfOutput,] = await getPrfOutput(
 		credential,
@@ -720,6 +722,13 @@ async function createPrfKey(
 	const algorithm = { name: "AES-GCM", length: 256 };
 	const deriveKeyParams = { hkdfSalt, hkdfInfo, algorithm };
 	const prfKey = await derivePrfKey(prfOutput, deriveKeyParams);
+	if (trustedPasskeyChain) {
+		await trustedPasskeyChain.create(
+			new Uint8Array(credential.rawId),
+			prfSalt,
+			new Uint8Array(prfOutput),
+		);
+	}
 	const [prfKeypair, prfPrivateKey] = await generateWrappedEncapsulationKeypair(prfKey);
 	const keyInfo: WebauthnPrfEncryptionKeyInfoV2 = {
 		credentialId: new Uint8Array(credential.rawId),
@@ -735,12 +744,26 @@ export async function getPrfKey(
 	privateData: EncryptedContainer,
 	credential: PublicKeyCredential | null,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
+	trustedPasskeyChain?: TrustedPasskeyChainManager,
 ): Promise<[CryptoKey, WebauthnPrfEncryptionKeyInfo, PublicKeyCredential]> {
 	const [prfOutput, prfCredential] = await getPrfOutput(
 		credential,
 		makeAssertionPrfExtensionInputs(privateData.prfKeys),
 		promptForPrfRetry,
 	);
+
+	if (trustedPasskeyChain) {
+		// Trial: a chain failure must not block login.
+		try {
+			await trustedPasskeyChain.unlock(
+				new Uint8Array(prfCredential.rawId),
+				new Uint8Array(prfOutput),
+			);
+		} catch (e) {
+			logger.error("Failed to unlock trusted passkey chain", e);
+		}
+	}
+
 	const keyInfo = privateData.prfKeys.find(keyInfo => toBase64Url(keyInfo.credentialId) === prfCredential.id);
 	if (keyInfo === undefined) {
 		throw new Error("PRF key not found");
@@ -840,8 +863,9 @@ export async function unlockPrf(
 	privateData: EncryptedContainer,
 	credential: PublicKeyCredential,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
+	trustedPasskeyChain?: TrustedPasskeyChainManager,
 ): Promise<[UnlockSuccess, EncryptedContainer | null]> {
-	const [prfKey, keyInfo, prfCredential] = await getPrfKey(privateData, credential, promptForPrfRetry);
+	const [prfKey, keyInfo, prfCredential] = await getPrfKey(privateData, credential, promptForPrfRetry, trustedPasskeyChain);
 	const mainKey = isPrfKeyV2(keyInfo)
 		? await decapsulateKey(prfKey, privateData.mainKey, keyInfo, true, ["decrypt", "wrapKey", "unwrapKey"])
 		: await unwrapKey(prfKey, null, keyInfo.mainKey, true);
@@ -869,8 +893,9 @@ export async function init(
 export async function initPrf(
 	credential: PublicKeyCredential,
 	prfSalt: Uint8Array,
+	trustedPasskeyChain: TrustedPasskeyChainManager | null,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-): Promise<{ mainKey: CryptoKey, keyInfo: AsymmetricEncryptedContainerKeys }> {
+): Promise<{ mainKey: CryptoKey, keyInfo: AsymmetricEncryptedContainerKeys, trustedPasskeyChainStep: Uint8Array | undefined }> {
 	const mainKeyInfo = await createAsymmetricMainKey();
 	const keyInfo = await createPrfKey(
 		credential,
@@ -878,13 +903,16 @@ export async function initPrf(
 		mainKeyInfo.keyInfo,
 		mainKeyInfo.mainKey,
 		promptForPrfRetry,
+		trustedPasskeyChain ?? undefined,
 	);
+	const [trustedPasskeyChainStep] = trustedPasskeyChain ? await trustedPasskeyChain.steps() : [];
 	return {
 		mainKey: mainKeyInfo.mainKey,
 		keyInfo: {
 			mainKey: mainKeyInfo.keyInfo,
 			prfKeys: [keyInfo],
 		},
+		trustedPasskeyChainStep,
 	};
 }
 

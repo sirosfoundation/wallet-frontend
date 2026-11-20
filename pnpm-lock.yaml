@@ -48,6 +48,9 @@ importers:
       '@sirosfoundation/result':
         specifier: workspace:*
         version: link:packages/result
+      '@sirosfoundation/wallet-private-data':
+        specifier: link:../wallet-private-data/client/crates/web
+        version: link:../wallet-private-data/client/crates/web
       '@sirosfoundation/wcc-types':
         specifier: 0.1.0-beta.1
         version: 0.1.0-beta.1

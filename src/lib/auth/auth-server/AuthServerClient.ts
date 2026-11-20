@@ -135,6 +135,7 @@ export class AuthServerClient {
 		credential: PublicKeyCredential,
 		displayName: string,
 		privateData: unknown,
+		trustedPasskeyChainStep: Uint8Array | undefined,
 		tenantId: string,
 		oidcIdToken?: string,
 	): Promise<RegisterFinishResponse> {
@@ -154,6 +155,7 @@ export class AuthServerClient {
 				challengeId,
 				displayName,
 				privateData,
+				trustedPasskeyChainStep,
 				credential: {
 					type: credential.type,
 					id: credential.id,

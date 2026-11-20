@@ -53,6 +53,7 @@
     "uuid": "^14.0.2",
     "vite-plugin-pwa": "^1.3.0",
     "wallet-common": "workspace:*",
+    "@sirosfoundation/wallet-private-data": "link:../wallet-private-data/client/crates/web",
     "web-vitals": "^2.1.4",
     "workbox-core": "^7.4.1",
     "workbox-expiration": "^7.4.1",
