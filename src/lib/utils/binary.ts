@@ -1,4 +1,4 @@
-export function toU8(b: BufferSource): Uint8Array {
+export function toU8(b: BufferSource | Uint8Array): Uint8Array {
 	if (b instanceof ArrayBuffer) {
 		return new Uint8Array(b);
 	} else {
@@ -6,7 +6,7 @@ export function toU8(b: BufferSource): Uint8Array {
 	}
 }
 
-export function toBase64(binary: BufferSource): string {
+export function toBase64(binary: BufferSource | Uint8Array): string {
 	const uint8Array = toU8(binary);
 	const chunkSize = 0x8000; // 32KB
 	let result = '';
@@ -17,13 +17,17 @@ export function toBase64(binary: BufferSource): string {
 	return btoa(result);
 }
 
-export function toBase64Url(binary: BufferSource): string {
+export function toBase64Url(binary: BufferSource | Uint8Array): string {
 	return toBase64(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 
-export function byteArrayEquals(a: BufferSource, b: BufferSource): boolean {
+export function byteArrayEquals(
+	a: BufferSource | Uint8Array,
+	b: BufferSource | Uint8Array,
+): boolean {
 	return toBase64(a) === toBase64(b);
 }
+
 
 function base64pad(s: string): string {
 	const m = s.length % 4;
