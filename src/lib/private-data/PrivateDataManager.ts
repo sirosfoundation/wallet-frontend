@@ -1,3 +1,4 @@
+import { logger } from '@/logger';
 import { WorkerError } from './resources';
 import {
 	WorkerMessage,
@@ -8,22 +9,56 @@ import {
 import Worker from './worker?worker';
 
 export class PrivateDataManager {
-	#nextId = 0;
+	#nextId: number = 0;
 	#pending = new Map();
-	#worker = new Worker();
+	#worker: Worker;
 
 	constructor() {
-		this.#worker.onmessage = (event) => {
-			const { id, result, error } = event.data;
+		this.#newWorker();
+	}
 
-			const pending = this.#pending.get(id);
-			if (!pending) return;
+	#newWorker() {
+		this.#worker = new Worker();
+		this.#worker.onerror = (e) =>
+			this.#restartWorker(new WorkerError('unknown', e.message));
+		this.#worker.onmessage = this.#workerOnMessage.bind(this);
+	}
 
-			this.#pending.delete(id);
+	#workerOnMessage(event) {
+		const { id, result, error } = event.data;
 
-			if (error) pending.reject(new WorkerError(error.code, error.message));
-			else pending.resolve(result);
-		};
+		if (error) {
+			const workerError = new WorkerError(error.code, error.message);
+			if (
+				workerError.code === 'wasm_panic' ||
+				workerError.code === 'wasm_init_failed'
+			) {
+				this.#restartWorker(error);
+				return;
+			}
+		}
+
+		const pending = this.#pending.get(id);
+		if (!pending) return;
+
+		this.#pending.delete(id);
+
+		if (error) {
+			pending.reject(new WorkerError(error.code, error.message));
+			return;
+		}
+
+		pending.resolve(result);
+	}
+
+	#restartWorker(error: WorkerError) {
+		logger.error('PrivateDataManager: worker poisoned, restarting');
+		this.#pending.forEach(({ reject }) => reject(error));
+		this.#pending.clear();
+		this.#worker.terminate();
+		this.#newWorker();
+
+		// Emit crash event?
 	}
 
 	/**
@@ -157,10 +192,7 @@ export class PrivateDataManager {
 	 * @param wrappedKey the wrapped key
 	 */
 	public async unwrapKey(wrappedKeys: WrappedKeys) {
-		return await this.#messageWorker({
-			action: 'unwrap_key',
-			wrappedKeys,
-		});
+		return await this.#messageWorker({ action: 'unwrap_key', wrappedKeys });
 	}
 
 	/**

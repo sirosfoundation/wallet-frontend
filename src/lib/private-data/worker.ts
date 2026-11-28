@@ -19,6 +19,8 @@ import { WorkerError } from './resources';
 // Worker state
 // =============================================================================
 
+let poisoned: boolean = false;
+
 let chain: TrustedPasskeyChain | null = null;
 let currentCredentialId: Uint8Array | null = null;
 let sessionKeys: SessionKeys | null = null;
@@ -52,11 +54,15 @@ const HANDLER_MAP: WorkerHandlerMap = {
 
 globalThis.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
 	try {
+		if (poisoned) throw new WorkerError('wasm_panic', 'Worker poisoned');
+
 		await ready;
 
 		const result = await handlerDispatch(data);
 		globalThis.postMessage({ id: data.id, result });
 	} catch (err) {
+		if (err instanceof WebAssembly.RuntimeError) poisoned = true;
+
 		const error: SerializedWorkerError = {
 			code: errorCode(err),
 			message: err instanceof Error ? err.message : String(err),
