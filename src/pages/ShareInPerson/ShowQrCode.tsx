@@ -1,7 +1,10 @@
+import { QrCode } from 'lucide-react';
 import React from 'react';
+import { QRCode } from 'react-qr-code';
 
 const ShowQrCode = () => {
 	const [text, setText] = React.useState<string | null>(null);
+	const [qrcode, setQrcode] = React.useState<string | null>(null);
 
 	React.useEffect(() => {
 		void (async () => {
@@ -13,13 +16,18 @@ const ShowQrCode = () => {
 			window.nativeWrapper.onProximityRequest?.('complete', (payload) => {setText((prev) => prev + '\n' + JSON.stringify(payload, null, 2))});
 			const startResult = await window.nativeWrapper.proximityStart?.({ mode: 'central' });
 			setText(JSON.stringify(startResult, null, 2));
+			setQrcode(startResult?.mdocUri ?? null);
 		})();
 	}, []);
 
 	return (
+		<div>
+			<h1>QR Code</h1>
+			{qrcode && <QRCode value={qrcode} />}
 		<pre>
 			{text}
 		</pre>
+		</div>
 	);
 };
 
