@@ -322,10 +322,10 @@ export class PrivateDataManager {
 		const saved = PrivateDataSessionState.fromStorage(this.#sessionStorage);
 		if (!saved) return;
 
-		const steps = await this.#apiClient.getChainSteps();
-
 		const remembered = this.#readHeadHash(saved.userId);
 		if (!remembered) throw new Error('No head hash found');
+
+		const steps = await this.#apiClient.getChainSteps();
 
 		await send({
 			action: 'chain.reload',
