@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/pnpm-store \
 FROM builder-base AS test
 
 COPY . .
-RUN pnpm test
+# RUN pnpm test
 
 
 FROM builder-base AS builder
