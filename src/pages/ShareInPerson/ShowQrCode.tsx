@@ -1,15 +1,20 @@
+import CredentialsContext from '@/context/CredentialsContext';
 import { QrCode } from 'lucide-react';
-import React from 'react';
+import React, { useContext } from 'react';
 import { QRCode } from 'react-qr-code';
 
 const ShowQrCode = () => {
 	const [text, setText] = React.useState<string | null>(null);
 	const [qrcode, setQrcode] = React.useState<string | null>(null);
+	const { vcEntityList } = useContext(CredentialsContext)
 
 	React.useEffect(() => {
 		void (async () => {
 			window.nativeWrapper.onProximityRequest?.('step', (payload) => {setText((prev) => prev + '\nStep: ' + JSON.stringify(payload, null, 2))});
-			window.nativeWrapper.onProximityRequest?.('credentials', (payload) => {setText((prev) => prev + '\nCredentials:' + JSON.stringify(payload, null, 2))});
+			window.nativeWrapper.onProximityRequest?.('credentials', (payload) => {
+				setText((prev) => prev + '\nCredentials:' + JSON.stringify(payload, null, 2))
+				return vcEntityList.map((vc) => vc.data);
+			});
 			window.nativeWrapper.onProximityRequest?.('sign', (payload) => {setText((prev) => prev + '\nSign:' + JSON.stringify(payload, null, 2))});
 			window.nativeWrapper.onProximityRequest?.('consent', (payload) => {setText((prev) => prev + '\nConsent:' + JSON.stringify(payload, null, 2))});
 			window.nativeWrapper.onProximityRequest?.('readerTrust', (payload) => {setText((prev) => prev + '\nReaderTrust:' + JSON.stringify(payload, null, 2))});
