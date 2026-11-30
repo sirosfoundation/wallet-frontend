@@ -87,10 +87,7 @@ export class PrivateDataManager {
 	}
 
 	public async resume() {
-		// he page-reload path.
-		// Internally it's the same function as the crash restore,
-		// called through the normal send.
-		// So there's one code path, and WorkerClient still doesn't need a public method.
+		await this.#restoreWorker(this.#worker.send.bind(this.#worker));
 	}
 
 	public async lock() {

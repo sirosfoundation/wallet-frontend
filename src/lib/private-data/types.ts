@@ -70,10 +70,7 @@ export type WorkerMessage = {
 /**
  * Responses from the TPC worker, corresponding to {@link WorkerMessage}
  */
-export type WorkerResponse = {
-	id: number;
-	error?: SerializedWorkerError;
-} & (
+export type WorkerResponse = (
 	| {
 		action: 'ping',
 		result: true,
