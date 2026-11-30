@@ -5,14 +5,18 @@ import { ScanQrIcon } from '@/components/Shared/CustomIcons';
 import { logger } from '@/logger';
 import { H1 } from '@/components/Shared/Heading';
 import OptionCard from '@/components/Shared/OptionCard';
+import { useTenant } from '@/context/TenantContext';
+import { useNavigate } from 'react-router';
 
 type ShareMethod = 'tap' | 'showQr' | 'scanQr';
 
 const ShareInPerson = () => {
 	const { t } = useTranslation();
+	const { buildPath } = useTenant();
+	const navigate = useNavigate();
 
 	const handleTap = () => logger.debug('[ShareInPerson] tap selected');
-	const handleShowQr = () => logger.debug('[ShareInPerson] show QR selected');
+	const handleShowQr = () => void navigate(buildPath('show-qr'));
 	const handleScanQr = () => logger.debug('[ShareInPerson] scan QR selected');
 
 	const options: Array<{ key: ShareMethod; icon: React.ComponentType<{ size?: number; className?: string }>; onClick: () => void }> = [

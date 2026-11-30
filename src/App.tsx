@@ -11,6 +11,7 @@ import CredentialDetails from './pages/Home/CredentialDetails';
 import { TenantProvider } from './context/TenantContext';
 import { isMultiTenant } from './lib/tenant';
 import { HocProvider } from './HocProvider';
+import ShowQrCode from './pages/ShareInPerson/ShowQrCode';
 
 const lazyWithDelay = (importFunction, delay = 1000) => {
 	return React.lazy(() =>
@@ -118,6 +119,7 @@ function App() {
 							<Route path="add/digital-id" element={<ScanPhysicalID />} />
 							<Route path="share" element={<ShareCredentials />} />
 							<Route path="share/in-person" element={<ShareInPerson />} />
+							<Route path="show-qr" element={<ShowQrCode />} />
 							<Route path="verification/result" element={<VerificationResult />} />
 						</Route>
 						{/**
