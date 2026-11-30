@@ -4,6 +4,7 @@ import type {
 	HttpClientRequestOptions,
 } from '@sirosfoundation/http-client';
 import { joinUrl } from '@/lib/utils/url';
+import { fromBase64 } from '../utils';
 
 export type PrivateDataApiClientOptions = {
 	httpClient: HttpClient;
@@ -19,7 +20,12 @@ export class PrivateDataApiClient {
 		this.#getAuthToken = getAuthToken;
 	}
 
-	public async
+	public async getChainSteps(): Promise<Uint8Array[]> {
+		const { data } = await this.#request('get', '/chain');
+		if (!data || !Array.isArray(data)) throw new Error('Invalid chain steps');
+
+		return data.map(fromBase64);
+	}
 
 	public async uploadPermit(permit: Uint8Array): Promise<void> {
 		await this.#request('put', '/permits', permit);

@@ -8,11 +8,9 @@ import {
 	WorkerClient,
 } from '../utils';
 import { HEAD_HASH_KEY } from './resources';
-import { HttpClient } from '@sirosfoundation/http-client';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 
 export type PrivateDataManagerOptions = {
-	userId: string;
 	sessionStorage: Storage;
 	localStorage: Storage;
 	apiClient: PrivateDataApiClient;
@@ -21,13 +19,11 @@ export type PrivateDataManagerOptions = {
 export class PrivateDataManager {
 	#localStorage: Storage;
 	#sessionStorage: Storage;
-	#userId: string;
 	#sessionState: PrivateDataSessionState | null = null;
 	#apiClient: PrivateDataApiClient;
 	#worker: WorkerClient<WorkerMessage, WorkerResponse>;
 
-	constructor({ userId, localStorage, sessionStorage, apiClient }: PrivateDataManagerOptions) {
-		this.#userId = userId;
+	constructor({ localStorage, sessionStorage, apiClient }: PrivateDataManagerOptions) {
 		this.#localStorage = localStorage;
 		this.#sessionStorage = sessionStorage;
 		this.#apiClient = apiClient;
@@ -38,10 +34,6 @@ export class PrivateDataManager {
 			isFatal: (e) => e.code === 'wasm_panic' || e.code === 'wasm_init_failed',
 			restore: this.#restoreWorker.bind(this),
 		});
-	}
-
-	public setUserId(userId: string) {
-		this.#userId = userId;
 	}
 
 	/**
@@ -56,7 +48,8 @@ export class PrivateDataManager {
 		prfInput: Uint8Array,
 		prfOutput: Uint8Array,
 	): Promise<{ firstStep: Uint8Array, activate: ActivateCreated; }> {
-		// create the chain
+		await this.#worker.send({ action: 'reset' });
+
 		const chain = await this.#worker.send({
 			action: 'chain.create',
 			credentialId,
@@ -67,24 +60,7 @@ export class PrivateDataManager {
 		if (!chain.firstStep) throw new Error('No first step');
 
 		const activate: ActivateCreated = async (userId) => {
-			const session = await this.#worker.send({
-				action: 'session.create',
-				credentialId,
-				validForSecs: 60 * 60 * 24
-			});
-
-			const sessionState = new PrivateDataSessionState(
-				userId,
-				credentialId,
-				session.keys,
-				session.permit,
-			);
-
-			await this.#apiClient.uploadPermit(session.permit);
-
-			this.#writeHeadHash(userId, chain.headHash);
-			sessionState.write(this.#sessionStorage);
-			this.#sessionState = sessionState;
+			await this.#startSession(userId, credentialId, chain.headHash);
 		};
 
 		return { firstStep: chain.firstStep, activate };
@@ -95,11 +71,19 @@ export class PrivateDataManager {
 		credentialId: Uint8Array,
 		prfOutput: Uint8Array,
 	) {
-		// fetch the steps,
-		// load with the saved head hash
-		// create the session
-		// upload the permit
-		// save the state
+		await this.#worker.send({ action: 'reset' });
+
+		const steps = await this.#apiClient.getChainSteps();
+
+		const chain = await this.#worker.send({
+			action: 'chain.load',
+			credentialId,
+			steps,
+			prfOutput,
+			remembered: this.#readHeadHash(userId) ?? undefined,
+		})
+
+		await this.#startSession(userId, credentialId, chain.headHash);
 	}
 
 	public async resume() {
@@ -309,17 +293,42 @@ export class PrivateDataManager {
 	// 	return result;
 	// }
 
+	async #startSession(
+		userId: string,
+		credentialId: Uint8Array,
+		headHash: Uint8Array,
+	) {
+		const session = await this.#worker.send({
+			action: 'session.create',
+			credentialId,
+			validForSecs: 60 * 60 * 24,
+		});
+
+		const sessionState = new PrivateDataSessionState(
+			userId,
+			credentialId,
+			session.keys,
+			session.permit,
+		);
+
+		await this.#apiClient.uploadPermit(session.permit);
+
+		this.#writeHeadHash(userId, headHash);
+		sessionState.write(this.#sessionStorage);
+		this.#sessionState = sessionState;
+	}
+
 	async #restoreWorker(send: SendToWorker<WorkerMessage, WorkerResponse>) {
 
-		const saved = this.#getSessionState();
+		const saved = PrivateDataSessionState.fromStorage(this.#sessionStorage);
 		if (!saved) return;
 
-		const steps = await this.#getChainSteps();
+		const steps = await this.#apiClient.getChainSteps();
 		await send({
 			action: 'chain.reload',
 			steps,
 			credentialId: saved.credentialId,
-			remembered: saved.headHash,
+			remembered: this.#readHeadHash(saved.userId),
 		});
 		await send({
 			action: 'session.restore_keys',
@@ -328,9 +337,9 @@ export class PrivateDataManager {
 		});
 	}
 
-	#readHeadHash(userId: string): Uint8Array | null {
+	#readHeadHash(userId: string): Uint8Array | undefined {
 		const value = this.#localStorage.getItem(`${HEAD_HASH_KEY}:${userId}`);
-		return value === null ? null : fromBase64Url(value);
+		return value === null ? undefined : fromBase64Url(value);
 	}
 
 	#writeHeadHash(userId: string, headHash: Uint8Array): void {
