@@ -31,7 +31,11 @@ export class PrivateDataApiClient {
 		await this.#request('put', '/permits', permit);
 	}
 
-	async #request(method: 'get' | 'post' | 'put', path: string, body?: any) {
+	public async deletePermit(hash: string) {
+		await this.#request('delete', `/permits/${hash}`);
+	}
+
+	async #request(method: 'get' | 'post' | 'put' | 'delete', path: string, body?: any) {
 		const fullUrl = joinUrl(BACKEND_URL, '/user/session/private-data/', path);
 		const token = await this.#getAuthToken();
 		const headers = {
@@ -49,6 +53,8 @@ export class PrivateDataApiClient {
 					return await this.#httpClient.post(fullUrl, body, headers, options);
 				case 'put':
 					return await this.#httpClient.put(fullUrl, body, headers, options);
+				case 'delete':
+					return await this.#httpClient.delete(fullUrl, headers, options);
 			}
 		})();
 

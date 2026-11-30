@@ -218,7 +218,11 @@ async function sessionCreateHandler({
 	sessionKeys = await SessionKeys.generate();
 	sessionPermit = await SessionPermit.create(chain, sessionKeys, validForSecs);
 
-	return { keys: sessionKeys.toBytes(), permit: sessionPermit.toBytes() };
+	return {
+		keys: sessionKeys.toBytes(),
+		permit: sessionPermit.toBytes(),
+		permitHash: sessionPermit.hash(),
+	};
 }
 
 async function sessionRestoreKeysHandler({

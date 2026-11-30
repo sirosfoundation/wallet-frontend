@@ -9,6 +9,7 @@ export const SessionStateSchema = z.object({
 	credentialId: z.instanceof(Uint8Array),
 	keys: z.instanceof(Uint8Array),
 	permit: z.instanceof(Uint8Array),
+	permitHash: z.instanceof(Uint8Array)
 });
 
 export class WorkerError extends Error {

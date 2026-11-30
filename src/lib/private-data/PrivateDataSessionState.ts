@@ -8,6 +8,7 @@ export class PrivateDataSessionState {
 		readonly credentialId: Uint8Array,
 		readonly keys: Uint8Array,
 		readonly permit: Uint8Array,
+		readonly permitHash: Uint8Array,
 	) {}
 
 	public static fromStorage(storage: Storage) {
@@ -22,6 +23,7 @@ export class PrivateDataSessionState {
 				parsed.credentialId,
 				parsed.keys,
 				parsed.permit,
+				parsed.permitHash,
 			);
 		} catch {
 			logger.warn('Failed to parse session state');
@@ -37,6 +39,7 @@ export class PrivateDataSessionState {
 				credentialId: this.credentialId,
 				keys: this.keys,
 				permit: this.permit,
+				permitHash: this.permitHash,
 			}),
 		);
 	}

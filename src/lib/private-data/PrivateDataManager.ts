@@ -1,14 +1,20 @@
-import { WorkerMessage, WrappedKeys, WorkerResponse, ActivateCreated } from './types';
+import {
+	WorkerMessage,
+	WorkerResponse,
+	ActivateCreated,
+} from './types';
 import { PrivateDataSessionState } from './PrivateDataSessionState';
 import Worker from './worker?worker';
 import {
 	fromBase64Url,
 	SendToWorker,
 	toBase64Url,
+	toHex,
 	WorkerClient,
 } from '../utils';
 import { HEAD_HASH_KEY } from './resources';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
+import { logger } from '@/logger';
 
 export type PrivateDataManagerOptions = {
 	sessionStorage: Storage;
@@ -23,7 +29,11 @@ export class PrivateDataManager {
 	#apiClient: PrivateDataApiClient;
 	#worker: WorkerClient<WorkerMessage, WorkerResponse>;
 
-	constructor({ localStorage, sessionStorage, apiClient }: PrivateDataManagerOptions) {
+	constructor({
+		localStorage,
+		sessionStorage,
+		apiClient,
+	}: PrivateDataManagerOptions) {
 		this.#localStorage = localStorage;
 		this.#sessionStorage = sessionStorage;
 		this.#apiClient = apiClient;
@@ -47,7 +57,7 @@ export class PrivateDataManager {
 		credentialId: Uint8Array,
 		prfInput: Uint8Array,
 		prfOutput: Uint8Array,
-	): Promise<{ firstStep: Uint8Array, activate: ActivateCreated; }> {
+	): Promise<{ firstStep: Uint8Array; activate: ActivateCreated }> {
 		await this.#worker.send({ action: 'reset' });
 
 		const chain = await this.#worker.send({
@@ -81,7 +91,7 @@ export class PrivateDataManager {
 			steps,
 			prfOutput,
 			remembered: this.#readHeadHash(userId),
-		})
+		});
 
 		await this.#startSession(userId, credentialId, chain.headHash);
 	}
@@ -91,15 +101,27 @@ export class PrivateDataManager {
 	}
 
 	public async lock() {
-		// reset the worker
-		// clear session and head hash
-		// delete permit on backend
+		const permitHash = this.#sessionState?.permitHash; // hash this
+		try {
+			await this.#worker.send({ action: 'reset' });
+		} finally {
+			this.#sessionState = null;
+			PrivateDataSessionState.clear(this.#sessionStorage);
+		}
+
+		if (permitHash) {
+			try {
+				await this.#apiClient.deletePermit(toHex(permitHash));
+			} catch (e) {
+				logger.warn('Failed to delete permit', e);
+			}
+		}
 	}
 
 	public async read(container) {}
 	public async write(container) {}
-	public async addPasskey(...) {}
-	public async removePasskey(...) {}
+	public async addPasskey() {}
+	public async removePasskey() {}
 
 	public async passkeysForPrompt() {}
 
@@ -306,6 +328,7 @@ export class PrivateDataManager {
 			credentialId,
 			session.keys,
 			session.permit,
+			session.permitHash,
 		);
 
 		await this.#apiClient.uploadPermit(session.permit);

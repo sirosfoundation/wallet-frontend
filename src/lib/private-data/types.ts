@@ -96,6 +96,7 @@ export type WorkerResponse = (
 		result: {
 			keys: Uint8Array,
 			permit: Uint8Array,
+			permitHash: Uint8Array,
 		},
 	}
 	| {
