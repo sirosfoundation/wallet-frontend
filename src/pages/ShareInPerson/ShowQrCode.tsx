@@ -1,5 +1,4 @@
 import CredentialsContext from '@/context/CredentialsContext';
-import { QrCode } from 'lucide-react';
 import React, { useContext } from 'react';
 import { QRCode } from 'react-qr-code';
 
@@ -13,7 +12,7 @@ const ShowQrCode = () => {
 			window.nativeWrapper.onProximityRequest?.('step', (payload) => {setText((prev) => prev + '\nStep: ' + JSON.stringify(payload, null, 2))});
 			window.nativeWrapper.onProximityRequest?.('credentials', (payload) => {
 				setText((prev) => prev + '\nCredentials:' + JSON.stringify(payload, null, 2))
-				return vcEntityList.map((vc) => vc);
+				return vcEntityList.map((vc) => ({id: vc.credentialId, raw: vc.data, batch_id: vc.batchId, instance_id: vc.instanceId}));
 			});
 			window.nativeWrapper.onProximityRequest?.('sign', (payload) => {setText((prev) => prev + '\nSign:' + JSON.stringify(payload, null, 2))});
 			window.nativeWrapper.onProximityRequest?.('consent', (payload) => {setText((prev) => prev + '\nConsent:' + JSON.stringify(payload, null, 2))});
