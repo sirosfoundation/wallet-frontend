@@ -80,7 +80,7 @@ export class PrivateDataManager {
 			credentialId,
 			steps,
 			prfOutput,
-			remembered: this.#readHeadHash(userId) ?? undefined,
+			remembered: this.#readHeadHash(userId),
 		})
 
 		await this.#startSession(userId, credentialId, chain.headHash);
@@ -319,16 +319,19 @@ export class PrivateDataManager {
 	}
 
 	async #restoreWorker(send: SendToWorker<WorkerMessage, WorkerResponse>) {
-
 		const saved = PrivateDataSessionState.fromStorage(this.#sessionStorage);
 		if (!saved) return;
 
 		const steps = await this.#apiClient.getChainSteps();
+
+		const remembered = this.#readHeadHash(saved.userId);
+		if (!remembered) throw new Error('No head hash found');
+
 		await send({
 			action: 'chain.reload',
 			steps,
 			credentialId: saved.credentialId,
-			remembered: this.#readHeadHash(saved.userId),
+			remembered,
 		});
 		await send({
 			action: 'session.restore_keys',
