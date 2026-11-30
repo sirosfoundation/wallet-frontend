@@ -34,6 +34,7 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'session.create',
+		credentialId: Uint8Array,
 		validForSecs: number,
 	}
 	| {
@@ -136,6 +137,7 @@ export type WorkerResponse = {
 export type ChainInfo = {
 	headHash: Uint8Array,
 	trustedPasskeys: TrustedPasskey[],
+	firstStep?: Uint8Array,
 }
 
 export type TrustedPasskey = {
@@ -201,9 +203,23 @@ export type WorkerHandlerMap = {
 	) => Promise<WorkerResultOf<A>>;
 };
 
+/**
+ * Puts the session back into a fresh worker after a crash, the same way a
+ * page reload does.
+ */
+export type RestoreWorker = (send: SendToWorker) => Promise<void>;
+
+/**
+ * Sends a message straight to the worker, without waiting for a restore.
+ */
+export type SendToWorker = <A extends WorkerMessage['action']>(
+	message: WorkerMessageOf<A>,
+) => Promise<WorkerResultOf<A>>;
+
 export type WorkerErrorCode =
 	| WalletPrivateDataErrorCode
 	| 'no_chain'
+	| 'chain_mismatch'
 	| 'chain_exists'
 	| 'no_session'
 	| 'no_matching_key'
@@ -219,3 +235,5 @@ export type SerializedWorkerError = {
 	code: WorkerErrorCode,
 	message: string,
 }
+
+export type ActivateCreated = (userId: string) => Promise<void>

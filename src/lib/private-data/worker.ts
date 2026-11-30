@@ -113,6 +113,8 @@ async function chainCreateHandler({
 	chain = await TrustedPasskeyChain.create(credentialId, prfInput, prfOutput);
 	currentCredentialId = credentialId;
 
+  const firstStep = chain.steps()[0];
+
 	const headHash = chain.headHash();
 
 	const trustedPasskeys = chain.trustedPasskeys().map((tp) => {
@@ -125,7 +127,7 @@ async function chainCreateHandler({
 		return plain;
 	});
 
-	return { headHash, trustedPasskeys };
+	return { headHash, firstStep, trustedPasskeys };
 }
 
 async function chainLoadHandler({
@@ -198,11 +200,15 @@ async function chainUnverifiedPasskeysHandler({
 }
 
 async function sessionCreateHandler({
+	credentialId,
 	validForSecs,
 }: WorkerMessageOf<'session.create'>): Promise<
 	WorkerResultOf<'session.create'>
 > {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
+	if (!currentCredentialId || !byteArrayEquals(currentCredentialId, credentialId)) {
+		throw new WorkerError('chain_mismatch', 'Chain belongs to another passkey');
+	}
 
 	sessionKeys?.free();
 	sessionKeys = null;
