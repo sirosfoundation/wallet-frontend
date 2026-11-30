@@ -1,8 +1,14 @@
 import z from 'zod';
 import { WorkerErrorCode } from './types';
 
-export const HEAD_HASH_KEY = 'head_hash_v1';
-export const SESSION_STATE_KEY = 'session_state_v1';
+
+const KEY_PREFIX = 'private_data';
+
+export const HEAD_HASH_KEY = `${KEY_PREFIX}_head_hash_v1`;
+export const headHashKey = (userId: string) => `${HEAD_HASH_KEY}:${userId}`;
+export const SESSION_STATE_KEY = `${KEY_PREFIX}_session_state_v1`;
+export const USER_PASSKEYS_KEY = `${KEY_PREFIX}_user_passkeys_v1`;
+export const userPasskeysKey = (userId: string) => `${USER_PASSKEYS_KEY}:${userId}`;
 
 export const SessionStateSchema = z.object({
 	userId: z.string(),

@@ -12,7 +12,7 @@ import {
 	toHex,
 	WorkerClient,
 } from '../utils';
-import { HEAD_HASH_KEY } from './resources';
+import { headHashKey, userPasskeysKey } from './resources';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
 
@@ -360,14 +360,23 @@ export class PrivateDataManager {
 		});
 	}
 
+	#readUserPasskeys(userId: string): Uint8Array | undefined {
+		const value = this.#localStorage.getItem(userPasskeysKey(userId));
+		return value === null ? undefined : fromBase64Url(value);
+	}
+
+	#writeUserPasskeys(userId: string, keys: Uint8Array) {
+		this.#localStorage.setItem(userPasskeysKey(userId), toBase64Url(keys));
+	}
+
 	#readHeadHash(userId: string): Uint8Array | undefined {
-		const value = this.#localStorage.getItem(`${HEAD_HASH_KEY}:${userId}`);
+		const value = this.#localStorage.getItem(headHashKey(userId));
 		return value === null ? undefined : fromBase64Url(value);
 	}
 
 	#writeHeadHash(userId: string, headHash: Uint8Array): void {
 		this.#localStorage.setItem(
-			`${HEAD_HASH_KEY}:${userId}`,
+			headHashKey(userId),
 			toBase64Url(headHash),
 		);
 	}
