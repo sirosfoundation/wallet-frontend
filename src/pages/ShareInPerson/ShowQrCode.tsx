@@ -13,7 +13,7 @@ const ShowQrCode = () => {
 			window.nativeWrapper.onProximityRequest?.('step', (payload) => {setText((prev) => prev + '\nStep: ' + JSON.stringify(payload, null, 2))});
 			window.nativeWrapper.onProximityRequest?.('credentials', (payload) => {
 				setText((prev) => prev + '\nCredentials:' + JSON.stringify(payload, null, 2))
-				return vcEntityList.map((vc) => vc.data);
+				return vcEntityList.map((vc) => vc);
 			});
 			window.nativeWrapper.onProximityRequest?.('sign', (payload) => {setText((prev) => prev + '\nSign:' + JSON.stringify(payload, null, 2))});
 			window.nativeWrapper.onProximityRequest?.('consent', (payload) => {setText((prev) => prev + '\nConsent:' + JSON.stringify(payload, null, 2))});
@@ -27,7 +27,9 @@ const ShowQrCode = () => {
 
 	return (
 		<div>
-			<h1>QR Code</h1>
+			<h1>
+				QR Code
+			</h1>
 			{qrcode && <QRCode value={qrcode} />}
 		<pre>
 			{text}
