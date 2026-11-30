@@ -28,6 +28,11 @@ export function byteArrayEquals(
 	return toBase64(a) === toBase64(b);
 }
 
+export function toHex(u8?: Uint8Array | null) {
+	return u8
+		? [...u8].map(b => b.toString(16).padStart(2, '0')).join('')
+		: '';
+}
 
 function base64pad(s: string): string {
 	const m = s.length % 4;

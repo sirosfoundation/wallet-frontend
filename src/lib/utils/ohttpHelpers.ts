@@ -3,6 +3,7 @@ import { DhkemX25519HkdfSha256 } from '@hpke/dhkem-x25519'
 import axios from 'axios'
 import { decodeKnownLengthResponse, encodeKnownLengthRequest, headersFromObject } from './bhttp';
 import { logger } from '@/logger';
+import { toHex } from './binary';
 
 export type HpkeConfig = {
 	keyId: number;
@@ -22,8 +23,6 @@ export type HttpRequestParameters = {
 	headers: Record<string, string>,
 	body?: string | object
 }
-
-export const toHex = (u8?: Uint8Array | null) => u8 ? [...u8].map(b => b.toString(16).padStart(2, '0')).join('') : ''
 
 export const toArrayBuffer = (u8: Uint8Array) => {
 	if (
