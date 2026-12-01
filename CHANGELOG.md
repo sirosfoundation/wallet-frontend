@@ -1,5 +1,11 @@
 # wallet-frontend
 
+## 0.8.1
+
+### Patch Changes
+
+- Add new error messages for VCI flow, and make sure it returns the proper error type by [@smncd](https://github.com/smncd) in [#492](https://github.com/sirosfoundation/wallet-frontend/pull/492)
+
 ## 0.8.0
 
 ### Minor Changes
