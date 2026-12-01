@@ -126,14 +126,15 @@ async function chainLoadHandler({
 	prfOutput,
 	remembered,
 }: WorkerMessageOf<'chain.load'>): Promise<WorkerResultOf<'chain.load'>> {
-	if (chain) throw new WorkerError('chain_exists', 'Chain exists');
-
-	chain = await TrustedPasskeyChain.load(
+	const loaded = await TrustedPasskeyChain.load(
 		steps,
 		credentialId,
 		prfOutput,
 		remembered,
 	);
+	chain?.free();
+	chain = loaded;
+
 	currentCredentialId = credentialId;
 
 	return chainInfo(chain);
@@ -396,6 +397,8 @@ async function resetHandler(
 // =============================================================================
 
 function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
+	const [firstStep] = chain.steps();
+
 	return {
 		headHash: chain.headHash(),
 		trustedPasskeys: chain.trustedPasskeys().map((tp) => {
@@ -407,6 +410,6 @@ function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
 			tp.free();
 			return plain;
 		}),
-		firstStep: chain.steps().length > 0 ? chain.steps()[0] : undefined,
+		firstStep,
 	}
 }

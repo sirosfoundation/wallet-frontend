@@ -14,6 +14,7 @@ import {
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
 import { getKnownAccount, updateKnownAccount } from '../known-accounts';
+import { WorkerError } from './resources';
 
 export type PrivateDataManagerOptions = {
 	sessionStorage: Storage;
@@ -87,23 +88,31 @@ export class PrivateDataManager {
 	) {
 		await this.#worker.send({ action: 'reset' });
 
-		const account = getKnownAccount(this.#localStorage, userId);
-
-		const steps = await this.#apiClient.getChainSteps();
-
-		const chain = await this.#worker.send({
-			action: 'chain.load',
+		const chain = await this.#loadChain(
+			userId,
 			credentialId,
-			steps,
-			prfOutput,
-			remembered: account?.headHash ?? undefined,
-		});
+			prfOutput
+		);
 
 		await this.#startSession(
 			userId,
 			credentialId,
 			chain.headHash,
 			chain.trustedPasskeys,
+		);
+	}
+
+	public async authorize(
+		credentialId: Uint8Array,
+		prfOutput: Uint8Array,
+	) {
+		const userId = this.#sessionState?.userId;
+		if (!userId) throw new WorkerError('no_session', 'No active session');
+
+		await this.#loadChain(
+			userId,
+			credentialId,
+			prfOutput
 		);
 	}
 
@@ -148,6 +157,26 @@ export class PrivateDataManager {
 
 	public dispose() {
 		this.#worker.dispose();
+	}
+
+	async #loadChain(
+		userId: string,
+		credentialId: Uint8Array,
+		prfOutput: Uint8Array
+	) {
+		const account = getKnownAccount(this.#localStorage, userId);
+
+		const steps = await this.#apiClient.getChainSteps();
+
+		const chain = await this.#worker.send({
+			action: 'chain.load',
+			credentialId,
+			steps,
+			prfOutput,
+			remembered: account?.headHash ?? undefined,
+		});
+
+		return chain;
 	}
 
 	async #startSession(
