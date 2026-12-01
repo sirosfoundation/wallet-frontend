@@ -80,17 +80,6 @@ globalThis.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
 // Handlers
 // =============================================================================
 
-/**
- * Lib errors carry their own `code`. Panics and wasm-bindgen glue errors
- * don't, so they're classified here.
- */
-function errorCode(err: unknown): WorkerErrorCode {
-	const code = (err as { code?: unknown })?.code;
-	if (typeof code === 'string') return code as WorkerErrorCode;
-	if (err instanceof WebAssembly.RuntimeError) return 'wasm_panic';
-	return 'unknown';
-}
-
 async function handlerDispatch<A extends WorkerMessage['action']>(
 	data: WorkerMessage & { action: A },
 ): Promise<WorkerResultOf<A>> {
@@ -425,4 +414,15 @@ function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
 		}),
 		firstStep,
 	}
+}
+
+/**
+ * Lib errors carry their own `code`. Panics and wasm-bindgen glue errors
+ * don't, so they're classified here.
+ */
+function errorCode(err: unknown): WorkerErrorCode {
+	const code = (err as { code?: unknown })?.code;
+	if (typeof code === 'string') return code as WorkerErrorCode;
+	if (err instanceof WebAssembly.RuntimeError) return 'wasm_panic';
+	return 'unknown';
 }
