@@ -5,6 +5,7 @@ import init, {
 	wrapKeyForAccountRecipients,
 } from '@sirosfoundation/wallet-private-data';
 import {
+	ChainInfo,
 	SerializedWorkerError,
 	WorkerErrorCode,
 	WorkerHandlerMap,
@@ -116,21 +117,7 @@ async function chainCreateHandler({
 	chain = await TrustedPasskeyChain.create(credentialId, prfInput, prfOutput);
 	currentCredentialId = credentialId;
 
-	const firstStep = chain.steps()[0];
-
-	const headHash = chain.headHash();
-
-	const trustedPasskeys = chain.trustedPasskeys().map((tp) => {
-		const plain = {
-			credentialId: tp.credentialId,
-			ecdhPublicKey: tp.ecdhPublicKey,
-			prfInput: tp.prfInput,
-		};
-		tp.free();
-		return plain;
-	});
-
-	return { headHash, firstStep, trustedPasskeys };
+	return chainInfo(chain);
 }
 
 async function chainLoadHandler({
@@ -149,19 +136,7 @@ async function chainLoadHandler({
 	);
 	currentCredentialId = credentialId;
 
-	const headHash = chain.headHash();
-
-	const trustedPasskeys = chain.trustedPasskeys().map((tp) => {
-		const plain = {
-			credentialId: tp.credentialId,
-			ecdhPublicKey: tp.ecdhPublicKey,
-			prfInput: tp.prfInput,
-		};
-		tp.free();
-		return plain;
-	});
-
-	return { headHash, trustedPasskeys };
+	return chainInfo(chain);
 }
 
 async function chainReloadHandler({
@@ -175,19 +150,7 @@ async function chainReloadHandler({
 
 	chain = await TrustedPasskeyChain.reload(steps, credentialId, remembered);
 
-	const headHash = chain.headHash();
-
-	const trustedPasskeys = chain.trustedPasskeys().map((tp) => {
-		const plain = {
-			credentialId: tp.credentialId,
-			ecdhPublicKey: tp.ecdhPublicKey,
-			prfInput: tp.prfInput,
-		};
-		tp.free();
-		return plain;
-	});
-
-	return { headHash, trustedPasskeys };
+	return chainInfo(chain);
 }
 
 async function chainUnverifiedPasskeysHandler({
@@ -239,18 +202,7 @@ async function chainAppendHandler({
 
 	await chain.append(step);
 
-	return {
-		headHash: chain.headHash(),
-		trustedPasskeys: chain.trustedPasskeys().map((tp) => {
-			const plain = {
-				credentialId: tp.credentialId,
-				ecdhPublicKey: tp.ecdhPublicKey,
-				prfInput: tp.prfInput,
-			};
-			tp.free();
-			return plain;
-		}),
-	}
+	return chainInfo(chain);
 }
 
 async function sessionCreateHandler({
@@ -437,4 +389,24 @@ async function resetHandler(
 	sessionPermit?.free();
 	sessionPermit = null;
 	return true;
+}
+
+// =============================================================================
+// Utils
+// =============================================================================
+
+function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
+	return {
+		headHash: chain.headHash(),
+		trustedPasskeys: chain.trustedPasskeys().map((tp) => {
+			const plain = {
+				credentialId: tp.credentialId,
+				ecdhPublicKey: tp.ecdhPublicKey,
+				prfInput: tp.prfInput,
+			};
+			tp.free();
+			return plain;
+		}),
+		firstStep: chain.steps().length > 0 ? chain.steps()[0] : undefined,
+	}
 }
