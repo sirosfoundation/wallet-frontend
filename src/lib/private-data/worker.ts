@@ -43,6 +43,9 @@ const HANDLER_MAP: WorkerHandlerMap = {
 	'chain.load': chainLoadHandler,
 	'chain.reload': chainReloadHandler,
 	'chain.unverified_passkeys': chainUnverifiedPasskeysHandler,
+	'chain.next_step_add': chainNextStepAddHandler,
+	'chain.next_step_remove': chainNextStepRemoveHandler,
+	'chain.append': chainAppendHandler,
 	'session.create': sessionCreateHandler,
 	'session.restore_keys': sessionRestoreKeysHandler,
 	wrap_key: wrapKeyHandler,
@@ -113,7 +116,7 @@ async function chainCreateHandler({
 	chain = await TrustedPasskeyChain.create(credentialId, prfInput, prfOutput);
 	currentCredentialId = credentialId;
 
-  const firstStep = chain.steps()[0];
+	const firstStep = chain.steps()[0];
 
 	const headHash = chain.headHash();
 
@@ -199,6 +202,57 @@ async function chainUnverifiedPasskeysHandler({
 	});
 }
 
+async function chainNextStepAddHandler({
+	credentialId,
+	prfInput,
+	prfOutput,
+}: WorkerMessageOf<'chain.next_step_add'>): Promise<
+	WorkerResultOf<'chain.next_step_add'>
+> {
+	if (!chain) throw new WorkerError('no_chain', 'No chain');
+
+	const step = await chain.createNextStepAddingPasskey(
+		credentialId,
+		prfInput,
+		prfOutput,
+	);
+
+	return step;
+}
+
+async function chainNextStepRemoveHandler({
+	credentialId,
+}: WorkerMessageOf<'chain.next_step_remove'>): Promise<
+	WorkerResultOf<'chain.next_step_remove'>
+> {
+	if (!chain) throw new WorkerError('no_chain', 'No chain');
+
+	const step = await chain.createNextStepRemovingPasskey(credentialId);
+
+	return step;
+}
+
+async function chainAppendHandler({
+	step,
+}: WorkerMessageOf<'chain.append'>): Promise<WorkerResultOf<'chain.append'>> {
+	if (!chain) throw new WorkerError('no_chain', 'No chain');
+
+	await chain.append(step);
+
+	return {
+		headHash: chain.headHash(),
+		trustedPasskeys: chain.trustedPasskeys().map((tp) => {
+			const plain = {
+				credentialId: tp.credentialId,
+				ecdhPublicKey: tp.ecdhPublicKey,
+				prfInput: tp.prfInput,
+			};
+			tp.free();
+			return plain;
+		}),
+	}
+}
+
 async function sessionCreateHandler({
 	credentialId,
 	validForSecs,
@@ -206,7 +260,10 @@ async function sessionCreateHandler({
 	WorkerResultOf<'session.create'>
 > {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
-	if (!currentCredentialId || !byteArrayEquals(currentCredentialId, credentialId)) {
+	if (
+		!currentCredentialId ||
+		!byteArrayEquals(currentCredentialId, credentialId)
+	) {
 		throw new WorkerError('chain_mismatch', 'Chain belongs to another passkey');
 	}
 

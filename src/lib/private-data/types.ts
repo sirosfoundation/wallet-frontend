@@ -33,6 +33,20 @@ export type WorkerMessage = {
 		steps: Uint8Array[],
 	}
 	| {
+		action: 'chain.next_step_add',
+		credentialId: Uint8Array | number[],
+		prfInput: Uint8Array,
+		prfOutput: Uint8Array,
+	}
+	| {
+		action: 'chain.next_step_remove',
+		credentialId: Uint8Array | number[],
+	}
+	| {
+		action: 'chain.append',
+		step: Uint8Array,
+	}
+	| {
 		action: 'session.create',
 		credentialId: Uint8Array,
 		validForSecs: number,
@@ -90,6 +104,18 @@ export type WorkerResponse = (
 	| {
 		action: 'chain.unverified_passkeys',
 		result: UnverifiedPasskey[],
+	}
+	| {
+		action: 'chain.next_step_add',
+		result: Uint8Array,
+	}
+	| {
+		action: 'chain.next_step_remove',
+		result: Uint8Array,
+	}
+	| {
+		action: 'chain.append',
+		result: ChainInfo,
 	}
 	| {
 		action: 'session.create',
