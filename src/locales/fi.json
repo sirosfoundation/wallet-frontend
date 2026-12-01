@@ -318,6 +318,10 @@
 				"description": "Esityksen lähettämiseen ei ole käytettävissä kuljetustapaa.",
 				"title": "Kuljetus ei käytettävissä"
 			},
+			"OFFER_PARSE_ERROR": {
+				"description": "Lompakko ei pystynyt lukemaan tätä todistetarjousta, joten todistetta ei voi lisätä.",
+				"title": "Virheellinen todistetarjous"
+			},
 			"PREAUTH_ERROR": {
 				"description": "Ennalta valtuutettua todistuspyyntöä ei voitu suorittaa loppuun. Yritä uudelleen.",
 				"title": "Ennakkovaltuutus epäonnistui"
@@ -357,6 +361,10 @@
 			"UNSUPPORTED_FLOW_TYPE": {
 				"description": "Tämän tyyppistä pyyntöä ei tueta.",
 				"title": "Pyyntöä ei tueta"
+			},
+			"UNTRUSTED_ISSUER": {
+				"description": "Lompakko ei tunnista tätä myöntäjää, joten todistetta ei voi lisätä.",
+				"title": "Epäluotettava myöntäjä"
 			},
 			"UNTRUSTED_VERIFIER": {
 				"description": "Todentaja ei toimittanut kelvollisia tietoja vahvistusta varten.",
