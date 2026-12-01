@@ -6,11 +6,7 @@ import {
 } from './types';
 import { PrivateDataSessionState } from './PrivateDataSessionState';
 import Worker from './worker?worker';
-import {
-	SendToWorker,
-	toHex,
-	WorkerClient,
-} from '../utils';
+import { byteArrayEquals, SendToWorker, toHex, WorkerClient } from '../utils';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
 import { getKnownAccount, updateKnownAccount } from '../known-accounts';
@@ -88,11 +84,7 @@ export class PrivateDataManager {
 	) {
 		await this.#worker.send({ action: 'reset' });
 
-		const chain = await this.#loadChain(
-			userId,
-			credentialId,
-			prfOutput
-		);
+		const chain = await this.#loadChain(userId, credentialId, prfOutput);
 
 		await this.#startSession(
 			userId,
@@ -102,18 +94,11 @@ export class PrivateDataManager {
 		);
 	}
 
-	public async authorize(
-		credentialId: Uint8Array,
-		prfOutput: Uint8Array,
-	) {
+	public async authorize(credentialId: Uint8Array, prfOutput: Uint8Array) {
 		const userId = this.#sessionState?.userId;
 		if (!userId) throw new WorkerError('no_session', 'No active session');
 
-		await this.#loadChain(
-			userId,
-			credentialId,
-			prfOutput
-		);
+		await this.#loadChain(userId, credentialId, prfOutput);
 	}
 
 	public async resume() {
@@ -144,11 +129,83 @@ export class PrivateDataManager {
 	public async write() {
 		throw new Error('Not implemented');
 	}
-	public async addPasskey() {
-		throw new Error('Not implemented');
+
+	public async addPasskey(
+		credentialId: Uint8Array,
+		prfInput: Uint8Array,
+		prfOutput: Uint8Array,
+	) {
+		const userId = this.#sessionState?.userId;
+		if (!userId) throw new WorkerError('no_session', 'No active session');
+
+		try {
+			const step = await this.#worker.send({
+				action: 'chain.next_step_add',
+				credentialId,
+				prfInput,
+				prfOutput,
+			});
+
+			await this.#apiClient.uploadChainStep(step);
+
+			const info = await this.#worker.send({ action: 'chain.append', step });
+
+			updateKnownAccount(this.#localStorage, userId, (ku) => ({
+				...ku,
+				passkeys: info.trustedPasskeys.map((p) => ({
+					credentialId: p.credentialId,
+					prfInput: p.prfInput,
+				})),
+				headHash: info.headHash,
+			}));
+		} finally {
+			await this.#worker.send({
+				action: 'chain.deauthorize',
+				credentialId: this.#sessionState.credentialId,
+			});
+		}
 	}
-	public async removePasskey() {
-		throw new Error('Not implemented');
+
+	public async removePasskey(
+		credentialId: Uint8Array,
+	) {
+		const userId = this.#sessionState?.userId;
+		if (!userId) throw new WorkerError('no_session', 'No active session');
+
+		let removedOwnPasskey = false;
+		try {
+			const step = await this.#worker.send({
+				action: 'chain.next_step_remove',
+				credentialId,
+			});
+
+			await this.#apiClient.uploadChainStep(step);
+
+			const info = await this.#worker.send({ action: 'chain.append', step });
+
+			updateKnownAccount(this.#localStorage, userId, (ku) => ({
+				...ku,
+				passkeys: info.trustedPasskeys.map((p) => ({
+					credentialId: p.credentialId,
+					prfInput: p.prfInput,
+				})),
+				headHash: info.headHash,
+			}));
+
+			removedOwnPasskey = byteArrayEquals(
+				credentialId,
+				this.#sessionState.credentialId,
+			);
+		} finally {
+			if (removedOwnPasskey) {
+				await this.lock();
+			} else {
+				await this.#worker.send({
+					action: 'chain.deauthorize',
+					credentialId: this.#sessionState.credentialId,
+				});
+			}
+		}
 	}
 
 	public async passkeysForPrompt(userId: string) {
@@ -162,7 +219,7 @@ export class PrivateDataManager {
 	async #loadChain(
 		userId: string,
 		credentialId: Uint8Array,
-		prfOutput: Uint8Array
+		prfOutput: Uint8Array,
 	) {
 		const account = getKnownAccount(this.#localStorage, userId);
 
@@ -190,7 +247,7 @@ export class PrivateDataManager {
 			headHash,
 			passkeys: trustedPasskeys.map(({ credentialId, prfInput }) => ({
 				credentialId,
-				prfInput
+				prfInput,
 			})),
 		}));
 		if (!success) throw new Error('Failed to update known account');

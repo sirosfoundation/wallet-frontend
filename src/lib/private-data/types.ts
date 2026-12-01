@@ -29,7 +29,11 @@ export type WorkerMessage = {
 		remembered: Uint8Array,
 	}
 	| {
-		action: 'chain.unverified_passkeys'
+		action: 'chain.deauthorize',
+		credentialId: Uint8Array,
+	}
+	| {
+		action: 'chain.unverified_passkeys',
 		steps: Uint8Array[],
 	}
 	| {
@@ -99,6 +103,10 @@ export type WorkerResponse = (
 	}
 	| {
 		action: 'chain.reload',
+		result: ChainInfo,
+	}
+	| {
+		action: 'chain.deauthorize',
 		result: ChainInfo,
 	}
 	| {
@@ -261,3 +269,7 @@ export type SerializedWorkerError = {
 }
 
 export type ActivateCreated = (userId: string) => Promise<void>
+
+export type PrivateDataUnlockedState = {
+	credentialId: Uint8Array,
+}

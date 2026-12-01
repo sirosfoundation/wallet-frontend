@@ -43,6 +43,7 @@ const HANDLER_MAP: WorkerHandlerMap = {
 	'chain.create': chainCreateHandler,
 	'chain.load': chainLoadHandler,
 	'chain.reload': chainReloadHandler,
+	'chain.deauthorize': chainDeauthorizeHandler,
 	'chain.unverified_passkeys': chainUnverifiedPasskeysHandler,
 	'chain.next_step_add': chainNextStepAddHandler,
 	'chain.next_step_remove': chainNextStepRemoveHandler,
@@ -145,11 +146,23 @@ async function chainReloadHandler({
 	credentialId,
 	remembered,
 }: WorkerMessageOf<'chain.reload'>): Promise<WorkerResultOf<'chain.reload'>> {
-	if (chain) throw new WorkerError('chain_exists', 'Chain exists');
-
+	const loaded = await TrustedPasskeyChain.reload(steps, credentialId, remembered);
+	chain?.free();
+	chain = loaded;
 	currentCredentialId = null;
 
-	chain = await TrustedPasskeyChain.reload(steps, credentialId, remembered);
+	return chainInfo(chain);
+}
+
+async function chainDeauthorizeHandler({
+	credentialId,
+}: WorkerMessageOf<'chain.deauthorize'>): Promise<WorkerResultOf<'chain.deauthorize'>> {
+	if (!chain) throw new WorkerError('no_chain', 'No chain');
+
+	const reloaded = await TrustedPasskeyChain.reload(chain.steps(), credentialId, chain.headHash());
+	chain.free();
+	chain = reloaded;
+	currentCredentialId = null;
 
 	return chainInfo(chain);
 }
