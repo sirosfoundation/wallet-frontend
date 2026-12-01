@@ -318,6 +318,10 @@
 				"description": "No transport is available to send the presentation.",
 				"title": "Transport Unavailable"
 			},
+			"OFFER_PARSE_ERROR": {
+				"description": "The wallet could not read this credential offer, so the credential cannot be added.",
+				"title": "Invalid credential offer"
+			},
 			"PREAUTH_ERROR": {
 				"description": "The pre-authorized credential request could not be completed. Please try again.",
 				"title": "Pre-authorization Failed"
@@ -357,6 +361,10 @@
 			"UNSUPPORTED_FLOW_TYPE": {
 				"description": "This type of request is not supported.",
 				"title": "Unsupported Request"
+			},
+			"UNTRUSTED_ISSUER": {
+				"description": "The wallet does not recognize this issuer, so the credential cannot be added.",
+				"title": "Untrusted issuer"
 			},
 			"UNTRUSTED_VERIFIER": {
 				"description": "Verifier did not provide valid data for verification.",

@@ -71,6 +71,18 @@ describe('translateOIDFlowError', () => {
 		});
 	});
 
+	it('uses the plain untrusted issuer copy', () => {
+		const err = new OIDFlowError({
+			code: 'UNTRUSTED_ISSUER',
+			message: 'Issuer is not trusted',
+		});
+
+		expect(translateOIDFlowError(i18n.t.bind(i18n), err, 'vciFlowError')).toEqual({
+			title: 'Untrusted issuer',
+			description: 'The wallet does not recognize this issuer, so the credential cannot be added.',
+		});
+	});
+
 	it('falls back to generic verification copy for unknown codes', () => {
 		const err = new OIDFlowError({
 			code: 'SOME_NEW_CODE',
