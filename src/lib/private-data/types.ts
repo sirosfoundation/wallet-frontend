@@ -34,13 +34,13 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'chain.next_step_add',
-		credentialId: Uint8Array | number[],
+		credentialId: Uint8Array,
 		prfInput: Uint8Array,
 		prfOutput: Uint8Array,
 	}
 	| {
 		action: 'chain.next_step_remove',
-		credentialId: Uint8Array | number[],
+		credentialId: Uint8Array,
 	}
 	| {
 		action: 'chain.append',
