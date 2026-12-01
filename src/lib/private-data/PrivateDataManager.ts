@@ -209,5 +209,7 @@ export class PrivateDataManager {
 			keys: saved.keys,
 			permit: saved.permit,
 		});
+
+		this.#sessionState = saved;
 	}
 }

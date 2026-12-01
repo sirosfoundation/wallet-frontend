@@ -170,6 +170,12 @@ export function useApi({
 	// Define clearSession early so it can be used by token refresh config
 	const clearSession = useCallback(async (): Promise<void> => {
 		events.dispatchEvent(new CustomEvent<ClearSessionEvent>(CLEAR_SESSION_EVENT));
+		// Before the server logout: deleting the permit needs a valid token.
+		try {
+			await privateDataManager?.lock();
+		} catch (e) {
+			logger.error('Failed to lock private data', e);
+		}
 		try {
 			await authServer.logout(tenantId ?? 'default');
 		} catch (e) {
@@ -181,11 +187,6 @@ export function useApi({
 		clearStoredTenant(); // Clear tenant on logout
 		clearOIDCState('registration'); // Clear OIDC gate tokens on logout
 		clearOIDCState('login');
-		try {
-			await privateDataManager?.lock();
-		} catch (e) {
-			logger.error('Failed to lock private data', e);
-		}
 	}, [authServer, authTokens, clearSessionStorage, removePrivateDataEtag, tenantId, privateDataManager]);
 
 	// Stable ref for clearSession to avoid stale closures in token refresh
