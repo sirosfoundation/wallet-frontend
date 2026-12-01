@@ -318,6 +318,10 @@
 				"description": "Nenhum transporte disponível para enviar a apresentação.",
 				"title": "Transporte Indisponível"
 			},
+			"OFFER_PARSE_ERROR": {
+				"description": "A carteira não conseguiu ler esta oferta de credencial, pelo que a credencial não pode ser adicionada.",
+				"title": "Oferta de credencial inválida"
+			},
 			"PREAUTH_ERROR": {
 				"description": "O pedido de credencial pré-autorizado não pôde ser concluído. Tente novamente.",
 				"title": "Falha na Pré-autorização"
@@ -357,6 +361,10 @@
 			"UNSUPPORTED_FLOW_TYPE": {
 				"description": "Este tipo de pedido não é suportado.",
 				"title": "Pedido Não Suportado"
+			},
+			"UNTRUSTED_ISSUER": {
+				"description": "A carteira não reconhece este emissor, pelo que a credencial não pode ser adicionada.",
+				"title": "Emissor não confiável"
 			},
 			"UNTRUSTED_VERIFIER": {
 				"description": "O verifier não forneceu informação válida para verificação.",

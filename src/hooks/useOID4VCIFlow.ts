@@ -214,7 +214,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 					}
 
 					if (!result.success && result.error) {
-						throw new Error(result.error.message);
+						throw new OIDFlowError(result.error);
 					}
 
 					return result;
@@ -302,7 +302,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 					assertNotAborted();
 
 					if (!result.success && result.error) {
-						throw new Error(result.error.message);
+						throw new OIDFlowError(result.error);
 					}
 
 					return result;
@@ -372,7 +372,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 					assertNotAborted();
 
 					if (!result.success && result.error) {
-						throw new Error(result.error.message);
+						throw new OIDFlowError(result.error);
 					}
 
 					return result;

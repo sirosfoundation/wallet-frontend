@@ -318,6 +318,10 @@
 				"description": "Ingen transport är tillgänglig för att skicka presentationen.",
 				"title": "Transport ej tillgänglig"
 			},
+			"OFFER_PARSE_ERROR": {
+				"description": "Plånboken kunde inte läsa det här erbjudandet, så legitimationen kan inte läggas till.",
+				"title": "Ogiltigt erbjudande"
+			},
 			"PREAUTH_ERROR": {
 				"description": "Den förhandsauktoriserade intygsförfrågan kunde inte slutföras. Försök igen.",
 				"title": "Förhandsauktorisering misslyckades"
@@ -357,6 +361,10 @@
 			"UNSUPPORTED_FLOW_TYPE": {
 				"description": "Denna typ av förfrågan stöds inte.",
 				"title": "Förfrågan stöds inte"
+			},
+			"UNTRUSTED_ISSUER": {
+				"description": "Plånboken känner inte igen den här utfärdaren, så legitimationen kan inte läggas till.",
+				"title": "Ej betrodd utfärdare"
 			},
 			"UNTRUSTED_VERIFIER": {
 				"description": "Verifieraren tillhandahöll inte giltiga data för verifiering.",
