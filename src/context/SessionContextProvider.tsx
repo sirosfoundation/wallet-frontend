@@ -15,14 +15,13 @@ import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { AuthTokens } from '@/lib/auth';
 import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
-import { TrustedPasskeyChainManager } from '@/lib/trusted-passkey-chain';
-import { fromBase64 } from '@/lib/utils';
-
-const TRUSTED_PASSKEY_CHAIN_PATH = '/user/session/private-data/chain';
+import { PrivateDataManager, PrivateDataApiClient } from '@/lib/private-data';
+import { useHttpClient } from '@/hooks/useHttpClient';
 
 export const SessionContextProvider = ({ children }: React.PropsWithChildren) => {
 	const { isOnline } = useContext(StatusContext);
 	const authServerClient = useAuthServerClient();
+	const httpClient = useHttpClient();
 	const tenantId = getTenantFromUrlPath();
 	const authTokens = useMemo(
 		() => AuthTokens.fromStorage({
@@ -36,28 +35,43 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	const backendRequestRef = useRef(backendRequest);
 	backendRequestRef.current = backendRequest;
 
-	const [trustedPasskeyChain, setTrustedPasskeyChain] = useState<TrustedPasskeyChainManager | null>(null);
+	const httpClientRef = useRef(httpClient);
+	httpClientRef.current = httpClient;
+
+	const authTokensRef = useRef(authTokens);
+	authTokensRef.current = authTokens;
+
+	const [
+		privateDataManager,
+		setPrivateDataManager,
+	] = useState<PrivateDataManager | null>(null);
 
 	useEffect(() => {
-		// Created once; requests go through the ref so they use the latest auth tokens.
-		const manager = new TrustedPasskeyChainManager({
-			getSteps: async () => {
-				const resp = await backendRequestRef.current.get(TRUSTED_PASSKEY_CHAIN_PATH);
-				// TODO: drop once the endpoint returns tagged binary or CBOR.
-				return ((resp.data ?? []) as string[]).map(fromBase64);
-			},
-			putStep: async (step) => {
-				await backendRequestRef.current.put(TRUSTED_PASSKEY_CHAIN_PATH, step);
-			},
+		const pdm = new PrivateDataManager({
+			localStorage: window.localStorage,
+			sessionStorage: window.sessionStorage,
+			apiClient: new PrivateDataApiClient({
+				httpClient: httpClientRef.current,
+				getAuthToken: async () => (await authTokensRef.current.ensureBackendToken()).raw,
+			}),
 		});
-		setTrustedPasskeyChain(manager);
+
+		void (async () => {
+			try {
+				await pdm.resume();
+			} catch (e) {
+				logger.error('Failed to resume private data session', e);
+			}
+		})();
+
+		setPrivateDataManager(pdm);
 
 		return () => {
-			void manager.dispose();
+			void pdm.dispose();
 		};
 	}, []);
 
-	const api = useApi({ isOnline, authTokens, trustedPasskeyChain });
+	const api = useApi({ isOnline, authTokens, privateDataManager });
 	const keystore = useLocalStorageKeystore(keystoreEvents);
 	const { getCalculatedWalletState } = keystore;
 	const isLoggedIn = useMemo(() => api.isLoggedIn() && keystore.isOpen(), [keystore, api]);
@@ -193,7 +207,6 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		consumeSessionCleared,
 		oidFlowClientAuthMaterialManager,
 		authTokens,
-		trustedPasskeyChain,
 	}), [
 		api,
 		keystore,
@@ -203,7 +216,6 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		consumeSessionCleared,
 		oidFlowClientAuthMaterialManager,
 		authTokens,
-		trustedPasskeyChain,
 	]);
 
 	/**

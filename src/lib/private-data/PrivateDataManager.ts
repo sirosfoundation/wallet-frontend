@@ -129,13 +129,25 @@ export class PrivateDataManager {
 		}
 	}
 
-	public async read(container) {}
-	public async write(container) {}
-	public async addPasskey() {}
-	public async removePasskey() {}
+	public async read() {
+		throw new Error('Not implemented');
+	}
+	public async write() {
+		throw new Error('Not implemented');
+	}
+	public async addPasskey() {
+		throw new Error('Not implemented');
+	}
+	public async removePasskey() {
+		throw new Error('Not implemented');
+	}
 
 	public async passkeysForPrompt(userId: string) {
 		return getKnownAccount(this.#localStorage, userId)?.passkeys;
+	}
+
+	public dispose() {
+		this.#worker.dispose();
 	}
 
 	async #startSession(

@@ -20,7 +20,7 @@ import { UnsupportedSchemaVersionError, WalletStateContainerGeneric } from "./Wa
 import { ExportedWscdContainer, WscdContainer } from "@/lib/wscd-manager";
 import { useErrorBoundary } from "react-error-boundary";
 import { buildTenantRoutePath, getTenantFromUrlPath } from "@/lib/tenant";
-import { TrustedPasskeyChainManager } from "@/lib/trusted-passkey-chain";
+import type { OnPrfOutput } from "./keystore";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
@@ -73,10 +73,10 @@ export interface LocalStorageKeystore {
 	initPrf(
 		credential: PublicKeyCredential,
 		prfSalt: Uint8Array,
-		trustedPasskeyChain: TrustedPasskeyChainManager | null,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		user: UserData,
-	): Promise<{ privateData: EncryptedContainer, trustedPasskeyChainStep: Uint8Array | undefined }>,
+		onPrfOutput?: OnPrfOutput,
+	): Promise<EncryptedContainer>,
 	addPrf(
 		credential: PublicKeyCredential,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
@@ -87,7 +87,7 @@ export interface LocalStorageKeystore {
 		credential: PublicKeyCredential,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		user: CachedUser | UserData,
-		trustedPasskeyChain?: TrustedPasskeyChainManager,
+		onPrfOutput?: OnPrfOutput,
 	): Promise<[EncryptedContainer, CommitCallback] | null>,
 	getPrfKeyInfo(id: BufferSource): WebauthnPrfEncryptionKeyInfo,
 	getPrfKeyFromSession(
@@ -594,13 +594,12 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		async (
 			credential: PublicKeyCredential,
 			prfSalt: Uint8Array,
-			trustedPasskeyChain: TrustedPasskeyChainManager | null,
 			promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 			user: UserData,
-		): Promise<{ privateData: EncryptedContainer, trustedPasskeyChainStep: Uint8Array | undefined }> => {
-			const { mainKey, keyInfo, trustedPasskeyChainStep } = await keystore.initPrf(credential, prfSalt, trustedPasskeyChain, promptForPrfRetry);
-			const privateData = await init(mainKey, keyInfo, user);
-			return { privateData, trustedPasskeyChainStep };
+			onPrfOutput?: OnPrfOutput,
+		): Promise<EncryptedContainer> => {
+			const { mainKey, keyInfo } = await keystore.initPrf(credential, prfSalt, promptForPrfRetry, onPrfOutput);
+			return await init(mainKey, keyInfo, user);
 		},
 		[init]
 	);
@@ -680,9 +679,9 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 			credential: PublicKeyCredential,
 			promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 			user: CachedUser | UserData | null,
-			trustedPasskeyChain?: TrustedPasskeyChainManager,
+			onPrfOutput?: OnPrfOutput,
 		): Promise<[EncryptedContainer, CommitCallback] | null> => {
-			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, credential, promptForPrfRetry, trustedPasskeyChain);
+			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, credential, promptForPrfRetry, onPrfOutput);
 			const updatedPrivateData = await finishUnlock(unlockPrfResult, user, credential, promptForPrfRetry);
 			return (
 				updatedPrivateData

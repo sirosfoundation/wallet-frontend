@@ -19,7 +19,8 @@ import { AuthTokens } from '@/lib/auth';
 import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
 import { notify } from '../context/notifier';
-import { TrustedPasskeyChainManager } from '@/lib/trusted-passkey-chain';
+import { PrivateDataManager } from '@/lib/private-data';
+import { getKnownAccount, writeKnownAccount } from '@/lib/known-accounts';
 
 const walletBackendUrl = config.BACKEND_URL;
 
@@ -128,13 +129,13 @@ export interface BackendApi {
 export type UseApiProps = {
 	isOnline: boolean;
 	authTokens: AuthTokens;
-	trustedPasskeyChain: TrustedPasskeyChainManager | null;
+	privateDataManager: PrivateDataManager | null;
 }
 
 export function useApi({
 	isOnline: isOnlineProp = true,
 	authTokens,
-	trustedPasskeyChain,
+	privateDataManager,
 }: UseApiProps): BackendApi {
 	const isOnline = useMemo(() => isOnlineProp === null ? true : isOnlineProp, [isOnlineProp]);
 	const authServer = useAuthServerClient();
@@ -181,11 +182,11 @@ export function useApi({
 		clearOIDCState('registration'); // Clear OIDC gate tokens on logout
 		clearOIDCState('login');
 		try {
-			await trustedPasskeyChain?.reset();
+			await privateDataManager?.lock();
 		} catch (e) {
-			logger.error('Failed to reset trusted passkey chain', e);
+			logger.error('Failed to lock private data', e);
 		}
-	}, [authServer, authTokens, clearSessionStorage, removePrivateDataEtag, tenantId, trustedPasskeyChain]);
+	}, [authServer, authTokens, clearSessionStorage, removePrivateDataEtag, tenantId, privateDataManager]);
 
 	// Stable ref for clearSession to avoid stale closures in token refresh
 	const clearSessionRef = useRef<() => Promise<void>>(clearSession);
@@ -563,6 +564,20 @@ export function useApi({
 				userRecord = user;
 			}
 
+			const knownAccount = getKnownAccount(window.localStorage, userRecord.uuid);
+			writeKnownAccount(window.localStorage, {
+				userId: userRecord.uuid,
+				displayName: userRecord.displayName,
+				userHandle: new Uint8Array(response.userHandle),
+				tenant: {
+					id: userRecord.tenantId ?? 'default',
+					displayName: userRecord.tenantDisplayName,
+				},
+				// The manager fills these in from the chain on unlock.
+				passkeys: knownAccount?.passkeys ?? [],
+				headHash: knownAccount?.headHash,
+			});
+
 			const privateData = await parsePrivateData(serializedPrivateData);
 			const privateDataUpdate = await keystore.unlockPrf(
 				privateData,
@@ -572,7 +587,13 @@ export function useApi({
 					...userRecord,
 					userHandle: new Uint8Array(response.userHandle),
 				},
-				isOnline ? trustedPasskeyChain ?? undefined : undefined,
+				isOnline ?
+					async (credId, _input, output) => privateDataManager.unlock(
+						userRecord.uuid,
+						credId,
+						output,
+					)
+				: undefined
 			);
 			if (privateDataUpdate) {
 				const [newPrivateData, keystoreCommit] = privateDataUpdate;
@@ -634,7 +655,7 @@ export function useApi({
 			}
 			return err('passkeyLoginFailedServerError');
 		}
-	}, [authServer, authTokens, authedRequest, updatePrivateDataEtag, updatePrivateData, setSession, isOnline]);
+	}, [authServer, authTokens, authedRequest, updatePrivateDataEtag, updatePrivateData, setSession, isOnline, privateDataManager]);
 
 	const signupWebauthn = useCallback(async (
 		name: string,
@@ -684,13 +705,19 @@ export function useApi({
 				logger.debug("created", credential);
 
 				try {
-					const { privateData, trustedPasskeyChainStep } = await keystore.initPrf(
+					let created: Awaited<ReturnType<PrivateDataManager['create']>> | undefined;
+
+					const privateData = await keystore.initPrf(
 						credential,
 						prfSalt,
-						trustedPasskeyChain,
 						promptForPrfRetry,
 						{ displayName: name, userHandle: beginData.createOptions.publicKey.user.id },
+						async (credId, input, output) => {
+							created = await privateDataManager.create(credId, input, output);
+						}
 					);
+
+					if (!created) throw new Error('No chain created');
 
 					try {
 						const serializedPrivateData = serializePrivateData(privateData);
@@ -699,7 +726,7 @@ export function useApi({
 							credential,
 							name,
 							serializedPrivateData,
-							trustedPasskeyChainStep,
+							created.firstStep,
 							storedTenant,
 							oidcIdToken,
 						);
@@ -729,6 +756,22 @@ export function useApi({
 							displayName: finishResult.tenantDisplayName,
 						});
 
+						writeKnownAccount(window.localStorage, {
+							displayName: finishResult.displayName,
+							userHandle: beginData.createOptions.publicKey.user.id,
+							userId: finishResult.uuid,
+							passkeys: [{
+								credentialId: new Uint8Array(credential.rawId),
+								prfInput: prfSalt,
+							}],
+							tenant: {
+								id: tenantToStore,
+								displayName: finishResult.tenantDisplayName,
+							},
+						});
+
+						await created.activate(finishResult.uuid);
+
 						await setSession(
 							{
 								uuid: finishResult.uuid,
@@ -750,6 +793,8 @@ export function useApi({
 					}
 
 				} catch (e) {
+					logger.error('Signup keystore step failed', e);
+
 					if (e?.cause?.errorId === "prf_retry_failed") {
 						return err({ errorId: 'prfRetryFailed', retryFrom: { credential, beginData } });
 					} else if (e?.cause?.errorId === "prf_not_supported") {
@@ -773,7 +818,7 @@ export function useApi({
 			if (errorMsg === 'invite_invalid') return err('inviteInvalid');
 			return err('passkeySignupFinishFailedServerError');
 		}
-	}, [authServer, authTokens, authedRequest, setSession, updatePrivateDataEtag]);
+	}, [authServer, authTokens, authedRequest, setSession, updatePrivateDataEtag, privateDataManager]);
 
 	const addEventListener = useCallback((type: ApiEventType, listener: EventListener, options?: boolean | AddEventListenerOptions): void => {
 		events.addEventListener(type, listener, options);

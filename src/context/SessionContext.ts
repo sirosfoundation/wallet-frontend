@@ -4,7 +4,6 @@ import type { LocalStorageKeystore } from '../services/LocalStorageKeystore';
 import { HpkeConfig } from '@/lib/utils/ohttpHelpers';
 import { OIDFlowClientAuthStore } from '@/hooks/useOIDFlowClientAuthStore';
 import { AuthTokens } from '@/lib/auth';
-import type { TrustedPasskeyChainManager } from '@/lib/trusted-passkey-chain';
 
 export type SessionContextValue = {
 	api: BackendApi,
@@ -15,7 +14,6 @@ export type SessionContextValue = {
 	obliviousKeyConfig: HpkeConfig,
 	oidFlowClientAuthMaterialManager: OIDFlowClientAuthStore,
 	authTokens: AuthTokens,
-	trustedPasskeyChain: TrustedPasskeyChainManager | null,
 };
 
 const SessionContext: React.Context<SessionContextValue> = createContext({
