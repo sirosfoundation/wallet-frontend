@@ -21,6 +21,7 @@ import { ExportedWscdContainer, WscdContainer } from "@/lib/wscd-manager";
 import { useErrorBoundary } from "react-error-boundary";
 import { buildTenantRoutePath, getTenantFromUrlPath } from "@/lib/tenant";
 import type { OnPrfOutput } from "./keystore";
+import { WrappedKeys } from "@/lib/private-data";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
@@ -193,7 +194,11 @@ export interface LocalStorageKeystore {
 }
 
 /** A stateful wrapper around the keystore module, storing state in the browser's localStorage and sessionStorage. */
-export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageKeystore {
+export function useLocalStorageKeystore(
+	eventTarget: EventTarget,
+	onWrapKey: keystore.OnWrapKey,
+	onUnwrapKey: keystore.OnUnwrapKey
+): LocalStorageKeystore {
 	const { showBoundary } = useErrorBoundary();
 	const [cachedUsers, setCachedUsers,] = useLocalStorage<CachedUser[]>("cachedUsers", []);
 	const [privateData, setPrivateDataState] = useState<EncryptedContainer | null>(null);
@@ -453,10 +458,14 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 				const [remoteContainer, remoteMainKey,] = await keystore.openPrivateData(unlockSuccess.mainKey, unlockSuccess.privateData);
 				const [localContainer, ,] = await keystore.openPrivateData(localMainKey, localPrivateData);
 				const mergedContainer = await mergeEventHistories(remoteContainer, localContainer);
-				const { newContainer } = await keystore.updateWalletState([
-					keystore.assertAsymmetricEncryptedContainer(unlockSuccess.privateData),
-					remoteMainKey,
-				], mergedContainer as CurrentSchema.WalletStateContainer);
+				const { newContainer } = await keystore.updateWalletState(
+					[
+						keystore.assertAsymmetricEncryptedContainer(unlockSuccess.privateData),
+						remoteMainKey,
+					],
+					mergedContainer as CurrentSchema.WalletStateContainer,
+					onWrapKey,
+				);
 				const [newPrivateDataEncryptedContainer, newMainKey] = newContainer;
 				await writePrivateDataOnIdb(newPrivateDataEncryptedContainer, userHandleB64u);
 				setPrivateData(newPrivateDataEncryptedContainer);
@@ -478,14 +487,18 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 					const stringifiedSerializedNewlyUnlockedPrivateData = jsonStringifyTaggedBinary(keystore.serializePrivateData(unlockSuccess.privateData));
 					if (stringifiedLocalPrivateData !== stringifiedSerializedNewlyUnlockedPrivateData) { // local and remote are different
 						// decryption of local is required
-						const [unlockPrfResult,] = await keystore.unlockPrf(parsedLocalEncryptedPrivateData, credential, promptForPrfRetry);
+						const [unlockPrfResult,] = await keystore.unlockPrf(parsedLocalEncryptedPrivateData, credential, promptForPrfRetry, undefined, onUnwrapKey);
 						const { privateData, mainKey } = unlockPrfResult;
 						const [localContainer, ,] = await keystore.openPrivateData(mainKey, privateData);
 						const mergedContainer = await mergeEventHistories(unlockedContainer, localContainer);
-						const { newContainer } = await keystore.updateWalletState([
-							keystore.assertAsymmetricEncryptedContainer(unlockSuccess.privateData),
-							unlockSuccess.mainKey,
-						], mergedContainer as CurrentSchema.WalletStateContainer);
+						const { newContainer } = await keystore.updateWalletState(
+							[
+								keystore.assertAsymmetricEncryptedContainer(unlockSuccess.privateData),
+								unlockSuccess.mainKey,
+							],
+							mergedContainer as CurrentSchema.WalletStateContainer,
+							onWrapKey,
+						);
 						const [newPrivateDataEncryptedContainer, newMainKey] = newContainer;
 						return [newPrivateDataEncryptedContainer, newMainKey, mergedContainer];
 					}
@@ -547,6 +560,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		writePrivateDataOnIdb,
 		assertKeystoreOpen,
 		isKeystoreOpen,
+		onWrapKey,
 	]);
 
 
@@ -583,11 +597,11 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		keyInfo: AsymmetricEncryptedContainerKeys,
 		user: UserData,
 	): Promise<EncryptedContainer> => {
-		const unlocked = await keystore.init(mainKey, keyInfo);
+		const unlocked = await keystore.init(mainKey, keyInfo, onWrapKey);
 		const privateData = await finishUnlock(unlocked, user, null, async () => false);
 		return privateData;
 	},
-		[finishUnlock]
+		[finishUnlock, onWrapKey]
 	);
 
 	const initPrf = useCallback(
@@ -598,10 +612,10 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 			user: UserData,
 			onPrfOutput?: OnPrfOutput,
 		): Promise<EncryptedContainer> => {
-			const { mainKey, keyInfo } = await keystore.initPrf(credential, prfSalt, promptForPrfRetry, onPrfOutput);
+			const { mainKey, keyInfo } = await keystore.initPrf(credential, prfSalt, promptForPrfRetry, onWrapKey, onPrfOutput);
 			return await init(mainKey, keyInfo, user);
 		},
-		[init]
+		[init, onWrapKey]
 	);
 
 	const getPrfKeyInfo = useCallback(
@@ -681,7 +695,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 			user: CachedUser | UserData | null,
 			onPrfOutput?: OnPrfOutput,
 		): Promise<[EncryptedContainer, CommitCallback] | null> => {
-			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, credential, promptForPrfRetry, onPrfOutput);
+			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, credential, promptForPrfRetry, onPrfOutput, onUnwrapKey);
 			const updatedPrivateData = await finishUnlock(unlockPrfResult, user, credential, promptForPrfRetry);
 			return (
 				updatedPrivateData
@@ -846,10 +860,14 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		}
 
 		return editPrivateData(async (originalContainer) => {
-			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			const { newContainer } = await keystore.updateWalletState(
+				originalContainer,
+				walletStateContainer,
+				onWrapKey,
+			);
 			return [{}, newContainer];
 		})
-	}, [editPrivateData, openPrivateData])
+	}, [editPrivateData, openPrivateData, onWrapKey])
 
 
 	const getAllCredentials = useCallback(async (): Promise<WalletStateCredential[] | null> => {
@@ -888,11 +906,15 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		}
 
 		return editPrivateData(async (originalContainer) => {
-			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			const { newContainer } = await keystore.updateWalletState(
+				originalContainer,
+				walletStateContainer,
+				onWrapKey,
+			);
 			return [{}, newContainer];
 		});
 
-	}, [editPrivateData, openPrivateData, calculatedWalletState]);
+	}, [editPrivateData, openPrivateData, onWrapKey, calculatedWalletState]);
 
 
 	const addPresentations = useCallback(async (presentations: { transactionId: number, data: string, usedCredentialIds: number[], audience: string, }[]): Promise<[
@@ -914,10 +936,15 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		}
 
 		return editPrivateData(async (originalContainer) => {
-			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			const { newContainer } = await keystore.updateWalletState(
+				originalContainer,
+				walletStateContainer,
+				onWrapKey,
+			);
 			return [{}, newContainer];
 		})
-	}, [editPrivateData, openPrivateData])
+	}, [editPrivateData, openPrivateData, onWrapKey]);
+
 	const getAllPresentations = useCallback(async (): Promise<WalletStatePresentation[] | null> => {
 		return calculatedWalletState ? calculatedWalletState.presentations : null;
 	}, [calculatedWalletState]);
@@ -950,10 +977,14 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		}
 
 		return editPrivateData(async (originalContainer) => {
-			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			const { newContainer } = await keystore.updateWalletState(
+				originalContainer,
+				walletStateContainer,
+				onWrapKey,
+			);
 			return [{}, newContainer];
 		});
-	}, [editPrivateData, openPrivateData]);
+	}, [editPrivateData, openPrivateData, onWrapKey]);
 
 	const getCredentialIssuanceSessionByState = useCallback(async (state: string): Promise<WalletStateCredentialIssuanceSession | null> => {
 		return calculatedWalletState ? calculatedWalletState.credentialIssuanceSessions.filter((s: WalletStateCredentialIssuanceSession) => s.state === state)[0] : null;
@@ -969,10 +1000,14 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		walletStateContainer = await addAlterSettingsEvent(walletStateContainer, settings);
 
 		return editPrivateData(async (originalContainer) => {
-			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			const { newContainer } = await keystore.updateWalletState(
+				originalContainer,
+				walletStateContainer,
+				onWrapKey,
+			);
 			return [{}, newContainer];
 		});
-	}, [editPrivateData, openPrivateData]);
+	}, [editPrivateData, openPrivateData, onWrapKey]);
 
 	const syncWithRemoteData = useCallback(async (remotePrivateDataRaw: Uint8Array): Promise<Result<keystore.AsymmetricEncryptedContainer, 'keystoreNotOpen' | 'mergeFailed' | 'unsupportedVersion'> > => {
 		if (!privateData || !mainKey) {
@@ -986,10 +1021,13 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 			const [localContainer, ,] = await keystore.openPrivateData(localMainKey, localPrivateData);
 			const mergedContainer = await mergeEventHistories(remoteContainer, localContainer);
 
-			const { newContainer } = await keystore.updateWalletState([
-				keystore.assertAsymmetricEncryptedContainer(remotePrivateData),
-				remoteMainKey,
-			], mergedContainer as CurrentSchema.WalletStateContainer);
+			const { newContainer } = await keystore.updateWalletState(
+				[
+					keystore.assertAsymmetricEncryptedContainer(remotePrivateData),
+					remoteMainKey,
+				], mergedContainer as CurrentSchema.WalletStateContainer,
+				onWrapKey,
+			);
 			const [newPrivateDataEncryptedContainer, newMainKey] = newContainer;
 
 			await writePrivateDataOnIdb(newPrivateDataEncryptedContainer, userHandleB64u);
@@ -1008,7 +1046,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 			console.error("Failed to sync with remote data", error);
 			return err('mergeFailed');
 		}
-	}, [privateData, mainKey, assertKeystoreOpen, writePrivateDataOnIdb, userHandleB64u, setPrivateData, setMainKey, setCalculatedWalletState]);
+	}, [privateData, mainKey, assertKeystoreOpen, writePrivateDataOnIdb, userHandleB64u, setPrivateData, setMainKey, onWrapKey, setCalculatedWalletState]);
 
 	const exportToWscdContainer = useCallback(async (): Promise<WscdContainer> => {
 		const keypairs = calculatedWalletState?.keypairs ?? [];
@@ -1052,11 +1090,15 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 			}
 
 			return await editPrivateData(async (originalContainer) => {
-				const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+				const { newContainer } = await keystore.updateWalletState(
+					originalContainer,
+					walletStateContainer,
+					onWrapKey,
+				);
 				return [{}, newContainer];
 			});
 		},
-		[editPrivateData, openPrivateData, assertKeystoreOpen],
+		[editPrivateData, openPrivateData, assertKeystoreOpen, onWrapKey],
 	);
 
 
