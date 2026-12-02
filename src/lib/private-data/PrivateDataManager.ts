@@ -234,7 +234,15 @@ export class PrivateDataManager {
 	}
 
 	public async passkeysForPrompt(userId: string) {
-		return getKnownAccount(this.#localStorage, userId)?.passkeys;
+		const known = getKnownAccount(this.#localStorage, userId)?.passkeys ?? [];
+		if (known.length > 0) return known;
+
+		const steps = await this.#apiClient.getChainSteps();
+
+		return await this.#worker.send({
+			action: 'chain.unverified_passkeys',
+			steps,
+		});
 	}
 
 	public dispose() {
