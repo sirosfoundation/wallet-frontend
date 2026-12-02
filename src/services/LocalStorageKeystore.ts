@@ -564,6 +564,7 @@ export function useLocalStorageKeystore(
 		assertKeystoreOpen,
 		isKeystoreOpen,
 		onWrapKey,
+		onUnwrapKey,
 	]);
 
 
