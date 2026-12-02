@@ -125,7 +125,9 @@ export class PrivateDataManager {
 	}
 
 	public async wrapContentKey(contentKey: Uint8Array): Promise<WrappedKeys> {
-		const permits = await this.#apiClient.getPermits();
+		const permits = this.#sessionState
+			? await this.#apiClient.getPermits()
+			: [];
 
 		const result = await this.#worker.send({
 			action: 'wrap_key',
