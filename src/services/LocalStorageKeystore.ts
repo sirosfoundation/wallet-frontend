@@ -10,7 +10,7 @@ import { useOnUserInactivity } from "../hooks/useOnUserInactivity";
 import { logger } from "../logger";
 
 import * as keystore from "./keystore";
-import type { AsymmetricEncryptedContainer, AsymmetricEncryptedContainerKeys, EncryptedContainer, OpenedContainer, PrivateData, UnlockSuccess, WebauthnPrfEncryptionKeyInfo, WebauthnPrfSaltInfo, WrappedKeyInfo } from "./keystore";
+import type { AsymmetricEncryptedContainer, AsymmetricEncryptedContainerKeys, EncryptedContainer, OpenedContainer, PrivateData, UnlockSuccess, WebauthnPrfEncryptionKeyInfo, WebauthnPrfSaltInfo } from "./keystore";
 import { MDoc } from "@auth0/mdl";
 import { WalletStateUtils } from "./WalletStateUtils";
 import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeleteCredentialIssuanceSessionEvent, addDeleteKeypairEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, CurrentSchema, foldOldEventsIntoBaseState, foldState, mergeEventHistories } from "./WalletStateSchema";
@@ -21,7 +21,8 @@ import { ExportedWscdContainer, WscdContainer } from "@/lib/wscd-manager";
 import { useErrorBoundary } from "react-error-boundary";
 import { buildTenantRoutePath, getTenantFromUrlPath } from "@/lib/tenant";
 import type { OnPrfOutput } from "./keystore";
-import { WrappedKeys } from "@/lib/private-data";
+import type { UnverifiedPasskey } from "@/lib/private-data";
+import { getKnownUser } from "@/lib/known-users";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
@@ -85,6 +86,7 @@ export interface LocalStorageKeystore {
 	deletePrf(credentialId: Uint8Array): [EncryptedContainer, CommitCallback],
 	unlockPrf(
 		privateData: EncryptedContainer,
+		passkeys: UnverifiedPasskey[],
 		credential: PublicKeyCredential,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		user: CachedUser | UserData,
@@ -93,7 +95,7 @@ export interface LocalStorageKeystore {
 	getPrfKeyInfo(id: BufferSource): WebauthnPrfEncryptionKeyInfo,
 	getPrfKeyFromSession(
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-	): Promise<[CryptoKey, WrappedKeyInfo]>,
+	): Promise<void>,
 	upgradePrfKey(prfKeyInfo: WebauthnPrfEncryptionKeyInfo, promptForPrfRetry: () => Promise<boolean | AbortSignal>): Promise<[EncryptedContainer, CommitCallback]>,
 	getCachedUsers(): CachedUser[],
 	forgetCachedUser(user: CachedUser): void,
@@ -445,6 +447,7 @@ export function useLocalStorageKeystore(
 		user: CachedUser | UserData | null,
 		credential: PublicKeyCredential | null,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
+		passkeys: UnverifiedPasskey[] = [],
 	): Promise<keystore.EncryptedContainer> => {
 		if (user) {
 			const userHandleB64u = ("prfKeys" in user
@@ -487,7 +490,7 @@ export function useLocalStorageKeystore(
 					const stringifiedSerializedNewlyUnlockedPrivateData = jsonStringifyTaggedBinary(keystore.serializePrivateData(unlockSuccess.privateData));
 					if (stringifiedLocalPrivateData !== stringifiedSerializedNewlyUnlockedPrivateData) { // local and remote are different
 						// decryption of local is required
-						const [unlockPrfResult,] = await keystore.unlockPrf(parsedLocalEncryptedPrivateData, credential, promptForPrfRetry, undefined, onUnwrapKey);
+						const [unlockPrfResult,] = await keystore.unlockPrf(parsedLocalEncryptedPrivateData, passkeys, credential, promptForPrfRetry, undefined, onUnwrapKey);
 						const { privateData, mainKey } = unlockPrfResult;
 						const [localContainer, ,] = await keystore.openPrivateData(mainKey, privateData);
 						const mergedContainer = await mergeEventHistories(unlockedContainer, localContainer);
@@ -690,13 +693,14 @@ export function useLocalStorageKeystore(
 	const unlockPrf = useCallback(
 		async (
 			encryptedPrivateData: EncryptedContainer,
+			passkeys: UnverifiedPasskey[],
 			credential: PublicKeyCredential,
 			promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 			user: CachedUser | UserData | null,
 			onPrfOutput?: OnPrfOutput,
 		): Promise<[EncryptedContainer, CommitCallback] | null> => {
-			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, credential, promptForPrfRetry, onPrfOutput, onUnwrapKey);
-			const updatedPrivateData = await finishUnlock(unlockPrfResult, user, credential, promptForPrfRetry);
+			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, passkeys, credential, promptForPrfRetry, onPrfOutput, onUnwrapKey);
+			const updatedPrivateData = await finishUnlock(unlockPrfResult, user, credential, promptForPrfRetry, passkeys);
 			return (
 				updatedPrivateData
 					?
@@ -708,47 +712,28 @@ export function useLocalStorageKeystore(
 					: null
 			);
 		},
-		[finishUnlock]
+		[finishUnlock, onUnwrapKey]
 	);
 
 	const getPrfKeyFromSession = useCallback(
 		async (
 			promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-		): Promise<[CryptoKey, WrappedKeyInfo]> => {
-			if (privateData && privateData?.prfKeys?.length > 0) {
-				const [prfKey, prfKeyInfo,] = await keystore.getPrfKey(privateData, null, promptForPrfRetry);
-				return [prfKey, keystore.isPrfKeyV2(prfKeyInfo) ? prfKeyInfo : prfKeyInfo.mainKey];
-
-			} else {
+		): Promise<void> => {
+			const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+			const passkeys = getKnownUser(window.localStorage, userId)?.passkeys ?? [];
+			if (passkeys.length === 0) {
 				throw new Error("Session not initialized");
 			}
+			await keystore.getPrfKey(passkeys, null, promptForPrfRetry);
 		},
-		[privateData]
+		[userHandleB64u]
 	);
 
 	const upgradePrfKey = useCallback(
-		async (
-			prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
-			promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-		): Promise<[EncryptedContainer, CommitCallback]> => {
-			if (keystore.isPrfKeyV2(prfKeyInfo)) {
-				throw new Error("Key is already upgraded");
-
-			} else if (privateData) {
-				const newPrivateData = await keystore.upgradePrfKey(privateData, null, prfKeyInfo, promptForPrfRetry);
-				return [
-					newPrivateData,
-					async () => {
-						await writePrivateDataOnIdb(newPrivateData, userHandleB64u);
-						setPrivateData(newPrivateData);
-					},
-				];
-
-			} else {
-				throw new Error("Session not initialized");
-			}
+		async (): Promise<[EncryptedContainer, CommitCallback]> => {
+			throw new Error("Upgrading old PRF keys is no longer supported");
 		},
-		[privateData, setPrivateData, writePrivateDataOnIdb, userHandleB64u]
+		[]
 	);
 
 	/**

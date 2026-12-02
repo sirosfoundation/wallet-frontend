@@ -17,7 +17,7 @@ import { COSEKeyToJWK } from "cose-kit";
 import { withHintsFromAllowCredentials } from "@/lib/utils/webauthn";
 import { addDeleteKeypairEvent, addNewKeypairEvent, CurrentSchema, foldState, SchemaV1, SchemaV2, SchemaV4 } from "./WalletStateSchema";
 import { logger } from "../logger";
-import { WrappedKeys } from "@/lib/private-data";
+import type { UnverifiedPasskey, WrappedKeys } from "@/lib/private-data";
 
 /**
  * Receives a passkey's PRF output right where it's created, so it never has to
@@ -348,11 +348,11 @@ export async function updatePrivateData(
 	) => Promise<PrivateData>,
 	onWrapKey: OnWrapKey,
 ): Promise<OpenedContainer> {
-	const {
-		keyInfo: newMainPublicKeyInfo,
-		mainKey: newMainKey,
-		privateKey: newMainPrivateKey,
-	} = await createAsymmetricMainKey();
+	const newMainKey = await crypto.subtle.generateKey(
+		{ name: "AES-GCM", length: 256 },
+		true,
+		["decrypt", "encrypt", "wrapKey", "unwrapKey"],
+	);
 
 	const privateDataContent = await update(await decryptPrivateData(privateData.jwe, currentMainKey));
 
@@ -361,19 +361,8 @@ export async function updatePrivateData(
 
 	return [
 		{
-			mainKey: newMainPublicKeyInfo,
+			...privateData,
 			jwe: await encryptPrivateData(privateDataContent, newMainKey),
-			prfKeys: privateData.prfKeys && await Promise.all(
-				privateData.prfKeys.map(async keyInfo => ({
-					...keyInfo,
-					...await encapsulateKey(
-						newMainPrivateKey,
-						keyInfo.keypair.publicKey,
-						keyInfo.keypair,
-						newMainKey,
-					),
-				}))
-			),
 			wrappedKeys,
 		},
 		newMainKey,
@@ -633,22 +622,19 @@ function makeRegistrationPrfExtensionInputs(credential: PublicKeyCredential, prf
 	};
 }
 
-export function makeAssertionPrfExtensionInputs(prfKeys: WebauthnPrfSaltInfo[]): {
+export function makeAssertionPrfExtensionInputs(passkeys: UnverifiedPasskey[]): {
 	allowCredentials: PublicKeyCredentialDescriptor[],
 	prfInput: PrfExtensionInput,
 } {
 	return {
-		allowCredentials: prfKeys.map(
-			(keyInfo: WebauthnPrfSaltInfo) => ({
-				type: "public-key",
-				id: keyInfo.credentialId,
-				transports: keyInfo.transports ?? [],
-			})
-		),
+		allowCredentials: passkeys.map((passkey) => ({
+			type: "public-key",
+			id: passkey.credentialId,
+		})),
 		prfInput: {
-			evalByCredential: prfKeys.reduce(
-				(result: { [credentialId: string]: { first: BufferSource } }, keyInfo: WebauthnPrfSaltInfo) => {
-					result[toBase64Url(keyInfo.credentialId)] = { first: keyInfo.prfSalt };
+			evalByCredential: passkeys.reduce(
+				(result: { [credentialId: string]: { first: BufferSource } }, passkey) => {
+					result[toBase64Url(passkey.credentialId)] = { first: passkey.prfInput };
 					return result;
 				},
 				{},
@@ -759,71 +745,33 @@ async function createPrfKey(
 	return keyInfo;
 }
 
+/**
+ * Prompts for one of the account's passkeys and hands its PRF output to
+ * `onPrfOutput`, so the output never has to leave the keystore.
+ */
 export async function getPrfKey(
-	privateData: EncryptedContainer,
+	passkeys: UnverifiedPasskey[],
 	credential: PublicKeyCredential | null,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 	onPrfOutput?: OnPrfOutput,
-): Promise<[CryptoKey, WebauthnPrfEncryptionKeyInfo, PublicKeyCredential]> {
+): Promise<[UnverifiedPasskey, PublicKeyCredential]> {
 	const [prfOutput, prfCredential] = await getPrfOutput(
 		credential,
-		makeAssertionPrfExtensionInputs(privateData.prfKeys),
+		makeAssertionPrfExtensionInputs(passkeys),
 		promptForPrfRetry,
 	);
 
-	const keyInfo = privateData.prfKeys.find(keyInfo => toBase64Url(keyInfo.credentialId) === prfCredential.id);
-	if (keyInfo === undefined) {
+	const passkey = passkeys.find((p) => toBase64Url(p.credentialId) === prfCredential.id);
+	if (passkey === undefined) {
 		throw new Error("PRF key not found");
 	}
 	await onPrfOutput?.(
 		new Uint8Array(prfCredential.rawId),
-		keyInfo.prfSalt,
+		passkey.prfInput,
 		new Uint8Array(prfOutput),
 	);
-	return [await derivePrfKey(prfOutput, keyInfo), keyInfo, prfCredential];
+	return [passkey, prfCredential];
 }
-
-export async function upgradePrfKey(
-	privateData: EncryptedContainer,
-	credential: PublicKeyCredential | null,
-	prfKeyInfo: WebauthnPrfEncryptionKeyInfoV1,
-	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-): Promise<EncryptedContainer> {
-	const [prfKey, , prfCredential] = await getPrfKey(
-		{
-			...privateData,
-			prfKeys: privateData.prfKeys.filter((keyInfo) => (
-				toBase64Url(keyInfo.credentialId) === toBase64Url(prfKeyInfo.credentialId)
-			)),
-		},
-		credential,
-		promptForPrfRetry,
-	);
-
-	const mainKey = await unwrapKey(prfKey, null, prfKeyInfo.mainKey, true);
-	const mainKeyInfo = privateData.mainKey || (await createAsymmetricMainKey(mainKey)).keyInfo;
-
-	const newPrivateData = {
-		...privateData,
-		mainKey: mainKeyInfo,
-		prfKeys: await Promise.all(privateData.prfKeys.map(async prfKeyItem => {
-			if (toBase64Url(prfKeyItem.credentialId) === prfCredential.id) {
-				const newPrfKeyInfo = await createPrfKey(
-					prfCredential,
-					prfKeyInfo.prfSalt,
-					mainKeyInfo,
-					mainKey,
-					async () => false,
-				);
-				return newPrfKeyInfo;
-			} else {
-				return prfKeyItem;
-			}
-		})),
-	};
-
-	return newPrivateData;
-};
 
 export async function addPrf(
 	privateData: EncryptedContainer,
@@ -873,24 +821,19 @@ export async function unlock(mainKey: CryptoKey, privateData: EncryptedContainer
 
 export async function unlockPrf(
 	privateData: EncryptedContainer,
+	passkeys: UnverifiedPasskey[],
 	credential: PublicKeyCredential,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 	onPrfOutput: OnPrfOutput,
 	onUnwrapKey: OnUnwrapKey,
 ): Promise<[UnlockSuccess, EncryptedContainer | null]> {
-	const [_, keyInfo, prfCredential] = await getPrfKey(privateData, credential, promptForPrfRetry, onPrfOutput);
+	await getPrfKey(passkeys, credential, promptForPrfRetry, onPrfOutput);
 
 	const wrappedKeys = privateData.wrappedKeys;
 	if (!wrappedKeys) throw new Error("No wrapped keys");
 	const mainKey = await importMainKey(await onUnwrapKey(wrappedKeys));
 
-	const newPrivateData = (
-		isPrfKeyV2(keyInfo)
-			? null
-			: await upgradePrfKey(privateData, prfCredential, keyInfo, promptForPrfRetry)
-	);
-
-	return [await unlock(mainKey, privateData), newPrivateData];
+	return [await unlock(mainKey, privateData), null];
 }
 
 export async function init(

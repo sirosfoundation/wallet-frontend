@@ -506,9 +506,12 @@ export function useApi({
 				: loginWebAuthnBeginOffline();
 
 
-			const passkeys = userId ? (await privateDataManager.passkeysForPrompt(userId)) ?? [] : [];
-			const prfInputs = passkeys.length > 0
-				? makeAssertionPrfExtensionInputs(passkeys.map((p) => ({ credentialId: p.credentialId, prfSalt: p.prfInput })))
+			// Local only: there's no session token yet to fetch the chain with.
+			const knownPasskeys = userId
+				? getKnownUser(window.localStorage, userId)?.passkeys ?? []
+				: [];
+			const prfInputs = knownPasskeys.length > 0
+				? makeAssertionPrfExtensionInputs(knownPasskeys)
 				: undefined;
 
 			// Build credential options with PRF inputs
@@ -584,8 +587,12 @@ export function useApi({
 			});
 
 			const privateData = await parsePrivateData(serializedPrivateData);
+			const passkeys = isOnline
+				? await privateDataManager.passkeysForPrompt(userRecord.uuid)
+				: [];
 			const privateDataUpdate = await keystore.unlockPrf(
 				privateData,
+				passkeys,
 				credential,
 				promptForPrfRetry,
 				{
