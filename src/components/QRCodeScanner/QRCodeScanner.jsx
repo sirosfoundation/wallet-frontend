@@ -11,7 +11,9 @@ import { ArrowLeft, CheckCircle, QrCode, RotateCw, ZoomIn, ZoomOut } from 'lucid
 import { useTenant } from '@/context/TenantContext';
 import { parseOIDFlowCallbackUrl } from '@/lib/openid-flow/utils/oidFlowCallbackUrl';
 import useErrorDialog from '@/hooks/useErrorDialog';
+import { isWmpInviteUri } from '@/lib/wmp-group/inviteUri';
 
+import { WMP_GROUPS_ENABLED } from '@/config';
 const QRScanner = ({ onClose }) => {
 	const [devices, setDevices] = useState([]);
 	const webcamRef = useRef(null);
@@ -142,6 +144,14 @@ const QRScanner = ({ onClose }) => {
 					setLoading(true);
 				}, 3000);
 				setTimeout(() => {
+					// A WMP group invitation: confirm on the join page (nothing is
+					// contacted before the person agrees).
+					if (WMP_GROUPS_ENABLED && isWmpInviteUri(scannedUrl)) {
+						const joinUrl = new URL(buildPath('groups/join'), window.location.origin);
+						joinUrl.searchParams.set('invite', scannedUrl);
+						window.location.href = joinUrl.toString();
+						return;
+					}
 					// Parse url
 					const result = parseOIDFlowCallbackUrl(new URL(scannedUrl));
 

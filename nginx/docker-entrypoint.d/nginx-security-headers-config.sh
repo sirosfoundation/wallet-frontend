@@ -57,6 +57,11 @@ if [ -n "${FACETEC_API_URL}" ]; then
 	CONNECT_SRC="${CONNECT_SRC} ${FACETEC_API_URL}"
 fi
 
+# WMP groups: the relays a scanned invitation may join (comma-separated).
+if [ -n "${WMP_GROUP_RELAYS}" ]; then
+	CONNECT_SRC="${CONNECT_SRC} $(echo "${WMP_GROUP_RELAYS}" | tr ',' ' ')"
+fi
+
 if [ -n "${WMP_URL}" ]; then
 	CONNECT_SRC="${CONNECT_SRC} ${WMP_URL}"
 fi

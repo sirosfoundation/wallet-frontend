@@ -11,8 +11,8 @@ import TenantSelector from '@/components/TenantSelector';
 import ConnectionStatusIcon from './ConnectionStatusIcon';
 import CredentialsContext from '@/context/CredentialsContext';
 import CounterBadge from '@/components/Shared/CounterBadge';
-import { Bell, Building2Icon, CircleArrowRightIcon, History, LogOut, PlusCircle, Settings, ShieldHalf, UserCircle, Wallet } from 'lucide-react';
-
+import { Bell, Building2Icon, CircleArrowRightIcon, History, LogOut, PlusCircle, Settings, ShieldHalf, UserCircle, Users, Wallet } from 'lucide-react';
+import { WMP_GROUPS_ENABLED } from '@/config';
 const NavItem = ({ icon: Icon, id, label, handleNavigate, location, path, alias, counter, notificationIcon, className = '' }) => {
 	const isActive = location.pathname === path || location.pathname === alias;
 
@@ -160,20 +160,16 @@ const Sidebar = ({ isOpen, toggle }) => {
 							className="step-6"
 						/>
 
-						<NavItem
-							id="settings"
-							path={buildPath('settings')}
-							location={location}
-							handleNavigate={handleNavigate}
-							icon={Settings}
-							label={t("common.navItemSettings")}
-							notificationIcon={
-								updateAvailable && (
-									<Bell size={22} className="text-lm-green dark:text-dm-green" />
-								)
-							}
-							className="step-7"
-						/>
+						{WMP_GROUPS_ENABLED && (
+							<NavItem
+								id="groups"
+								path={buildPath('groups')}
+								location={location}
+								handleNavigate={handleNavigate}
+								icon={Users}
+								label={t('wmpGroup.navItem')}
+							/>
+						)}
 
 						<hr className="my-2 border-t border-lm-gray-400 dark:border-dm-gray-600" />
 

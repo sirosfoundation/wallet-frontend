@@ -24,6 +24,9 @@ const lazyWithDelay = (importFunction, delay = 1000) => {
 const PrivateRoute = React.lazy(() => import('./components/Auth/PrivateRoute'));
 const NotificationOfflineWarning = React.lazy(() => import('./components/Notifications/NotificationOfflineWarning'));
 const AddCredentials = React.lazy(() => import('./pages/AddCredentials/AddCredentials'));
+const Groups = React.lazy(() => import('./pages/WmpGroup/Groups'));
+const JoinGroup = React.lazy(() => import('./pages/WmpGroup/JoinGroup'));
+const GroupChat = React.lazy(() => import('./pages/WmpGroup/GroupChat'));
 const ScanPhysicalID = React.lazy(() => import('./pages/AddCredentials/ScanPhysicalID'));
 const Credential = React.lazy(() => import('./pages/Home/Credential'));
 const CredentialHistory = React.lazy(() => import('./pages/Home/CredentialHistory'));
@@ -117,6 +120,9 @@ function App() {
 							<Route path="add/digital-id" element={<ScanPhysicalID />} />
 							<Route path="share" element={<ShareCredentials />} />
 							<Route path="verification/result" element={<VerificationResult />} />
+							<Route path="groups" element={<Groups />} />
+							<Route path="groups/join" element={<JoinGroup />} />
+							<Route path="groups/:groupId" element={<GroupChat />} />
 						</Route>
 						{/**
 						 * Public routes, used for login and OIDC gate callback.

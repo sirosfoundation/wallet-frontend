@@ -133,6 +133,31 @@ export const PRESERVE_PRESENTATION_HISTORY: boolean = config.preserve_presentati
  */
 export const SCAN_PHYSICAL_ID_ENABLED: boolean = config.scan_physical_id_enabled !== 'false';
 export const FACETEC_API_URL: string | undefined = config.facetec_api_url;
+/**
+ * WMP groups: the relays (origins) on which the wallet may join a group from
+ * a scanned `wmp://invite` QR. A comma-separated list, e.g.
+ * WMP_GROUP_RELAYS=https://wmp-mcp.example.org. Empty (the default) keeps
+ * the feature off. Only these origins are contacted: an invitation that
+ * names another relay is refused, and nginx adds exactly these origins to
+ * the CSP connect-src.
+ */
+export const WMP_GROUP_RELAYS: string[] = (config.wmp_group_relays || '')
+	.split(',')
+	.map((entry: string) => {
+		try {
+			return new URL(entry.trim()).origin;
+		} catch {
+			return null;
+		}
+	})
+	.filter((origin: string | null): origin is string => origin !== null && origin !== 'null');
+export const WMP_GROUPS_ENABLED: boolean = WMP_GROUP_RELAYS.length > 0;
+/** How often a joined group is polled for new messages. Default: 3 seconds. */
+export const WMP_GROUP_POLL_INTERVAL_MS: number = 1000 * (
+	config.wmp_group_poll_interval_in_seconds && !isNaN(parseFloat(config.wmp_group_poll_interval_in_seconds))
+		? Math.max(1, parseFloat(config.wmp_group_poll_interval_in_seconds))
+		: 3
+);
 export const OPENID4VCI_PROOF_TYPE_PRECEDENCE = config.openid4vci_proof_type_precedence || 'jwt';
 export const FOLD_EVENT_HISTORY_AFTER_SECONDS = config.fold_event_history_after_seconds && !isNaN(parseInt(config.fold_event_history_after_seconds)) ? parseInt(config.fold_event_history_after_seconds) : 2592000; // 30 days
 export const DISPLAY_ISSUANCE_WARNINGS: boolean = config.display_issuance_warnings ? JSON.parse(config.display_issuance_warnings) : false;

@@ -63,6 +63,8 @@ export const ClientEnvConfigSchema = z.object({
 	SCAN_PHYSICAL_ID_ENABLED: z.string().optional(),
 	FACETEC_API_URL: z.string().optional(),
 	WIA_ENABLED: z.string().optional(),
+	WMP_GROUP_RELAYS: z.string().optional(),
+	WMP_GROUP_POLL_INTERVAL_IN_SECONDS: z.string().optional(),
 });
 export type ClientEnvConfig = z.infer<typeof ClientEnvConfigSchema>;
 

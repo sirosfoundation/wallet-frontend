@@ -17,6 +17,7 @@ import { WebSocketSignHandlerProvider } from './context/WebSocketSignHandlerProv
 import { ErrorDialogContextProvider } from './context/ErrorDialogContextProvider';
 import { TxCodeInputProvider } from './context/TxCodeInputContext';
 import { WalletCompanionProvider } from './context/WalletCompanionContext';
+import { WmpGroupProvider } from './context/WmpGroupContext';
 import { WscdManagerClientContextProvider } from './context/WscdManagerClientContextProvider';
 import { ActiveTabProvider } from './hocs/ActiveTabProvider';
 
@@ -40,9 +41,11 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 												<OpenID4VPContextProvider>
 													<TxCodeInputProvider>
 														<NotificationProvider>
-															<WalletCompanionProvider>
+														<WalletCompanionProvider>
+															<WmpGroupProvider>
 																{children}
-															</WalletCompanionProvider>
+															</WmpGroupProvider>
+														</WalletCompanionProvider>
 														</NotificationProvider>
 													</TxCodeInputProvider>
 												</OpenID4VPContextProvider>
