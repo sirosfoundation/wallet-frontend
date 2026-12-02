@@ -3,6 +3,7 @@ import {
 	WorkerResponse,
 	ActivateCreated,
 	TrustedPasskey,
+	WrappedKeys,
 } from './types';
 import { PrivateDataSessionState } from './PrivateDataSessionState';
 import Worker from './worker?worker';
@@ -123,9 +124,31 @@ export class PrivateDataManager {
 		}
 	}
 
+	public async wrapContentKey(contentKey: Uint8Array): Promise<WrappedKeys> {
+		const permits = await this.#apiClient.getPermits();
+
+		const result = await this.#worker.send({
+			action: 'wrap_key',
+			contentKey,
+			permits,
+		});
+
+		return result;
+	}
+
+	public async unwrapContentKey(wrappedKeys: WrappedKeys): Promise<Uint8Array> {
+		const result = await this.#worker.send({
+			action: 'unwrap_key',
+			wrappedKeys,
+		});
+
+		return result;
+	}
+
 	public async read() {
 		throw new Error('Not implemented');
 	}
+
 	public async write() {
 		throw new Error('Not implemented');
 	}

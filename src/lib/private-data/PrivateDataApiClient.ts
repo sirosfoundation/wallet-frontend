@@ -32,6 +32,13 @@ export class PrivateDataApiClient {
 		await this.#request('PUT', '/chain', step);
 	}
 
+	public async getPermits(): Promise<Uint8Array[]> {
+		const { data } = await this.#request('GET', '/permits');
+		if (!data || !Array.isArray(data)) throw new Error('Invalid permits');
+
+		return data.map(fromBase64);
+	}
+
 	public async uploadPermit(permit: Uint8Array): Promise<void> {
 		await this.#request('PUT', '/permits', permit);
 	}
