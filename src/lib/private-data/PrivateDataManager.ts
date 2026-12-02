@@ -150,11 +150,11 @@ export class PrivateDataManager {
 
 			const info = await this.#worker.send({ action: 'chain.append', step });
 
-			updateKnownAccount(this.#localStorage, userId, (ku) => ({
-				...ku,
-				passkeys: info.trustedPasskeys.map((p) => ({
-					credentialId: p.credentialId,
-					prfInput: p.prfInput,
+			updateKnownAccount(this.#localStorage, userId, (knownAccount) => ({
+				...knownAccount,
+				passkeys: info.trustedPasskeys.map(({ credentialId, prfInput }) => ({
+					credentialId,
+					prfInput,
 				})),
 				headHash: info.headHash,
 			}));
@@ -183,11 +183,11 @@ export class PrivateDataManager {
 
 			const info = await this.#worker.send({ action: 'chain.append', step });
 
-			updateKnownAccount(this.#localStorage, userId, (ku) => ({
-				...ku,
-				passkeys: info.trustedPasskeys.map((p) => ({
-					credentialId: p.credentialId,
-					prfInput: p.prfInput,
+			updateKnownAccount(this.#localStorage, userId, (knownAccount) => ({
+				...knownAccount,
+				passkeys: info.trustedPasskeys.map(({ credentialId, prfInput}) => ({
+					credentialId,
+					prfInput,
 				})),
 				headHash: info.headHash,
 			}));
@@ -242,14 +242,18 @@ export class PrivateDataManager {
 		headHash: Uint8Array,
 		trustedPasskeys: TrustedPasskey[],
 	) {
-		const success = updateKnownAccount(this.#localStorage, userId, (a) => ({
-			...a,
-			headHash,
-			passkeys: trustedPasskeys.map(({ credentialId, prfInput }) => ({
-				credentialId,
-				prfInput,
-			})),
-		}));
+		const success = updateKnownAccount(
+			this.#localStorage,
+			userId,
+			(knownAccount) => ({
+				...knownAccount,
+				headHash,
+				passkeys: trustedPasskeys.map(({ credentialId, prfInput }) => ({
+					credentialId,
+					prfInput,
+				})),
+			}),
+		);
 		if (!success) throw new Error('Failed to update known account');
 
 		const session = await this.#worker.send({
