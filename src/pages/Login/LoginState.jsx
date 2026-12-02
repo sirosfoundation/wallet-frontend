@@ -11,6 +11,8 @@ import AuthLayout from '../../components/Auth/AuthLayout';
 import checkForUpdates from '../../offlineUpdateSW';
 import ConnectionStatusIcon from '../../components/Layout/Navigation/ConnectionStatusIcon';
 import { UserLock } from 'lucide-react';
+import { UserId } from '@/api/types';
+import { fromBase64Url } from '@/lib/utils';
 
 const WebauthnLogin = ({
 	filteredUser,
@@ -28,7 +30,7 @@ const WebauthnLogin = ({
 	const onLogin = useCallback(
 		async (cachedUser) => {
 			// Pass the tenantId from URL path to ensure proper tenant-scoped login
-			const result = await api.loginWebauthn(keystore, async () => false, [], cachedUser, effectiveTenantId);
+			const result = await api.loginWebauthn(keystore, async () => false, [], cachedUser && UserId.fromUserHandle(fromBase64Url(cachedUser.userHandleB64u)).id, effectiveTenantId);
 			if (result.ok === true) {
 				const params = new URLSearchParams(from);
 				params.append('authenticated', 'true');

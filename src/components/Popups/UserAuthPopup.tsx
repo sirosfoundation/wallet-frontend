@@ -7,6 +7,8 @@ import { useTenant } from '@/context/TenantContext';
 import checkForUpdates from '@/offlineUpdateSW';
 import { UserLock } from 'lucide-react';
 import { CachedUser } from '@/services/LocalStorageKeystore';
+import { UserId } from '@/api/types';
+import { fromBase64Url } from '@/lib/utils';
 
 export type UserAuthPopupProps = {
 	user: CachedUser;
@@ -36,7 +38,14 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 	const onLogin = useCallback(
 		async (cachedUser: CachedUser) => {
 			// Pass the tenantId from URL path to ensure proper tenant-scoped login
-			const result = await api.loginWebauthn(keystore, async () => false, [], cachedUser, effectiveTenantId);
+			const result = await api.loginWebauthn(
+				keystore,
+				async () => false,
+				[],
+				cachedUser && UserId.fromUserHandle(fromBase64Url(cachedUser.userHandleB64u)).id,
+				effectiveTenantId,
+			);
+
 			if (result.ok === true) {
 				onSuccess();
 			} else {

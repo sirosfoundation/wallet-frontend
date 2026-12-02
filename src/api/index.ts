@@ -85,7 +85,7 @@ export interface BackendApi {
 		keystore: LocalStorageKeystore,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		webauthnHints: string[],
-		cachedUser: CachedUser | undefined,
+		userId: string | undefined,
 		urlTenantId?: string,
 		oidcIdToken?: string,
 	): Promise<
@@ -489,7 +489,7 @@ export function useApi({
 		keystore: LocalStorageKeystore,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		webauthnHints: string[],
-		cachedUser: CachedUser | undefined,
+		userId: string | undefined,
 		urlTenantId?: string,
 		oidcIdToken?: string
 	): Promise<Result<void, LoginWebauthnError>> => {
@@ -505,7 +505,11 @@ export function useApi({
 				? await authServer.loginBegin(loginTenantId, oidcIdToken)
 				: loginWebAuthnBeginOffline();
 
-			const prfInputs = cachedUser && makeAssertionPrfExtensionInputs(cachedUser.prfKeys);
+
+			const passkeys = userId ? (await privateDataManager.passkeysForPrompt(userId)) ?? [] : [];
+			const prfInputs = passkeys.length > 0
+				? makeAssertionPrfExtensionInputs(passkeys.map((p) => ({ credentialId: p.credentialId, prfSalt: p.prfInput })))
+				: undefined;
 
 			// Build credential options with PRF inputs
 			// allowCredentials improves UX by filtering the credential picker to show only matching passkeys
@@ -584,7 +588,7 @@ export function useApi({
 				privateData,
 				credential,
 				promptForPrfRetry,
-				cachedUser || {
+				{
 					...userRecord,
 					userHandle: new Uint8Array(response.userHandle),
 				},

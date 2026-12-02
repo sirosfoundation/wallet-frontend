@@ -20,6 +20,8 @@ import PasskeyButtons from '@/components/Auth/PasskeyButtons';
 import Button from '@/components/Buttons/Button';
 import TenantSelector from '@/components/TenantSelector/TenantSelector';
 import PasskeyInfoPopup from '@/components/Popups/PasskeyInfoPopup';
+import { fromBase64Url } from '@/lib/utils';
+import { UserId } from '@/api/types';
 
 const Login = () => {
 	const { isOnline, updateOnlineStatus, blockUpdates } = useContext(StatusContext);
@@ -45,7 +47,15 @@ const Login = () => {
 
 	const onLogin = useCallback(
 		async (hints: string[], cachedUser?: CachedUser) => {
-			const result = await api.loginWebauthn(keystore, prf.promptForPrfRetry, hints, cachedUser, urlTenantId, gate.idToken || undefined);
+			const result = await api.loginWebauthn(
+				keystore,
+				prf.promptForPrfRetry,
+				hints,
+				cachedUser && UserId.fromUserHandle(fromBase64Url(cachedUser.userHandleB64u)).id,
+				urlTenantId,
+				gate.idToken || undefined,
+			);
+
 			if (result.ok === true) return;
 			switch (result.error) {
 				case 'loginKeystoreFailed':
