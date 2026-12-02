@@ -8,8 +8,8 @@ export const knownPasskeySchema = z.object({
 	prfInput: bytes,
 });
 
-export type KnownAccount = z.infer<typeof knownAccountSchema>;
-export const knownAccountSchema = z.object({
+export type KnownUser = z.infer<typeof knownUserSchema>;
+export const knownUserSchema = z.object({
 	userId: z.string(),
 	userHandle: bytes,
 	displayName: z.string(),

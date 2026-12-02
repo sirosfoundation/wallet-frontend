@@ -10,7 +10,7 @@ import Worker from './worker?worker';
 import { byteArrayEquals, SendToWorker, toHex, WorkerClient } from '../utils';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
-import { getKnownAccount, updateKnownAccount } from '../known-accounts';
+import { getKnownUser, updateKnownUser } from '../known-users';
 import { WorkerError } from './resources';
 
 export type PrivateDataManagerOptions = {
@@ -175,8 +175,8 @@ export class PrivateDataManager {
 
 			const info = await this.#worker.send({ action: 'chain.append', step });
 
-			updateKnownAccount(this.#localStorage, userId, (knownAccount) => ({
-				...knownAccount,
+			updateKnownUser(this.#localStorage, userId, (knownUser) => ({
+				...knownUser,
 				passkeys: info.trustedPasskeys.map(({ credentialId, prfInput }) => ({
 					credentialId,
 					prfInput,
@@ -208,8 +208,8 @@ export class PrivateDataManager {
 
 			const info = await this.#worker.send({ action: 'chain.append', step });
 
-			updateKnownAccount(this.#localStorage, userId, (knownAccount) => ({
-				...knownAccount,
+			updateKnownUser(this.#localStorage, userId, (knownUser) => ({
+				...knownUser,
 				passkeys: info.trustedPasskeys.map(({ credentialId, prfInput}) => ({
 					credentialId,
 					prfInput,
@@ -234,7 +234,7 @@ export class PrivateDataManager {
 	}
 
 	public async passkeysForPrompt(userId: string) {
-		const known = getKnownAccount(this.#localStorage, userId)?.passkeys ?? [];
+		const known = getKnownUser(this.#localStorage, userId)?.passkeys ?? [];
 		if (known.length > 0) return known;
 
 		const steps = await this.#apiClient.getChainSteps();
@@ -254,7 +254,7 @@ export class PrivateDataManager {
 		credentialId: Uint8Array,
 		prfOutput: Uint8Array,
 	) {
-		const account = getKnownAccount(this.#localStorage, userId);
+		const account = getKnownUser(this.#localStorage, userId);
 
 		const steps = await this.#apiClient.getChainSteps();
 
@@ -275,11 +275,11 @@ export class PrivateDataManager {
 		headHash: Uint8Array,
 		trustedPasskeys: TrustedPasskey[],
 	) {
-		const success = updateKnownAccount(
+		const success = updateKnownUser(
 			this.#localStorage,
 			userId,
-			(knownAccount) => ({
-				...knownAccount,
+			(knownUser) => ({
+				...knownUser,
 				headHash,
 				passkeys: trustedPasskeys.map(({ credentialId, prfInput }) => ({
 					credentialId,
@@ -313,10 +313,10 @@ export class PrivateDataManager {
 		const saved = PrivateDataSessionState.fromStorage(this.#sessionStorage);
 		if (!saved) return;
 
-		const knownAccount = getKnownAccount(this.#localStorage, saved.userId);
-		if (!knownAccount) throw new Error(`No known account for ${saved.userId}`);
+		const knownUser = getKnownUser(this.#localStorage, saved.userId);
+		if (!knownUser) throw new Error(`No known account for ${saved.userId}`);
 
-		const remembered = knownAccount.headHash;
+		const remembered = knownUser.headHash;
 		if (!remembered) throw new Error('No head hash found');
 
 		const steps = await this.#apiClient.getChainSteps();

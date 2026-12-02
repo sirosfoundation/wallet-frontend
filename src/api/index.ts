@@ -20,7 +20,7 @@ import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
 import { notify } from '../context/notifier';
 import { PrivateDataManager } from '@/lib/private-data';
-import { getKnownAccount, writeKnownAccount } from '@/lib/known-accounts';
+import { getKnownUser, writeKnownUser } from '@/lib/known-users';
 
 const walletBackendUrl = config.BACKEND_URL;
 
@@ -569,8 +569,8 @@ export function useApi({
 				userRecord = user;
 			}
 
-			const knownAccount = getKnownAccount(window.localStorage, userRecord.uuid);
-			writeKnownAccount(window.localStorage, {
+			const knownUser = getKnownUser(window.localStorage, userRecord.uuid);
+			writeKnownUser(window.localStorage, {
 				userId: userRecord.uuid,
 				displayName: userRecord.displayName,
 				userHandle: new Uint8Array(response.userHandle),
@@ -579,8 +579,8 @@ export function useApi({
 					displayName: userRecord.tenantDisplayName,
 				},
 				// The manager fills these in from the chain on unlock.
-				passkeys: knownAccount?.passkeys ?? [],
-				headHash: knownAccount?.headHash,
+				passkeys: knownUser?.passkeys ?? [],
+				headHash: knownUser?.headHash,
 			});
 
 			const privateData = await parsePrivateData(serializedPrivateData);
@@ -761,7 +761,7 @@ export function useApi({
 							displayName: finishResult.tenantDisplayName,
 						});
 
-						writeKnownAccount(window.localStorage, {
+						writeKnownUser(window.localStorage, {
 							displayName: finishResult.displayName,
 							userHandle: beginData.createOptions.publicKey.user.id,
 							userId: finishResult.uuid,
