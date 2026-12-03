@@ -341,7 +341,7 @@ export function mdocNameSpacesToClaims(
 export function claimsToNamespaces(
 	disclosedClaims: ClaimPath[],
 ): Record<string, Record<string, boolean>> {
-	const namespaces: Record<string, Record<string, boolean>> = {};
+	const namespaces = new Map<string, Map<string, boolean>>();
 	for (const path of disclosedClaims) {
 		const [namespace, element] = path;
 		if (
@@ -356,10 +356,24 @@ export function claimsToNamespaces(
 				`mdoc claim path must be [namespace, element], got ${JSON.stringify(path)}`,
 			);
 		}
-		namespaces[namespace] ??= {};
-		namespaces[namespace][element] = false; // false = intent_to_retain
+		let elements = namespaces.get(namespace);
+		if (!elements) {
+			elements = new Map();
+			namespaces.set(namespace, elements);
+		}
+		elements.set(element, false); // false = intent_to_retain
 	}
-	return namespaces;
+
+	// Accumulated in maps and materialised with Object.fromEntries, which
+	// defines own properties: assigning a `__proto__` key on a plain object
+	// invokes the setter instead, so the verifier's claim path would reach
+	// Object.prototype.
+	return Object.fromEntries(
+		[...namespaces].map(([namespace, elements]) => [
+			namespace,
+			Object.fromEntries(elements),
+		]),
+	);
 }
 
 /** WebCrypto-backed crypto half of the MdocContext. */

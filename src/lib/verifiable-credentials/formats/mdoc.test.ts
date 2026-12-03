@@ -552,6 +552,15 @@ describe('claimsToNamespaces', () => {
 		});
 	});
 
+	// The claim path comes from the verifier's DCQL query.
+	it('does not reach Object.prototype through a __proto__ segment', () => {
+		const namespaces = claimsToNamespaces([['__proto__', 'polluted']]);
+
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+		expect(Object.hasOwn(namespaces, '__proto__')).toBe(true);
+		expect(namespaces['__proto__']).toEqual({ polluted: false });
+	});
+
 	it('rejects a path with no namespace', () => {
 		expect(() => claimsToNamespaces([['family_name']])).toThrow(
 			'must be [namespace, element]',
