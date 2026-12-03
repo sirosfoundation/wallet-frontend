@@ -68,10 +68,7 @@ export async function applySelectiveDisclosure(
 	const paths = requestedPaths.filter((path) => path.length > 0);
 
 	const selected = disclosures.filter(({ path }) =>
-		paths.some(
-			(requested) =>
-				path.length >= requested.length && pathsOverlap(path, requested),
-		),
+		paths.some((requested) => atOrBelow(path, requested)),
 	);
 
 	// Deepest first, so an enclosing disclosure can see whether anything below it was kept.
@@ -79,24 +76,18 @@ export async function applySelectiveDisclosure(
 		.filter(
 			(entry) =>
 				!selected.includes(entry) &&
-				paths.some(
-					(requested) =>
-						entry.path.length < requested.length &&
-						pathsOverlap(entry.path, requested),
-				),
+				paths.some((requested) => strictlyAbove(entry.path, requested)),
 		)
 		.sort((a, b) => b.path.length - a.path.length);
 
 	for (const entry of enclosing) {
-		const hasSelectedDescendant = selected.some(
-			({ path }) =>
-				path.length > entry.path.length && pathsOverlap(path, entry.path),
+		const hasSelectedDescendant = selected.some(({ path }) =>
+			strictlyAbove(entry.path, path),
 		);
 
 		const holdsRequestedClaim = paths.some(
 			(requested) =>
-				requested.length > entry.path.length &&
-				pathsOverlap(entry.path, requested) &&
+				strictlyAbove(entry.path, requested) &&
 				existsInPlainValue(entry.value, requested.slice(entry.path.length)),
 		);
 
@@ -222,6 +213,22 @@ function pathsOverlap(path: string[], requested: ClaimPath): boolean {
 	}
 	return true;
 }
+
+/**
+ * Reports whether a disclosure sits at the requested path or inside it: the
+ * request names this disclosure itself, or something that encloses it.
+ * `["address", "street"]` is at or below `["address"]`.
+ */
+const atOrBelow = (d: string[], r: ClaimPath) =>
+	d.length >= r.length && pathsOverlap(d, r);
+
+/**
+ * Reports whether a disclosure encloses the requested path: the request names
+ * something inside this disclosure. `["address"]` is strictly above
+ * `["address", "street"]`.
+ */
+const strictlyAbove = (d: string[], r: ClaimPath) =>
+	d.length < r.length && pathsOverlap(d, r);
 
 /**
  * Matches one requested segment against one segment of a disclosure path.
