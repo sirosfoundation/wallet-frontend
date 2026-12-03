@@ -222,6 +222,30 @@ describe('applySelectiveDisclosure', () => {
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
 		});
 
+		it('discloses nothing for a field name used as a list index', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['nationalities', 'foo'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+
+		it('discloses nothing for an "all items" wildcard on an object', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', null],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+
+		it('discloses nothing for a wildcard partway into an object', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', null, 'lat'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+
 		it('discloses nothing extra when a non-SD claim is requested', async () => {
 			const presentation = await applySelectiveDisclosure(credential, [
 				['issuing_country'],
@@ -258,6 +282,18 @@ describe('applySelectiveDisclosure', () => {
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				'https://example.com/is_root': true,
+			});
+		});
+
+		it('discloses a claim whose name contains a tilde', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['odd~name'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual(['odd~0name']);
+			expect(await disclosedClaims(core, presentation)).toEqual({
+				...UNDISCLOSED_CLAIMS,
+				'odd~name': 'tilde',
 			});
 		});
 	});
@@ -423,6 +459,20 @@ describe('applySelectiveDisclosure', () => {
 			});
 		});
 
+		// `university` is not separately disclosable, so revealing it means
+		// revealing the item that holds it - and nothing else of that item.
+		it('discloses the item to reveal a plain field inside it', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['degrees', 0, 'university'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual(['degrees.0']);
+			expect(await disclosedClaims(core, presentation)).toEqual({
+				...UNDISCLOSED_CLAIMS,
+				degrees: [{ university: 'KTH' }],
+			});
+		});
+
 		it('discloses the field in every item for a DCQL "all items" wildcard', async () => {
 			const presentation = await applySelectiveDisclosure(credential, [
 				['degrees', null, 'type'],
@@ -535,6 +585,78 @@ describe('applySelectiveDisclosure', () => {
 		});
 	});
 
+	describe('list that is SD as a whole with SD items', () => {
+		it('discloses the list and every item when the list is requested', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['residences'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'residences',
+				'residences.0',
+				'residences.1',
+			]);
+			expect(await disclosedClaims(core, presentation)).toEqual({
+				...UNDISCLOSED_CLAIMS,
+				residences: ['SE', 'NO'],
+			});
+		});
+
+		// The list disclosure is needed to reach the item at all, but the other
+		// item stays hidden.
+		it('discloses the list and only the requested item', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['residences', 1],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'residences',
+				'residences.1',
+			]);
+			expect(await disclosedClaims(core, presentation)).toEqual({
+				...UNDISCLOSED_CLAIMS,
+				residences: ['NO'],
+			});
+		});
+
+		it('discloses the list and every item for a DCQL "all items" wildcard', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['residences', null],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'residences',
+				'residences.0',
+				'residences.1',
+			]);
+		});
+	});
+
+	describe('object with nothing separately disclosable inside it', () => {
+		// The issuer made only the object SD, so asking for one field reveals
+		// the whole object. A verifier gets more than it asked for; there is no
+		// disclosure that would reveal less.
+		it('discloses the whole object when one of its fields is requested', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['contact', 'email'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual(['contact']);
+			expect(await disclosedClaims(core, presentation)).toEqual({
+				...UNDISCLOSED_CLAIMS,
+				contact: { email: 'erika@example.com', phone: '+46 70 000 00 00' },
+			});
+		});
+
+		it('discloses nothing when a field it does not hold is requested', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['contact', 'fax'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+	});
+
 	it('discloses exactly the union of several unrelated requests', async () => {
 		const presentation = await applySelectiveDisclosure(credential, [
 			['given_name'],
@@ -575,12 +697,18 @@ async function issueCredential(core: SdJwtCore): Promise<string> {
 			issuing_country: 'SE',
 			given_name: 'Erika',
 			'https://example.com/is_root': true,
+			'odd~name': 'tilde',
 			address: {
 				street: 'Main St',
 				country: 'SE',
 				geo: { lat: 59.3, lng: 18.1 },
 			},
+			// SD as a whole, with nothing inside it separately disclosable.
+			contact: { email: 'erika@example.com', phone: '+46 70 000 00 00' },
 			nationalities: ['SE', 'DE'],
+			// SD as a whole AND each item separately disclosable: the shape that
+			// appears when two issuers disagree about how to make a list SD.
+			residences: ['SE', 'NO'],
 			languages: ['sv', 'en', 'de'],
 			degrees: [
 				{ type: 'BSc', university: 'KTH' },
@@ -591,14 +719,18 @@ async function issueCredential(core: SdJwtCore): Promise<string> {
 			_sd: [
 				'given_name',
 				'https://example.com/is_root',
+				'odd~name',
 				'address',
+				'contact',
 				'nationalities',
+				'residences',
 			],
 			address: {
 				_sd: ['street', 'country', 'geo'],
 				geo: { _sd: ['lat', 'lng'] },
 			},
 			languages: { _sd: [1, 2] },
+			residences: { _sd: [0, 1] },
 			degrees: { _sd: [0, 1], 0: { _sd: ['type'] }, 1: { _sd: ['type'] } },
 		},
 	);
