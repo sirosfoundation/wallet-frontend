@@ -809,9 +809,10 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 
 		if (params.selectedCredentials) {
-			// Cache locally for sign handler
+			// Cache locally for sign handler, per use of a credential in a query: the
+			// same credential can answer several queries, each with its own claims.
 			for (const c of params.selectedCredentials) {
-				this.vpCredentialCache.set(c.walletCredentialRef, {
+				this.vpCredentialCache.set(vpCacheKey(c.walletCredentialRef, c.credentialQueryId), {
 					credentialRaw: c.credentialRaw,
 					disclosedClaims: c.disclosedClaims ?? [],
 				});
@@ -1392,7 +1393,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 						disclosed_claims?: string[];
 					}> | undefined
 				)?.map(c => {
-					const cached = this.vpCredentialCache.get(c.credential_id);
+					const cached = this.vpCredentialCache.get(vpCacheKey(c.credential_id, c.credential_query_id));
 					const echoed = new Set(c.disclosed_claims ?? []);
 					return {
 						credentialId: c.credential_id,
@@ -2135,6 +2136,14 @@ function isDirectPostJwtWithoutEncryption(request: SignRequest): boolean {
 /** Whether a generate_proof request names any proof type the wallet should produce. */
 function hasProofTypes(proofTypesSupported: unknown): boolean {
 	return !!proofTypesSupported && typeof proofTypesSupported === 'object' && Object.keys(proofTypesSupported).length > 0;
+}
+
+/**
+ * Key for `vpCredentialCache`: one entry per use of a credential in a query.
+ * JSON keeps the two ids apart whatever characters they contain.
+ */
+function vpCacheKey(credentialId: string, credentialQueryId: string | undefined): string {
+	return JSON.stringify([credentialId, credentialQueryId ?? null]);
 }
 
 const SIGNATURE_VERIFICATIONS = ['verified', 'deferred', 'none'] as const;

@@ -521,6 +521,69 @@ describe('OIDFlowWebSocketTransport', () => {
 			await flowPromise;
 		});
 
+		it.each([
+			['query A selected first', ['q-a', 'q-b']],
+			['query B selected first', ['q-b', 'q-a']],
+		])('keeps each query\'s claims apart when one credential answers two queries (%s)', async (_label, order) => {
+			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
+			await transport.connect();
+			const signHandler = vi.fn().mockResolvedValue({ vpToken: 'eyJ...vp-token...' });
+			transport.onSignRequest(signHandler);
+
+			const claimsByQuery: Record<string, string[][]> = {
+				'q-a': [['given_name']],
+				'q-b': [['family_name']],
+			};
+			const flowPromise = transport.startOID4VPFlow({
+				selectedCredentials: order.map(queryId => ({
+					batchId: 1,
+					credentialQueryId: queryId,
+					walletCredentialRef: 'cred-ref-1',
+					credentialRaw: 'eyJ...credential...',
+					holderKeyKid: 'did:key:z123#key-1',
+					disclosedClaims: claimsByQuery[queryId],
+				})),
+			});
+
+			await vi.waitFor(() => {
+				expect(sockets[0].sentMessages.length).toBeGreaterThan(1);
+			});
+			const { flow_id: flowId } = JSON.parse(sockets[0].sentMessages[1]);
+
+			for (const [i, queryId] of order.entries()) {
+				sockets[0].simulateMessage({
+					flow_id: flowId,
+					message_id: `msg-sign-${i}`,
+					type: 'sign_request',
+					action: 'sign_presentation',
+					params: {
+						audience: 'https://verifier.example.com',
+						nonce: 'nonce-1',
+						credentials_to_include: [
+							{
+								credential_id: 'cred-ref-1',
+								credential_query_id: queryId,
+								// Both names, so only the per-query cache can keep them apart.
+								disclosed_claims: ['given_name', 'family_name'],
+							},
+						],
+					},
+				});
+				await vi.waitFor(() => {
+					expect(signHandler).toHaveBeenCalledTimes(i + 1);
+				});
+			}
+
+			const received = Object.fromEntries(signHandler.mock.calls.map(([request]) => {
+				const [credential] = request.params.credentialsToInclude;
+				return [credential.credentialQueryId, credential.disclosedClaims];
+			}));
+			expect(received).toEqual(claimsByQuery);
+
+			sockets[0].simulateMessage({ flow_id: flowId, type: 'flow_complete' });
+			await flowPromise;
+		});
+
 		it('should reject invalid params', async () => {
 			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
 			await transport.connect();
