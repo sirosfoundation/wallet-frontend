@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi, type Mock } from 'vitest';
 import * as jose from 'jose';
-import { SdJwt } from '@sd-jwt/core';
+import * as core from '@sd-jwt/core';
 import { validateChain } from '../../utils/pki';
 import { logger } from '@/logger';
 import {
@@ -15,13 +15,7 @@ vi.mock('../../utils/pki', () => ({
 	validateChain: vi.fn(),
 }));
 
-vi.mock('@/logger', () => ({
-	logger: { error: vi.fn() },
-}));
-
-vi.mock('@sd-jwt/core', () => ({
-	SdJwt: { fromEncode: vi.fn() },
-}));
+vi.mock('@/logger', () => ({ logger: { error: vi.fn() } }));
 
 // Keep jose's real base64url so header parsing works, but stub the crypto calls.
 vi.mock('jose', async (importOriginal) => {
@@ -32,10 +26,9 @@ vi.mock('jose', async (importOriginal) => {
 const mockValidateChain = validateChain as Mock;
 const mockImportX509 = jose.importX509 as Mock;
 const mockJwtVerify = jose.jwtVerify as Mock;
-const mockFromEncode = SdJwt.fromEncode as unknown as Mock;
 const mockLoggerError = logger.error as Mock;
 
-type SdJwtCore = typeof import('@sd-jwt/core');
+type SdJwtCore = typeof core;
 
 /**
  * Claims that are visible in the test credential when nothing is disclosed.
@@ -85,75 +78,50 @@ describe('verifySdJwtBasedOnTrustAnchors', () => {
 });
 
 describe('applySelectiveDisclosure', () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-	});
-
-	it('returns the credential unchanged when there are no disclosures', async () => {
-		const credential = 'header.payload.signature';
-
-		const result = await applySelectiveDisclosure(credential, ['email']);
-
-		expect(result).toBe(credential);
-		expect(mockFromEncode).not.toHaveBeenCalled();
-	});
-
-	it('presents only the requested claims using a nested disclosure frame', async () => {
-		const present = vi.fn().mockResolvedValue('presented-sd-jwt');
-		mockFromEncode.mockResolvedValue({ present, presentableKeys: vi.fn().mockResolvedValue([]) });
-
-		const result = await applySelectiveDisclosure(
-			'header.payload.sig~disclosure1~disclosure2~',
-			['email', 'address.street'],
-		);
-
-		expect(result).toBe('presented-sd-jwt');
-		expect(present).toHaveBeenCalledWith(
-			{ email: true, address: { street: true } },
-			expect.any(Function),
-		);
-	});
-
-	it('merges a claim with its child when the parent comes first', async () => {
-		const frame = await presentedFrame(['address', 'address.country']);
-
-		expect(frame).toEqual({ address: { country: true } });
-	});
-
-	it('merges a claim with its child when the child comes first', async () => {
-		const frame = await presentedFrame(['address.country', 'address']);
-
-		expect(frame).toEqual({ address: { country: true } });
-	});
-
-	it('does not pollute Object.prototype through a __proto__ segment', async () => {
-		const frame = await presentedFrame(['__proto__.polluted']);
-
-		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-		expect(Object.keys(frame)).toEqual(['__proto__']);
-	});
-});
-
-describe('applySelectiveDisclosure with a real SD-JWT', () => {
-	let core: SdJwtCore;
 	let credential: string;
 
 	beforeEach(async () => {
-		vi.clearAllMocks();
-		core = await vi.importActual<SdJwtCore>('@sd-jwt/core');
-		mockFromEncode.mockImplementation(core.SdJwt.fromEncode);
 		credential = await issueCredential(core);
+	});
+
+	it('returns the credential unchanged when there are no disclosures', async () => {
+		const plain = 'header.payload.signature';
+
+		const result = await applySelectiveDisclosure(plain, [['email']]);
+
+		expect(result).toBe(plain);
+	});
+
+	it('rejects a credential with a __proto__ claim without polluting Object.prototype', async () => {
+		const polluting = await new core.SdJwtInstance({
+			hasher: sha256,
+			saltGenerator: () => crypto.randomUUID(),
+			signer: () => 'signature',
+			signAlg: 'ES256',
+		}).issue(
+			JSON.parse('{"__proto__": {"polluted": true}}'),
+			JSON.parse('{"_sd": ["__proto__"], "__proto__": {"_sd": ["polluted"]}}'),
+		);
+
+		await expect(
+			applySelectiveDisclosure(polluting, [['__proto__', 'polluted']]),
+		).rejects.toThrow();
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 	});
 
 	describe('presentation format', () => {
 		it('keeps the issuer-signed JWT untouched', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['given_name']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['given_name'],
+			]);
 
 			expect(presentation.split('~')[0]).toBe(credential.split('~')[0]);
 		});
 
 		it('ends with a tilde and carries no key binding JWT', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['given_name']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['given_name'],
+			]);
 
 			expect(presentation.endsWith('~')).toBe(true);
 		});
@@ -161,7 +129,11 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		it('only contains disclosures that were in the original credential', async () => {
 			const original = new Set(credential.split('~').slice(1, -1));
 
-			const presentation = await applySelectiveDisclosure(credential, ['address', 'languages', 'degrees']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address'],
+				['languages'],
+				['degrees'],
+			]);
 			const disclosures = presentation.split('~').slice(1, -1);
 
 			expect(disclosures.length).toBeGreaterThan(0);
@@ -171,7 +143,10 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('does not repeat a disclosure when a claim is requested twice', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['given_name', 'given_name']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['given_name'],
+				['given_name'],
+			]);
 
 			expect(presentation.split('~').slice(1, -1)).toHaveLength(1);
 		});
@@ -182,33 +157,88 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 			const presentation = await applySelectiveDisclosure(credential, []);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
-			expect(await disclosedClaims(core, presentation)).toEqual(UNDISCLOSED_CLAIMS);
+			expect(await disclosedClaims(core, presentation)).toEqual(
+				UNDISCLOSED_CLAIMS,
+			);
+		});
+
+		it('discloses nothing for an empty path', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [[]]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
 		});
 
 		it('discloses nothing when only unknown claims are requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['family_name', 'address.city']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['family_name'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
-			expect(await disclosedClaims(core, presentation)).toEqual(UNDISCLOSED_CLAIMS);
+			expect(await disclosedClaims(core, presentation)).toEqual(
+				UNDISCLOSED_CLAIMS,
+			);
+		});
+
+		it('does not disclose the parent of an unknown child', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'city'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+			expect(await disclosedClaims(core, presentation)).toEqual(
+				UNDISCLOSED_CLAIMS,
+			);
+		});
+
+		it('does not disclose any ancestor of an unknown deep child', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'geo', 'alt'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+
+		it('does not disclose a list for an out-of-range item', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['nationalities', 9],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+
+		it('does not disclose a list item for an unknown field', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['degrees', 0, 'year'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
 		});
 
 		it('does not disclose a claim whose name merely starts with the requested name', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['given']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['given'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
 		});
 
 		it('discloses nothing extra when a non-SD claim is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['issuing_country']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['issuing_country'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
-			expect(await disclosedClaims(core, presentation)).toEqual(UNDISCLOSED_CLAIMS);
+			expect(await disclosedClaims(core, presentation)).toEqual(
+				UNDISCLOSED_CLAIMS,
+			);
 		});
 	});
 
 	describe('top-level claims', () => {
 		it('discloses only the requested top-level claim', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['given_name']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['given_name'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual(['given_name']);
 			expect(await disclosedClaims(core, presentation)).toEqual({
@@ -217,22 +247,30 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 			});
 		});
 
-		// A DCQL path of ['age.over_18'] reaches us as 'age.over_18' after path.join('.').
 		it('discloses a claim whose name contains a dot', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['age.over_18']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['https://example.com/is_root'],
+			]);
 
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'https://example~1com/is_root',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
-				'age.over_18': true,
+				'https://example.com/is_root': true,
 			});
 		});
 	});
 
 	describe('list that is SD as a whole', () => {
 		it('discloses the entire list when it is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['nationalities']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['nationalities'],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['nationalities']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'nationalities',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				nationalities: ['SE', 'DE'],
@@ -241,21 +279,40 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 
 		// The items are not individually SD, so the only way to reveal one is to reveal the list.
 		it('discloses the entire list when a single item is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['nationalities.1']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['nationalities', 1],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['nationalities']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'nationalities',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				nationalities: ['SE', 'DE'],
 			});
 		});
+
+		it('discloses the entire list for a DCQL "all items" wildcard', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['nationalities', null],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'nationalities',
+			]);
+		});
 	});
 
 	describe('list where each item is SD', () => {
 		it('discloses every SD item when the list is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['languages']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['languages'],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['languages.1', 'languages.2']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'languages.1',
+				'languages.2',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				languages: ['sv', 'en', 'de'],
@@ -264,7 +321,9 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 
 		// The index refers to the item's position in the issued list, not in the disclosed one.
 		it('discloses only the requested item, by its original index', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['languages.2']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['languages', 2],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual(['languages.2']);
 			expect(await disclosedClaims(core, presentation)).toEqual({
@@ -274,34 +333,50 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses several requested items', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['languages.1', 'languages.2']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['languages', 1],
+				['languages', 2],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['languages.1', 'languages.2']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'languages.1',
+				'languages.2',
+			]);
 		});
 
 		it('discloses nothing when a non-SD item is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['languages.0']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['languages', 0],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
 		});
 
 		it('discloses nothing when an out-of-range item is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['languages.9']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['languages', 9],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
 		});
 
-		// A DCQL path of ['languages', null] (all items) reaches us as 'languages.' after path.join('.').
 		it('discloses every SD item for a DCQL "all items" wildcard', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['languages.']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['languages', null],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['languages.1', 'languages.2']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'languages.1',
+				'languages.2',
+			]);
 		});
 	});
 
 	describe('list of SD objects with SD fields', () => {
 		it('discloses every item and all their fields when the list is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['degrees']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['degrees'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'degrees.0',
@@ -319,9 +394,14 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses one item and all its fields when the item is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['degrees.1']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['degrees', 1],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['degrees.1', 'degrees.1.type']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'degrees.1',
+				'degrees.1.type',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				degrees: [{ type: 'MSc', university: 'LU' }],
@@ -329,18 +409,24 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses the item, but only the requested field, when a field of an item is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['degrees.0.type']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['degrees', 0, 'type'],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['degrees.0', 'degrees.0.type']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'degrees.0',
+				'degrees.0.type',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				degrees: [{ type: 'BSc', university: 'KTH' }],
 			});
 		});
 
-		// A DCQL path of ['degrees', null, 'type'] reaches us as 'degrees..type' after path.join('.').
 		it('discloses the field in every item for a DCQL "all items" wildcard', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['degrees..type']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['degrees', null, 'type'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'degrees.0',
@@ -353,7 +439,9 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 
 	describe('nested object', () => {
 		it('discloses the object and every descendant when the object is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['address']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'address',
@@ -365,14 +453,23 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
-				address: { street: 'Main St', country: 'SE', geo: { lat: 59.3, lng: 18.1 } },
+				address: {
+					street: 'Main St',
+					country: 'SE',
+					geo: { lat: 59.3, lng: 18.1 },
+				},
 			});
 		});
 
 		it('discloses the parent and only the requested child when a child is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['address.street']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'street'],
+			]);
 
-			expect(await disclosedPaths(core, presentation)).toEqual(['address', 'address.street']);
+			expect(await disclosedPaths(core, presentation)).toEqual([
+				'address',
+				'address.street',
+			]);
 			expect(await disclosedClaims(core, presentation)).toEqual({
 				...UNDISCLOSED_CLAIMS,
 				address: { street: 'Main St' },
@@ -380,7 +477,10 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses several requested children', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['address.street', 'address.country']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'street'],
+				['address', 'country'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'address',
@@ -390,7 +490,9 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses every ancestor and only the requested leaf when a deep child is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['address.geo.lat']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'geo', 'lat'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'address',
@@ -404,7 +506,9 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses the whole sub-object when an intermediate object is requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['address.geo']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'geo'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'address',
@@ -415,7 +519,10 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 		});
 
 		it('discloses the whole object when both it and one of its children are requested', async () => {
-			const presentation = await applySelectiveDisclosure(credential, ['address.street', 'address']);
+			const presentation = await applySelectiveDisclosure(credential, [
+				['address', 'street'],
+				['address'],
+			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([
 				'address',
@@ -430,10 +537,10 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 
 	it('discloses exactly the union of several unrelated requests', async () => {
 		const presentation = await applySelectiveDisclosure(credential, [
-			'given_name',
-			'nationalities',
-			'languages.2',
-			'address.street',
+			['given_name'],
+			['nationalities'],
+			['languages', 2],
+			['address', 'street'],
 		]);
 
 		expect(await disclosedPaths(core, presentation)).toEqual([
@@ -448,21 +555,11 @@ describe('applySelectiveDisclosure with a real SD-JWT', () => {
 
 function buildSdJwt(): string {
 	const header = jose.base64url.encode(
-		new TextEncoder().encode(JSON.stringify({ alg: 'ES256', x5c: ['MIIBfakeCert'] })),
+		new TextEncoder().encode(
+			JSON.stringify({ alg: 'ES256', x5c: ['MIIBfakeCert'] }),
+		),
 	);
 	return `${header}.eyJzdWIiOiJ0ZXN0In0.signature`;
-}
-
-/**
- * Runs applySelectiveDisclosure and returns the frame it passed to present().
- */
-async function presentedFrame(claims: string[]): Promise<Record<string, unknown>> {
-	const present = vi.fn().mockResolvedValue('presented-sd-jwt');
-	mockFromEncode.mockResolvedValue({ present, presentableKeys: vi.fn().mockResolvedValue([]) });
-
-	await applySelectiveDisclosure('header.payload.sig~disclosure1~', claims);
-
-	return present.mock.calls[0][0];
 }
 
 async function issueCredential(core: SdJwtCore): Promise<string> {
@@ -477,8 +574,12 @@ async function issueCredential(core: SdJwtCore): Promise<string> {
 		{
 			issuing_country: 'SE',
 			given_name: 'Erika',
-			'age.over_18': true,
-			address: { street: 'Main St', country: 'SE', geo: { lat: 59.3, lng: 18.1 } },
+			'https://example.com/is_root': true,
+			address: {
+				street: 'Main St',
+				country: 'SE',
+				geo: { lat: 59.3, lng: 18.1 },
+			},
 			nationalities: ['SE', 'DE'],
 			languages: ['sv', 'en', 'de'],
 			degrees: [
@@ -487,8 +588,16 @@ async function issueCredential(core: SdJwtCore): Promise<string> {
 			],
 		},
 		{
-			_sd: ['given_name', 'age.over_18', 'address', 'nationalities'],
-			address: { _sd: ['street', 'country', 'geo'], geo: { _sd: ['lat', 'lng'] } },
+			_sd: [
+				'given_name',
+				'https://example.com/is_root',
+				'address',
+				'nationalities',
+			],
+			address: {
+				_sd: ['street', 'country', 'geo'],
+				geo: { _sd: ['lat', 'lng'] },
+			},
 			languages: { _sd: [1, 2] },
 			degrees: { _sd: [0, 1], 0: { _sd: ['type'] }, 1: { _sd: ['type'] } },
 		},
@@ -498,7 +607,10 @@ async function issueCredential(core: SdJwtCore): Promise<string> {
 /**
  * Decodes a presented SD-JWT and returns the paths of the disclosures it carries, sorted.
  */
-async function disclosedPaths(core: SdJwtCore, presentation: string): Promise<string[]> {
+async function disclosedPaths(
+	core: SdJwtCore,
+	presentation: string,
+): Promise<string[]> {
 	const sdJwt = await core.SdJwt.fromEncode(presentation, sha256);
 	return sdJwt.presentableKeys(sha256);
 }
@@ -506,12 +618,21 @@ async function disclosedPaths(core: SdJwtCore, presentation: string): Promise<st
 /**
  * Decodes a presented SD-JWT and returns the claims its disclosures reveal.
  */
-async function disclosedClaims(core: SdJwtCore, presentation: string): Promise<Record<string, unknown>> {
+async function disclosedClaims(
+	core: SdJwtCore,
+	presentation: string,
+): Promise<Record<string, unknown>> {
 	const sdJwt = await core.SdJwt.fromEncode(presentation, sha256);
 	return sdJwt.getClaims(sha256);
 }
 
-async function sha256(data: string | ArrayBuffer, alg: string): Promise<Uint8Array> {
-	const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
+async function sha256(
+	data: string | ArrayBuffer,
+	alg: string,
+): Promise<Uint8Array> {
+	const bytes =
+		typeof data === 'string'
+			? new TextEncoder().encode(data)
+			: new Uint8Array(data);
 	return new Uint8Array(await crypto.subtle.digest(alg, bytes));
 }

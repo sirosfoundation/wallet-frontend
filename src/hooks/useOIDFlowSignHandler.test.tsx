@@ -455,7 +455,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 					credentialId: 'c3',
 					credentialQueryId: 'q3',
 					credentialRaw: envelopedVcdm2,
-					disclosedClaims: ['degree'],
+					disclosedClaims: [['degree']],
 				},
 			],
 		});
