@@ -481,5 +481,7 @@ async function createVpTokenFromMdoc(
 		throw new Error('Unexpected error: neither responseUri nor origin provided for mdoc presentation');
 	}
 
-	return base64url.encode(new Uint8Array(deviceResponseMDoc instanceof Uint8Array ? deviceResponseMDoc : deviceResponseMDoc.encode()));
+	// Both WSCD calls above are typed `Promise<Uint8Array>`, so there is no
+	// encodable-object case to narrow for here.
+	return base64url.encode(deviceResponseMDoc);
 }

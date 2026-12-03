@@ -266,9 +266,17 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		this.wsUrl = wsUrl;
 		this.authToken = authToken;
 		this.tenantId = tenantId;
+		// No evaluator supplied means no PDP to ask, which TrustTypes defines as
+		// `unknown` rather than a rejection. `trusted` stays false either way.
 		this.trustEvaluators = trustEvaluators ?? {
-			evaluateIssuerTrust: async () => ({ trusted: false }),
-			evaluateVerifierTrust: async () => ({ trusted: false }),
+			evaluateIssuerTrust: async () => ({
+				trusted: false,
+				status: TrustStatusEnum.UNKNOWN,
+			}),
+			evaluateVerifierTrust: async () => ({
+				trusted: false,
+				status: TrustStatusEnum.UNKNOWN,
+			}),
 		};
 	}
 
