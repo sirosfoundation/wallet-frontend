@@ -6,6 +6,7 @@ import { logger } from '@/logger';
 import {
 	verifySdJwtBasedOnTrustAnchors,
 	applySelectiveDisclosure,
+	prepareSdJwtPresentation,
 } from './sd-jwt';
 
 vi.mock('../../utils/pki', () => ({
@@ -241,6 +242,14 @@ describe('applySelectiveDisclosure', () => {
 		it('discloses nothing for a wildcard partway into an object', async () => {
 			const presentation = await applySelectiveDisclosure(credential, [
 				['address', null, 'lat'],
+			]);
+
+			expect(await disclosedPaths(core, presentation)).toEqual([]);
+		});
+
+		it('discloses nothing when a field of a scalar claim is requested', async () => {
+			const presentation = await applySelectiveDisclosure(credential, [
+				['given_name', 'nope'],
 			]);
 
 			expect(await disclosedPaths(core, presentation)).toEqual([]);
@@ -583,6 +592,23 @@ describe('applySelectiveDisclosure', () => {
 				'address.street',
 			]);
 		});
+
+		// The frame is built by merging paths into one tree, so a group must not
+		// be overwritten by - or overwrite - a claim already placed under it.
+		it('does not depend on the order the object and its child are requested in', async () => {
+			const childFirst = await applySelectiveDisclosure(credential, [
+				['address', 'street'],
+				['address'],
+			]);
+			const parentFirst = await applySelectiveDisclosure(credential, [
+				['address'],
+				['address', 'street'],
+			]);
+
+			expect(await disclosedPaths(core, parentFirst)).toEqual(
+				await disclosedPaths(core, childFirst),
+			);
+		});
 	});
 
 	describe('list that is SD as a whole with SD items', () => {
@@ -674,6 +700,184 @@ describe('applySelectiveDisclosure', () => {
 		]);
 	});
 });
+
+describe('prepareSdJwtPresentation', () => {
+	it('derives the key id from the holder key in cnf.jwk', async () => {
+		const { kid } = await prepareSdJwtPresentation(
+			credentialWithHolderKey(),
+			'nonce-1',
+			'https://verifier.example',
+		);
+
+		expect(kid).toBe(HOLDER_KID);
+	});
+
+	it('appends the disclosure terminator when the credential lacks one', async () => {
+		const credential = credentialWithHolderKey({ terminated: false });
+
+		const { sdJwt } = await prepareSdJwtPresentation(
+			credential,
+			'nonce-1',
+			'https://verifier.example',
+		);
+
+		expect(sdJwt).toBe(`${credential}~`);
+	});
+
+	it('leaves an already-terminated credential unchanged', async () => {
+		const credential = credentialWithHolderKey();
+
+		const { sdJwt } = await prepareSdJwtPresentation(
+			credential,
+			'nonce-1',
+			'https://verifier.example',
+		);
+
+		expect(credential.endsWith('~')).toBe(true);
+		expect(sdJwt).toBe(credential);
+	});
+
+	// The key binding JWT commits to what is presented, so the hash has to cover
+	// the terminated form this function returns - not the string it was given.
+	it('binds sd_hash to the terminated credential, not the raw input', async () => {
+		const credential = credentialWithHolderKey({ terminated: false });
+
+		const { sdJwt, signingInput } = await prepareSdJwtPresentation(
+			credential,
+			'nonce-1',
+			'https://verifier.example',
+		);
+
+		expect(payloadOf(signingInput).sd_hash).toBe(await sdHashOf(sdJwt));
+		expect(payloadOf(signingInput).sd_hash).not.toBe(
+			await sdHashOf(credential),
+		);
+	});
+
+	it('signs over a kb+jwt header carrying the holder key', async () => {
+		const { signingInput } = await prepareSdJwtPresentation(
+			credentialWithHolderKey(),
+			'nonce-1',
+			'https://verifier.example',
+		);
+
+		expect(signingInput.split('.')).toHaveLength(2);
+		expect(headerOf(signingInput)).toEqual({
+			typ: 'kb+jwt',
+			alg: 'ES256',
+			jwk: HOLDER_JWK,
+		});
+	});
+
+	it('carries the nonce, the audience and an issued-at in the payload', async () => {
+		const before = Math.floor(Date.now() / 1000);
+
+		const { signingInput } = await prepareSdJwtPresentation(
+			credentialWithHolderKey(),
+			'nonce-1',
+			'https://verifier.example',
+		);
+
+		const payload = payloadOf(signingInput);
+		expect(payload.nonce).toBe('nonce-1');
+		expect(payload.aud).toBe('https://verifier.example');
+		expect(payload.iat).toBeGreaterThanOrEqual(before);
+		expect(payload.iat).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+	});
+
+	it('merges transaction data response params into the payload', async () => {
+		const { signingInput } = await prepareSdJwtPresentation(
+			credentialWithHolderKey(),
+			'nonce-1',
+			'https://verifier.example',
+			{
+				transaction_data_hashes: ['hash-1'],
+				transaction_data_hashes_alg: 'sha-256',
+			},
+		);
+
+		const payload = payloadOf(signingInput);
+		expect(payload.transaction_data_hashes).toEqual(['hash-1']);
+		expect(payload.transaction_data_hashes_alg).toBe('sha-256');
+		expect(payload.nonce).toBe('nonce-1');
+		expect(payload.sd_hash).toEqual(expect.any(String));
+	});
+
+	it('throws when the credential carries no cnf', async () => {
+		await expect(
+			prepareSdJwtPresentation(
+				credentialWithHolderKey({ cnf: null }),
+				'nonce-1',
+				'https://verifier.example',
+			),
+		).rejects.toThrow('Holder public key could not be resolved from cnf.jwk');
+	});
+
+	it('throws when cnf carries no jwk', async () => {
+		await expect(
+			prepareSdJwtPresentation(
+				credentialWithHolderKey({ cnf: {} }),
+				'nonce-1',
+				'https://verifier.example',
+			),
+		).rejects.toThrow('Holder public key could not be resolved from cnf.jwk');
+	});
+});
+
+/**
+ * The EC key of RFC 7515 Appendix A.3, with the RFC 7638 thumbprint it is
+ * known to have - so the expected key id is a constant, not this module's own
+ * output fed back in.
+ */
+const HOLDER_JWK = {
+	kty: 'EC',
+	crv: 'P-256',
+	x: 'f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU',
+	y: 'x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0',
+};
+const HOLDER_KID = 'oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U';
+
+/**
+ * An SD-JWT with one disclosure, whose issuer-signed JWT binds the holder key.
+ * The signature is never verified here, so it does not have to be valid.
+ */
+function credentialWithHolderKey({
+	cnf = { jwk: HOLDER_JWK },
+	terminated = true,
+}: {
+	/** `null` leaves `cnf` out of the payload entirely. */
+	cnf?: Record<string, unknown> | null;
+	terminated?: boolean;
+} = {}): string {
+	const segment = (obj: unknown) =>
+		jose.base64url.encode(new TextEncoder().encode(JSON.stringify(obj)));
+
+	const issuerJwt = [
+		segment({ alg: 'ES256', typ: 'dc+sd-jwt' }),
+		segment({ vct: 'urn:test:1', ...(cnf ? { cnf } : {}) }),
+		'signature',
+	].join('.');
+
+	return `${issuerJwt}~disclosure${terminated ? '~' : ''}`;
+}
+
+/** Decodes one segment of the key binding JWT's signing input. */
+function segmentOf(signingInput: string, index: number): Record<string, never> {
+	const raw = jose.base64url.decode(signingInput.split('.')[index]);
+	return JSON.parse(new TextDecoder().decode(raw));
+}
+
+const headerOf = (signingInput: string) => segmentOf(signingInput, 0);
+const payloadOf = (signingInput: string) => segmentOf(signingInput, 1);
+
+/** The sd_hash of a presentation, per SD-JWT VC section 4.3. */
+async function sdHashOf(presentation: string): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		'SHA-256',
+		new TextEncoder().encode(presentation),
+	);
+	return jose.base64url.encode(new Uint8Array(digest));
+}
 
 function buildSdJwt(): string {
 	const header = jose.base64url.encode(
