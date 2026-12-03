@@ -38,14 +38,29 @@ export async function verifySdJwtBasedOnTrustAnchors(credential: string) {
  * @param requestedClaims - Dot-separated claim paths, e.g. ["email", "address.street"]
  * @returns SD-JWT string with only the requested disclosures
  */
-export async function applySelectiveDisclosure(rawCredential: string, requestedClaims: string[]): Promise<string> {
+export async function applySelectiveDisclosure(
+	rawCredential: string,
+	requestedClaims: string[],
+): Promise<string> {
 	const hasDisclosures = rawCredential.split('~').length - 1 > 1;
 	if (!hasDisclosures) {
 		return rawCredential;
 	}
 
 	const sdJwt = await SdJwt.fromEncode(rawCredential, sha256Hasher);
-	const presentationFrame = claimPathsToFrame(requestedClaims);
+	const presentablePaths = await sdJwt.presentableKeys(sha256Hasher);
+	const expandedPaths = new Set(requestedClaims);
+
+	for (const path of presentablePaths) {
+		const requested = requestedClaims.some(
+			claim => path === claim || path.startsWith(`${claim}.`),
+		);
+		if (requested) {
+			expandedPaths.add(path);
+		}
+	}
+
+	const presentationFrame = claimPathsToFrame([...expandedPaths]);
 	return sdJwt.present(presentationFrame, sha256Hasher);
 }
 
