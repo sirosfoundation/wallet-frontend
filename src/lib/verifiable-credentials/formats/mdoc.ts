@@ -10,6 +10,7 @@ import {
 	DeviceResponse,
 	CoseKey,
 } from '@owf/mdoc';
+import type { ClaimPath } from '../types';
 
 /**
  * Issuer-signed data resolved from a stored mdoc: its docType and namespaces.
@@ -44,7 +45,7 @@ export type SessionTranscriptDcApiOptions = {
  */
 export async function prepareMdocDeviceResponse(
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 ): Promise<PreparedMdocDeviceResponse> {
 	const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(
 		extractIssuerSignedB64(credential),
@@ -72,7 +73,7 @@ export async function prepareMdocDeviceResponse(
  */
 export async function generateMdocDeviceResponse(
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscript: SessionTranscript | Uint8Array,
 	sign: (kid: string, toBeSigned: Uint8Array) => Promise<Uint8Array>,
 ): Promise<Uint8Array> {
@@ -329,19 +330,34 @@ export function mdocNameSpacesToClaims(
 }
 
 /**
- * Convert an array of disclosed claims in "ns.element" format into the
- * ItemsRequest namespaces shape: { [namespace]: { [element]: intentToRetain } }.
+ * Convert DCQL claim paths into the ItemsRequest namespaces shape:
+ * `{ [namespace]: { [element]: intentToRetain } }`.
+ *
+ * An mdoc claim is addressed by exactly two segments, `[namespace, element]`
+ * (OpenID4VP, DCQL claims path for `mso_mdoc`). Anything else throws: a
+ * namespace identifier carries dots of its own (`org.iso.18013.5.1`), so a
+ * flattened path cannot be split back apart reliably.
  */
 export function claimsToNamespaces(
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 ): Record<string, Record<string, boolean>> {
 	const namespaces: Record<string, Record<string, boolean>> = {};
-	for (const claim of disclosedClaims) {
-		const lastDot = claim.lastIndexOf('.');
-		const ns = claim.slice(0, lastDot);
-		const element = claim.slice(lastDot + 1);
-		namespaces[ns] ??= {};
-		namespaces[ns][element] = false; // false = intent_to_retain
+	for (const path of disclosedClaims) {
+		const [namespace, element] = path;
+		if (
+			path.length !== 2 ||
+			typeof namespace !== 'string' ||
+			typeof element !== 'string'
+		) {
+			// Guessing would present the wrong element, or name a namespace that
+			// does not exist, and the verifier would see a valid signature over
+			// the wrong data.
+			throw new Error(
+				`mdoc claim path must be [namespace, element], got ${JSON.stringify(path)}`,
+			);
+		}
+		namespaces[namespace] ??= {};
+		namespaces[namespace][element] = false; // false = intent_to_retain
 	}
 	return namespaces;
 }

@@ -333,7 +333,7 @@ async function createVpToken(
 					wscd,
 					{
 						credentialRaw,
-						disclosedClaims: (disclosedClaims ?? []).map(path => path.join('.')),
+						disclosedClaims: disclosedClaims ?? [],
 					},
 					{
 						nonce,
@@ -429,7 +429,7 @@ async function createVpTokenFromMdoc(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims: string[];
+		disclosedClaims: ClaimPath[];
 	},
 	params: {
 		nonce: string;
