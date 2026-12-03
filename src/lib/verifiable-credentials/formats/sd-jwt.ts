@@ -67,36 +67,44 @@ export async function applySelectiveDisclosure(
 	const disclosures = await readDisclosures(sdJwt);
 	const paths = requestedPaths.filter((path) => path.length > 0);
 
-	const selected = disclosures.filter(({ path }) =>
-		paths.some((requested) => atOrBelow(path, requested)),
+	const kept = new Set(
+		disclosures.filter(({ path }) =>
+			paths.some((requested) => atOrBelow(path, requested)),
+		),
 	);
 
-	// Deepest first, so an enclosing disclosure can see whether anything below it was kept.
+	// Deepest first, so an enclosing disclosure can see whether anything below
+	// it is kept - including one this loop kept on an earlier, deeper turn.
 	const enclosing = disclosures
 		.filter(
 			(entry) =>
-				!selected.includes(entry) &&
+				!kept.has(entry) &&
 				paths.some((requested) => strictlyAbove(entry.path, requested)),
 		)
 		.sort((a, b) => b.path.length - a.path.length);
 
 	for (const entry of enclosing) {
-		const hasSelectedDescendant = selected.some(({ path }) =>
-			strictlyAbove(entry.path, path),
+		const hasKeptDescendant = disclosures.some(
+			(other) => kept.has(other) && strictlyAbove(entry.path, other.path),
 		);
 
 		const holdsRequestedClaim = paths.some(
 			(requested) =>
 				strictlyAbove(entry.path, requested) &&
-				existsInPlainValue(entry.value, requested.slice(entry.path.length)),
+				reachableWithoutFurtherDisclosure(
+					entry.value,
+					requested.slice(entry.path.length),
+				),
 		);
 
-		if (hasSelectedDescendant || holdsRequestedClaim) {
-			selected.push(entry);
+		if (hasKeptDescendant || holdsRequestedClaim) {
+			kept.add(entry);
 		}
 	}
 
-	const presentationFrame = claimPathsToFrame(selected.map(({ path }) => path));
+	const presentationFrame = claimPathsToFrame(
+		disclosures.filter((entry) => kept.has(entry)).map(({ path }) => path),
+	);
 	return sdJwt.present(presentationFrame, sha256Hasher);
 }
 
@@ -243,33 +251,40 @@ function segmentMatches(
 }
 
 /**
- * Reports whether `path` leads to a value inside `value` without passing
- * through another selectively disclosable claim.
+ * Reports whether `path` leads to a value inside `value` without crossing
+ * another selectively disclosable claim. A digest standing in for a list item,
+ * and a name that lives in `_sd` rather than as a key, are such crossings:
+ * reaching past one needs that claim's own disclosure, not this one.
  */
-function existsInPlainValue(value: unknown, path: ClaimPath): boolean {
+function reachableWithoutFurtherDisclosure(
+	value: unknown,
+	path: ClaimPath,
+): boolean {
 	if (path.length === 0) return true;
+
 	const [segment, ...rest] = path;
 
 	if (Array.isArray(value)) {
+		// A list is addressed by index, or by `null` for every item.
 		if (typeof segment === 'string') return false;
+
 		const items = segment === null ? value : [value[segment]];
 		return items.some(
 			(item) =>
 				item !== undefined &&
 				!isArrayItemDigest(item) &&
-				existsInPlainValue(item, rest),
+				reachableWithoutFurtherDisclosure(item, rest),
 		);
 	}
 
-	if (
-		typeof segment !== 'string' ||
-		!isRecord(value) ||
-		segment === '_sd' ||
-		!Object.hasOwn(value, segment)
-	) {
-		return false;
-	}
-	return existsInPlainValue(value[segment], rest);
+	if (!isRecord(value)) return false;
+
+	// An object is addressed by key, and `_sd` holds digests, not a claim.
+	if (typeof segment !== 'string' || segment === '_sd') return false;
+
+	if (!Object.hasOwn(value, segment)) return false;
+
+	return reachableWithoutFurtherDisclosure(value[segment], rest);
 }
 
 /**
