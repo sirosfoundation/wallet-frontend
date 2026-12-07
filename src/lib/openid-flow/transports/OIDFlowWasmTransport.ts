@@ -312,7 +312,7 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		}
 	}
 
-		/**
+	/**
 	 * The wallet cancelled the flow in progress (the page unmounted, or the
 	 * call failed): end it here and in the engine, answer the app's pending
 	 * call, and refuse any callback for it that arrives late.
@@ -532,7 +532,11 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 	private stepTimer(flow: VciFlow, resolve: (r: OID4VCIFlowResult) => void, timeoutMs: number): ReturnType<typeof setTimeout> {
 		return setTimeout(() => {
 			flow.waiter = null;
+			// The app reports the failure: end the flow here and in the engine,
+			// and refuse any signature the engine still asks for it.
 			this.endFlow(flow);
+			this.releasedFlows.add(flow.flowId);
+			this.cancelEngineFlow(flow.flowId);
 			resolve(errorResult('TIMEOUT', 'The issuance took too long'));
 		}, timeoutMs);
 	}
@@ -659,6 +663,8 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		const flow: VpFlow = { flowId: `vp-${crypto.randomUUID()}`, waiter: null, choices: new Map(), transactionData: [], ended: false };
 		this.vpFlows.set(flow.flowId, flow);
 		this.currentVpFlowId = flow.flowId;
+		// The flow releaseFlow() ends when the user cancels (presentations too).
+		this.lastStartedFlowId = flow.flowId;
 		const result = this.waitForVp(flow);
 
 		// The call resolves only when the flow ends; the steps come from the
@@ -719,6 +725,11 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {
 				flow.waiter = null;
+				// The app reports the failure: end the flow (its selection with it)
+				// here and in the engine, so nothing is signed or presented later.
+				this.endVpFlow(flow);
+				this.releasedFlows.add(flow.flowId);
+				this.cancelEngineFlow(flow.flowId);
 				resolve(vpError('TIMEOUT', 'The presentation took too long'));
 			}, timeoutMs);
 			flow.waiter = { resolve, timer };
@@ -937,6 +948,9 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			}
 			throw err;
 		}
+		// Released or timed out while the user was signing: the presentation
+		// must not go out after the app reported the flow as ended.
+		if (flow.ended || this.releasedFlows.has(flow.flowId)) throw new Error(RELEASED_FLOW_ERROR);
 		// The DCQL vp_token object as JSON text: the engine passes it through.
 		if (!response.vpToken) throw new Error('the sign handler returned no vp_token');
 		return { vp_token: response.vpToken };
@@ -1220,7 +1234,8 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 	private async hostSign(p: EngineSignParams): Promise<{ signature: number[] }> {
 		if (this.releasedFlows.has(p.flow_id)) throw new Error(RELEASED_FLOW_ERROR);
 		if (p.algorithm !== 'ES256') throw new Error(`unsupported signing algorithm ${p.algorithm}`);
-		const kid = p.key_id || this.flowFor(p.flow_id)?.lastKid;
+		const flow = this.flowFor(p.flow_id);
+		const kid = p.key_id || flow?.lastKid;
 		if (!kid) {
 			// Without the signingKey callback the proof carries no key, and the
 			// issuer cannot bind the credential: refuse rather than sign.
@@ -1230,6 +1245,8 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		// checks the input is one, and that it names this key.
 		const signingInput = new TextDecoder().decode(Uint8Array.from(p.to_sign));
 		const signature = await this.requireWscd().signOpenid4vciProofJwt(kid, signingInput);
+		// Released or timed out while signing: the proof is not handed over.
+		if (this.releasedFlows.has(p.flow_id) || flow?.ended) throw new Error(RELEASED_FLOW_ERROR);
 		return { signature: Array.from(signature) };
 	}
 

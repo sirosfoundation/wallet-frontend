@@ -1088,3 +1088,68 @@ describe('WasmEngine', () => {
 		expect(first).not.toBe(second);
 	});
 });
+
+
+describe('OIDFlowWasmTransport: nothing is signed after a flow ends', () => {
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); });
+	afterEach(() => { vi.useRealTimers(); });
+
+	const vpAsk = (flowId: string, handle: string) => asMap({
+		flow_id: flowId, audience: VP_CLIENT_ID, nonce: 'n-1', response_uri: 'https://verifier.example/post',
+		selections: [asMap({ credential_query_id: 'pid', credential_id: '42', disclosed_claims: ['age_over_18'] })],
+		verifier_jwk_thumbprint: '', transaction_data: [], selection_handle: handle,
+	});
+
+	it('ends a presentation that times out after the selection, so a late vp ask is refused', async () => {
+		vi.useFakeTimers();
+		let resume!: () => void;
+		const gate = new Promise<void>((r) => { resume = r; });
+		const { engine, seen } = presentingEngine(async (p, c, seen) => {
+			const match: any = await c.host.match!(matchAsk(p.flow_id));
+			await gate; // the engine is slow: the app gives up first
+			seen.lateVp = await c.host.vp!(vpAsk(p.flow_id, match.handle)).catch((e) => e.message);
+		});
+		const t = transport(engine, storage);
+		const sign = vi.fn(async () => ({ vpToken: '{"pid":["kb-token"]}' }));
+		t.onSignRequest(sign);
+
+		const first = t.startOID4VPFlow({ requestUriRef: VP_REQUEST_URI, clientId: VP_CLIENT_ID });
+		await vi.advanceTimersByTimeAsync(0);
+		await expect(first).resolves.toMatchObject({ success: true });
+		const second = t.startOID4VPFlow({ selectedCredentials: SELECTED });
+		await vi.advanceTimersByTimeAsync(3 * 60_000 + 1);
+		await expect(second).resolves.toMatchObject({ success: false, error: { code: 'TIMEOUT' } });
+		const flowId = engine.calls.find((c) => c.method === 'wmp.flow.start')!.params.flow_id;
+		expect(engine.calls).toContainEqual(expect.objectContaining({
+			method: 'wmp.flow.cancel', params: expect.objectContaining({ flow_id: flowId }),
+		}));
+
+		resume();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(seen.lateVp).toMatch(/no consent for this presentation/);
+		expect(sign).not.toHaveBeenCalled();
+	});
+
+	it('refuses the vp token of a presentation released while the user was signing', async () => {
+		let finishSigning!: (r: { vpToken: string }) => void;
+		const { engine, seen } = presentingEngine(async (p, c, seen) => {
+			const match: any = await c.host.match!(matchAsk(p.flow_id));
+			seen.vp = await c.host.vp!(vpAsk(p.flow_id, match.handle)).catch((e) => e.message);
+		});
+		const t = transport(engine, storage);
+		const signing = new Promise<{ vpToken: string }>((r) => { finishSigning = r; });
+		const sign = vi.fn(() => signing);
+		t.onSignRequest(sign);
+
+		await t.startOID4VPFlow({ requestUriRef: VP_REQUEST_URI, clientId: VP_CLIENT_ID });
+		const second = t.startOID4VPFlow({ selectedCredentials: SELECTED });
+		await vi.waitFor(() => expect(sign).toHaveBeenCalled());
+
+		t.releaseFlow(); // the user cancelled while the signature was pending
+		await expect(second).resolves.toMatchObject({ success: false, error: { code: 'RELEASED' } });
+		finishSigning({ vpToken: '{"pid":["kb-token"]}' });
+		await vi.waitFor(() => expect(seen.vp).toBeDefined());
+		expect(seen.vp).toBe('The flow was released locally');
+	});
+});
