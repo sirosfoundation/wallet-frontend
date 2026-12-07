@@ -102,7 +102,7 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 						const jwe = await new CompactEncrypt(new TextEncoder().encode(JSON.stringify({
 							credentials: [{ credential: 'MDOC-BYTES' }],
 							notification_id: 'nid-1',
-							credential_metadata: { display: [], 'org.siros.secret_seed': { 'org.siros.nym_auth': 'SEED' } },
+							credential_metadata: { display: [{ name: 'Nym auth' }] },
 						})))
 							.setProtectedHeader({ alg: 'ECDH-ES', enc: 'A256GCM' })
 							.encrypt(await importJWK(proofJwk!, 'ECDH-ES'));
@@ -130,8 +130,7 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		expect(result.credentialIssuerIdentifier).toBe('https://issuer.test');
 		expect(result.selectedCredentialConfigurationId).toBe('nym_auth_mdoc');
 		expect(result.credentials).toEqual([{ format: 'mso_mdoc', vct: undefined, credential: 'MDOC-BYTES', notification_id: 'nid-1' }]);
-		expect(result.credentialMetadata).toMatchObject({ 'org.siros.secret_seed': { 'org.siros.nym_auth': 'SEED' } });
-
+		expect(result.credentialMetadata).toEqual({ display: [{ name: 'Nym auth' }] });
 		// The flow start carried the offer and redirect URI; the stream was opened with the bearer token.
 		const start = engine.posts.find((p) => p.method === 'wmp.flow.start')!;
 		expect(start.params).toMatchObject({ flow_type: 'oid4vci', params: { credential_offer_uri: 'https://issuer.test/offer/1', redirect_uri: 'https://wallet.test/cb' } });
@@ -345,6 +344,81 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		expect(engine.posts).toContainEqual(expect.objectContaining({
 			method: 'wmp.flow.error', params: expect.objectContaining({ flow_id: `${flowId}-sign-e` }),
 		}));
+	});
+
+	describe('credential metadata policy', () => {
+		/** An issuance whose completion the engine sends as plain (no response encryption). */
+		function plainCompletion(credentialMetadata: Record<string, unknown>) {
+			let flowId = '';
+			engine.onPost = (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-m' }, capabilities: { oid4vci: {} } };
+				if (m.method === 'wmp.flow.start') {
+					flowId = m.params.flow_id;
+					setTimeout(() => engine.push({ jsonrpc: '2.0', method: 'wmp.flow.complete', params: { flow_id: flowId, result: {
+						credentials: [{ format: 'dc+sd-jwt', credential: 'SDJWT' }], credential_metadata: credentialMetadata,
+					} } }), 0);
+					return { flow_id: flowId, flow_type: 'oid4vci' };
+				}
+				return {};
+			};
+			return () => flowId;
+		}
+
+		it('keeps only display and claims of a plain completion\'s credential_metadata', async () => {
+			plainCompletion({ display: [{ name: 'PID' }], claims: [{ path: ['age'] }], 'org.example.extra': 'DROPPED' });
+			const r = await transport.startOID4VCIFlow({ credentialOfferUri: 'https://i/offer' });
+			expect(r.success).toBe(true);
+			expect(r.credentialMetadata).toEqual({ display: [{ name: 'PID' }], claims: [{ path: ['age'] }] });
+		});
+
+		it('refuses a plain completion that carries a legacy secret member', async () => {
+			const flowId = plainCompletion({ display: [], 'org.siros.secret_seed': { 'org.siros.nym_auth': 'SEED' } });
+			const r = await transport.startOID4VCIFlow({ credentialOfferUri: 'https://i/offer' });
+			expect(r).toMatchObject({ success: false, error: { code: 'LEGACY_SECRET_MEMBER' } });
+			expect(r.credentials).toBeUndefined();
+			expect(JSON.stringify(r)).not.toContain('SEED');
+			await vi.waitFor(() => expect(engine.posts).toContainEqual(expect.objectContaining({
+				method: 'wmp.flow.cancel', params: expect.objectContaining({ flow_id: flowId() }),
+			})));
+		});
+
+		it('refuses a decrypted response that carries a legacy secret member, before using it', async () => {
+			let flowId = '';
+			engine.onPost = async (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-e' }, capabilities: { oid4vci: {}, flows: {} } };
+				if (m.method === 'wmp.flow.start' && m.params.flow_type === 'oid4vci') {
+					flowId = m.params.flow_id;
+					setTimeout(() => engine.push({ jsonrpc: '2.0', id: 'srv-p', method: 'wmp.flow.start', params: {
+						flow_type: 'sign', flow_id: `${flowId}-sign-1`,
+						params: { action: 'generate_proof', parent_flow_id: flowId, nonce: 'n1', proof_type: 'jwt',
+							credential_response_encryption: { alg: 'ECDH-ES', enc: 'A256GCM', required: true } },
+					} }), 0);
+					return { flow_id: flowId, flow_type: 'oid4vci' };
+				}
+				if (m.method === 'wmp.flow.complete' && String(m.params.flow_id).endsWith('-sign-1')) {
+					const jwk = m.params.result.credential_response_encryption_jwk;
+					const jwe = await new CompactEncrypt(new TextEncoder().encode(JSON.stringify({
+						credentials: [{ credential: 'MDOC' }],
+						credential_metadata: { 'org.siros.holder_commitments': ['C'] },
+					}))).setProtectedHeader({ alg: 'ECDH-ES', enc: 'A256GCM' }).encrypt(await importJWK(jwk, 'ECDH-ES'));
+					setTimeout(() => engine.push({ jsonrpc: '2.0', id: 'srv-d', method: 'wmp.flow.start', params: {
+						flow_type: 'sign', flow_id: `${flowId}-sign-2`, params: { action: 'decrypt_credential_response', parent_flow_id: flowId, jwe },
+					} }), 0);
+				}
+				return {};
+			};
+
+			const r = await transport.startOID4VCIFlow({ credentialOfferUri: 'https://i/offer' });
+			expect(r).toMatchObject({ success: false, error: { code: 'LEGACY_SECRET_MEMBER' } });
+			await vi.waitFor(() => expect(engine.posts).toContainEqual(expect.objectContaining({
+				method: 'wmp.flow.error', params: expect.objectContaining({ flow_id: `${flowId}-sign-2` }),
+			})));
+			// The engine never got a credential count for the refused response.
+			expect(engine.posts.some((p) => p.method === 'wmp.flow.complete' && p.params.flow_id === `${flowId}-sign-2`)).toBe(false);
+			expect(engine.posts).toContainEqual(expect.objectContaining({
+				method: 'wmp.flow.cancel', params: expect.objectContaining({ flow_id: flowId }),
+			}));
+		});
 	});
 
 	it('maps wmp.flow.error to a failed result', async () => {

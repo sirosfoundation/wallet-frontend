@@ -35,7 +35,9 @@
 
 import { CompactEncrypt, compactDecrypt, exportJWK, generateKeyPair, importJWK, type JWK, type KeyLike } from 'jose';
 import type { DcqlQuery } from 'dcql';
-import { OIDFlowWebSocketTransport, RELEASED_FLOW_ERROR, mapVerifierInfo } from './OIDFlowWebSocketTransport';
+import { OIDFlowWebSocketTransport, RELEASED_FLOW_ERROR, displayMetadataOnly, mapVerifierInfo } from './OIDFlowWebSocketTransport';
+import { LEGACY_SECRET_MEMBER } from '../errors';
+import { carriesLegacySecretMember } from '../encryption';
 import type { OIDFlowProgressEvent } from '../types/OIDFlowTypes';
 import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult } from '../types/OID4VCITypes';
 import type { OID4VPFlowParams, OID4VPFlowResult } from '../types/OID4VPTypes';
@@ -579,6 +581,12 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		}
 	}
 	private handleComplete(flow: VciFlow, r: Record<string, unknown>): void {
+		// The completion's own credential_metadata with a superseded secret member
+		// is refused, never ignored: nothing of it is returned or kept.
+		if (carriesLegacySecretMember(r.credential_metadata)) {
+			this.refuseLegacySecretMember(flow);
+			return;
+		}
 		const result = this.baseResult(flow);
 		const wire = (Array.isArray(r.credentials) ? r.credentials : []) as Array<Record<string, unknown>>;
 
@@ -607,10 +615,10 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 					credential: c.credential as string,
 					notification_id: c.notification_id as string | undefined,
 				}));
-			// Display members only (3.1.4.1); anything else is dropped by the engine.
-			if (r.credential_metadata && typeof r.credential_metadata === 'object') {
-				result.credentialMetadata = r.credential_metadata as Record<string, unknown>;
-			}
+			// Display members only (3.1.4.1), as on the WebSocket: anything else is
+			// dropped here without being read, whatever the engine sent.
+			const display = displayMetadataOnly(r.credential_metadata);
+			if (display) result.credentialMetadata = display;
 		}
 
 		if (Array.isArray(r.redacted_members) && r.redacted_members.length) {
@@ -1018,6 +1026,13 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 			credential_metadata?: Record<string, unknown>;
 		};
 
+		// Refused before anything else, on every response of the flow (as
+		// ClientHeldEncryptionKeys does): the whole issuance fails.
+		if (carriesLegacySecretMember(resp.credential_metadata)) {
+			this.refuseLegacySecretMember(flow);
+			throw new Error('LEGACY_SECRET_MEMBER: the credential response carries a superseded secret member');
+		}
+
 		if (resp.transaction_id) {
 			return dropUndefined({ transaction_id: resp.transaction_id, interval: resp.interval });
 		}
@@ -1030,6 +1045,17 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 			flow.credentialMetadata = { ...(flow.credentialMetadata ?? {}), ...resp.credential_metadata };
 		}
 		return { credential_count: creds.length };
+	}
+
+	/** Ends the issuance with LEGACY_SECRET_MEMBER, here and on the backend; nothing of the response is kept. */
+	private refuseLegacySecretMember(flow: VciFlow): void {
+		logger.warn('[WMP] refusing a credential response that carries a superseded secret member');
+		flow.decrypted = [];
+		flow.credentialMetadata = undefined;
+		this.endFlow(flow);
+		this.releasedFlows.add(flow.flowId);
+		this.cancelRemoteFlow(flow.flowId, 'legacy secret member');
+		this.settle(flow, this.errorResult(LEGACY_SECRET_MEMBER, 'The credential response carries a superseded secret member'));
 	}
 
 	private toSignRequest(childId: string, flowId: string, action: string, raw: Record<string, unknown>): SignHandlerRequest {

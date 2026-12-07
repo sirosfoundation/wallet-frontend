@@ -1816,7 +1816,7 @@ const PLAIN_RESPONSE_METADATA_MEMBERS = ['display', 'claims'] as const;
  * names). Anything else, notably an extension such as `org.siros.secret_seed`, is dropped
  * without being read, stored, merged or logged; a value that is not an object is ignored.
  */
-function displayMetadataOnly(raw: unknown): Record<string, unknown> | undefined {
+export function displayMetadataOnly(raw: unknown): Record<string, unknown> | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
 		return undefined;
 	}
