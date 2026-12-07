@@ -254,6 +254,20 @@ html.dark body {
 	text-overflow: ellipsis;
 }
 
+.siros-vertical-gradient {
+	background-color: var(--color-primary);
+	background-image: linear-gradient(
+		to bottom, var(--color-primary), #eff0f2 95%
+	);
+}
+
+html.dark .siros-vertical-gradient {
+	background-color: var(--color-primary);
+	background-image: linear-gradient(
+		to bottom, var(--color-primary), #ccc9c9c9 85%
+	);
+}
+
 button.reactour__close {
 	width: 15px;
 	top: 12px;

@@ -78,3 +78,27 @@ export const ScanQrIcon = ({ size = 24, className}: { size?: number; className?:
 		</g>
 	</svg>
 );
+
+export const CreditCardCheckIcon = createLucideIcon("credit-card-check", [
+	[
+		"path",
+		{
+			d: "M22 13V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h9",
+			key: "card"
+		}
+	],
+	[
+		"path",
+		{
+			d: "M2 10h20",
+			key: "stripe"
+		}
+	],
+	[
+		"path",
+		{
+			d: "m16 19 2 2 4-4",
+			key: "check"
+		}
+	],
+]);
