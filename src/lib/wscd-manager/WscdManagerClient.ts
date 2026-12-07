@@ -71,6 +71,11 @@ export class WscdManagerClient implements IWscdManagerClient {
 	#lock: Mutex = new Mutex();
 	#containerImportCallback: () => Promise<WscdContainer>;
 	#containerExportCallback: (container: WscdContainer) => Promise<void>;
+	/**
+	 * Keys this client generated in the current wallet session: the only keys
+	 * signOpenid4vciProofJwt signs without re-importing the wallet's container.
+	 */
+	#sessionKids = new Set<string>();
 
 	constructor(
 		hosts: IWscdManagerHost[] = [
@@ -194,9 +199,11 @@ export class WscdManagerClient implements IWscdManagerClient {
 	 * key generation persisted the new container through the exporter, but the
 	 * importer reads the keystore's React state, which only reflects it after a
 	 * re-render: re-seeding right away would import the container from before
-	 * the key existed and drop it ("key not found"). So the host signs with its
-	 * current state, and is re-seeded only if it does not know the key (a fresh
-	 * page, or a key generated in an earlier session).
+	 * the key existed and drop it ("key not found"). So a key generated in this
+	 * wallet session is signed with the host's current state. Any other key is
+	 * signed like in the other operations: the host is first re-seeded from the
+	 * current wallet's container, so a key the wallet does not hold (one cached
+	 * from a previous wallet, say) is not found.
 	 */
 	public async signOpenid4vciProofJwt(kid: string, signingInput: string): Promise<Uint8Array> {
 		const headerJwk = checkOpenid4vciProofJwt(signingInput);
@@ -213,6 +220,10 @@ export class WscdManagerClient implements IWscdManagerClient {
 				}
 				return host.sign(kid, data);
 			};
+			if (!this.#sessionKids.has(kid)) {
+				await this.#seedHostContainer(host);
+				return signWithKnownKey();
+			}
 			try {
 				return await signWithKnownKey();
 			} catch (err) {
@@ -238,6 +249,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 					publicKey = await host.exportPublicKey(kid);
 
 				keys.push({ kid, publicKey });
+				this.#sessionKids.add(kid);
 			}
 
 			await this.#persistHostContainer(host);
@@ -285,6 +297,26 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 			logger.debug(`Generated ${proofs.length} OpenID4VCI proof(s) with host '${host.id}'`);
 			return proofs;
+		});
+	}
+
+	/**
+	 * The wallet closed (logout, or another account is next): forget the keys
+	 * generated in its session and empty the hosts that hold a copy of its
+	 * container, so nothing of it can sign afterwards.
+	 */
+	public async resetWalletSession(): Promise<void> {
+		await this.#ready;
+		await this.#lock.runExclusive(async () => {
+			this.#sessionKids.clear();
+			for (const host of this.#availableHosts) {
+				if (!hostNeedsContainerImportExport(host)) continue;
+				try {
+					await host.importContainer({ keys: [], lifecycle: {} });
+				} catch (err) {
+					logger.warn(`Could not clear the keys of host '${host.id}': ${err}`);
+				}
+			}
 		});
 	}
 
