@@ -344,8 +344,10 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				params: dropUndefined(start),
 			});
 		} catch (e) {
+			// Answer the caller through the waiter (its timer cleared), so no
+			// abandoned promise times out later.
+			this.settle(flow, this.errorResult(rpcCode(e), e instanceof Error ? e.message : 'Flow start refused'));
 			this.endFlow(flow);
-			return this.errorResult(rpcCode(e), e instanceof Error ? e.message : 'Flow start refused');
 		}
 		return result;
 	}
@@ -360,8 +362,8 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				params: dropUndefined(params),
 			});
 		} catch (e) {
+			this.settle(flow, this.errorResult(rpcCode(e), e instanceof Error ? e.message : `${action} refused`));
 			this.endFlow(flow);
-			return this.errorResult(rpcCode(e), e instanceof Error ? e.message : `${action} refused`);
 		}
 		return result;
 	}
@@ -760,8 +762,10 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				params: dropUndefined(start),
 			});
 		} catch (e) {
+			// Answer the caller through the waiter (its timer cleared), so no
+			// abandoned promise times out later.
+			this.settleVp(flow, { success: false, error: { code: rpcCode(e), message: e instanceof Error ? e.message : 'Flow start refused' } });
 			this.endVpFlow(flow);
-			return { success: false, error: { code: rpcCode(e), message: e instanceof Error ? e.message : 'Flow start refused' } };
 		}
 		return result;
 	}
@@ -772,13 +776,9 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 			await this.wmp.call('wmp.flow.action', { wmp: this.wmp.meta(), flow_id: flow.flowId, action, params });
 		} catch (e) {
 			// A refused select_credentials also ends the flow with a terminal
-			// wmp.flow.error (3.2.3.1); the call's own error answers first.
+			// wmp.flow.error (3.2.3.1); whichever answers first settles the waiter.
+			this.settleVp(flow, { success: false, error: { code: rpcCode(e), message: e instanceof Error ? e.message : `${action} refused` } });
 			this.endVpFlow(flow);
-			if (flow.waiter) {
-				clearTimeout(flow.waiter.timer);
-				flow.waiter = null;
-			}
-			return { success: false, error: { code: rpcCode(e), message: e instanceof Error ? e.message : `${action} refused` } };
 		}
 		return result;
 	}

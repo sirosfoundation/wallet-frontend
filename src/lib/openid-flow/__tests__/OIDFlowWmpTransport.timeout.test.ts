@@ -15,6 +15,11 @@ vi.mock('@/config', async (importOriginal) => ({
 const RPC = 'https://engine.test/api/v2/wallet/rpc';
 type Msg = { jsonrpc: '2.0'; id?: string | number; method?: string; params?: any; result?: any; error?: any };
 
+/** Returned by onPost to answer the call with a JSON-RPC error. */
+class RpcError {
+	constructor(public code: number, public message: string) {}
+}
+
 /** A fake WMP server: answers POSTs and pushes events on one SSE stream. */
 class FakeEngine {
 	private controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -36,6 +41,9 @@ class FakeEngine {
 		this.posts.push(msg);
 		const result = await this.onPost(msg);
 		if (msg.id === undefined || !msg.method) return new Response('', { status: 202 });
+		if (result instanceof RpcError) {
+			return new Response(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: result.code, message: result.message } }), { status: 200 });
+		}
 		return new Response(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }), { status: 200 });
 	};
 }
@@ -107,4 +115,58 @@ describe('OIDFlowWmpTransport (step timeout)', () => {
 			method: 'wmp.flow.cancel', params: expect.objectContaining({ flow_id: flowId, reason: 'timeout' }),
 		})));
 	});
+
+
+	describe('a refused start or action RPC', () => {
+		/** Waits past the step timeout: an abandoned waiter would time out (and cancel the flow) by then. */
+		const pastTheStepTimeout = () => new Promise((r) => setTimeout(r, 250));
+		const timedOut = () => engine.posts.some((p) => p.method === 'wmp.flow.cancel' && p.params?.reason === 'timeout');
+
+		it('answers a refused issuance start through its waiter, which does not time out later', async () => {
+			engine.onPost = (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-r1' }, capabilities: { oid4vci: {} } };
+				if (m.method === 'wmp.flow.start') return new RpcError(-32602, 'bad offer');
+				return {};
+			};
+			const r = await transport.startOID4VCIFlow({ credentialOfferUri: 'https://issuer.test/offer' });
+			expect(r).toMatchObject({ success: false, error: { message: 'bad offer' } });
+			await pastTheStepTimeout();
+			expect(timedOut()).toBe(false);
+		});
+
+		it('answers a refused presentation start through its waiter, which does not time out later', async () => {
+			engine.onPost = (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-r2' }, capabilities: { oid4vp: {} } };
+				if (m.method === 'wmp.flow.start') return new RpcError(-32602, 'bad request uri');
+				return {};
+			};
+			const r = await transport.startOID4VPFlow({ requestUriRef: 'https://verifier.test/req/1', clientId: 'x509_san_dns:verifier.test' });
+			expect(r).toMatchObject({ success: false, error: { message: 'bad request uri' } });
+			await pastTheStepTimeout();
+			expect(timedOut()).toBe(false);
+		});
+
+		it('answers a refused presentation action through its waiter, which does not time out later', async () => {
+			engine.onPost = (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-r3' }, capabilities: { oid4vp: {} } };
+				if (m.method === 'wmp.flow.start') {
+					const flowId = m.params.flow_id;
+					setTimeout(() => engine.push({ jsonrpc: '2.0', method: 'wmp.flow.progress', params: { flow_id: flowId, step: 'awaiting_consent',
+						payload: { dcql_query: { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] }, verifier_info: { name: 'V' } } } }), 0);
+					return { flow_id: flowId, flow_type: 'oid4vp' };
+				}
+				if (m.method === 'wmp.flow.action') return new RpcError(-31001, 'selection refused');
+				return {};
+			};
+			await transport.startOID4VPFlow({ requestUriRef: 'https://verifier.test/req/1', clientId: 'x509_san_dns:verifier.test' });
+			const r = await transport.startOID4VPFlow({ selectedCredentials: [{
+				batchId: 1, credentialQueryId: 'pid', walletCredentialRef: '42', credentialRaw: 'SDJWT-RAW', holderKeyKid: 'kid-1', disclosedClaims: [],
+			}] });
+			expect(r).toMatchObject({ success: false, error: { message: 'selection refused' } });
+			await pastTheStepTimeout();
+			expect(timedOut()).toBe(false);
+		});
+	});
+
+	
 });
