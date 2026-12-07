@@ -226,12 +226,16 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		} else {
 			return;
 		}
-		if (this.wmp.hasSession()) {
-			this.wmp.call('wmp.flow.cancel', { wmp: this.wmp.meta(), flow_id: flowId, reason: 'released' })
-				.catch(() => {
-					// the backend ends the flow at its own timeout
-				});
-		}
+		this.cancelRemoteFlow(flowId, 'released');	
+	}
+
+	/** Best effort: the backend drops the flow now instead of at its own timeout. */
+	private cancelRemoteFlow(flowId: string, reason: string): void {
+		if (!this.wmp.hasSession()) return;
+		this.wmp.call('wmp.flow.cancel', { wmp: this.wmp.meta(), flow_id: flowId, reason })
+			.catch(() => {
+				// the backend ends the flow at its own timeout
+			});
 	}
 
 	private rejectWaiter(flow: VciFlow | VpFlow, err: Error): void {
@@ -384,6 +388,11 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				flow.waiter = null;
+				// The app reports the failure: end the flow here and on the backend,
+				// and refuse any sign sub-flow for it from now on.
+				this.endFlow(flow);
+				this.releasedFlows.add(flow.flowId);
+				this.cancelRemoteFlow(flow.flowId, 'timeout');
 				reject(new Error('Request timeout'));
 			}, STEP_TIMEOUT_MS);
 			flow.waiter = { resolve, reject, timer };
@@ -780,6 +789,11 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				flow.waiter = null;
+				// The app reports the failure: end the flow (its selection with it)
+				// here and on the backend, so nothing is signed or presented later.
+				this.endVpFlow(flow);
+				this.releasedFlows.add(flow.flowId);
+				this.cancelRemoteFlow(flow.flowId, 'timeout');
 				reject(new Error('Request timeout'));
 			}, timeoutMs);
 			flow.waiter = { resolve, reject, timer };
@@ -923,10 +937,9 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 	private async runSign(childId: string, p: Record<string, unknown>): Promise<void> {
 		const action = p.action as string;
 		const parentId = p.parent_flow_id as string;
+		const released = () => this.releasedFlows.has(parentId) || this.releasedFlows.has(this.authFlowOf(parentId));
 		try {
-			if (this.releasedFlows.has(parentId) || this.releasedFlows.has(this.authFlowOf(parentId))) {
-				throw new Error(RELEASED_FLOW_ERROR);
-			}
+			if (released()) throw new Error(RELEASED_FLOW_ERROR);
 			let result: Record<string, unknown>;
 			switch (action) {
 				case 'decrypt_credential_response':
@@ -944,6 +957,8 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				default:
 					throw new Error(`sign action ${action} is not supported over WMP yet`);
 			}
+			// Released or timed out while signing: the result is not handed over.
+			if (released()) throw new Error(RELEASED_FLOW_ERROR);
 			await this.wmp.notify('wmp.flow.complete', { wmp: this.wmp.meta(), flow_id: childId, result });
 		} catch (e) {
 			// A failure, not a refusal (data.reason "rejected" is reserved for a user decline).

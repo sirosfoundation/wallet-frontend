@@ -517,6 +517,29 @@ describe('OIDFlowWmpTransport (presentation)', () => {
 		}
 	});
 
+	it('does not hand over a presentation signed after the flow was released', async () => {
+		let finishSigning!: (r: { vpToken: string }) => void;
+		const signing = new Promise<{ vpToken: string }>((r) => { finishSigning = r; });
+		transport = new OIDFlowWmpTransport(RPC, 'wss://engine.test/api/v2/wallet', 'token-123');
+		transport.onSignRequest(async (req) => { signed.push(req); return signing; });
+		let outcome: Msg | undefined;
+		scriptPresentation(
+			(_id, handle) => ({ nonce: 'n', audience: 'a', credentials_to_include: [{ credential_query_id: 'pid' }], selection_handle: handle }),
+			(_flowId, m) => { outcome = m; },
+		);
+
+		await transport.startOID4VPFlow({ requestUriRef: 'https://verifier.test/req/1', clientId: 'x509_san_dns:verifier.test' });
+		const second = transport.startOID4VPFlow({ selectedCredentials: selected });
+		await vi.waitFor(() => expect(signed).toHaveLength(1));
+
+		transport.releaseFlow(); // the user cancelled while the signature was pending
+		await expect(second).rejects.toThrow('The flow was released locally');
+		finishSigning({ vpToken: JSON.stringify({ pid: ['LATE'] }) });
+		await vi.waitFor(() => expect(outcome).toBeDefined());
+		expect(outcome?.method).toBe('wmp.flow.error');
+		expect(JSON.stringify(engine.posts)).not.toContain('LATE');
+	});
+
 	it('reports no matching credentials as a decline and returns the redirect', async () => {
 		scriptPresentation(() => ({}), () => {});
 		await transport.startOID4VPFlow({ requestUriRef: 'https://verifier.test/req/1', clientId: 'x509_san_dns:verifier.test' });
