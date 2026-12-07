@@ -441,6 +441,62 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 			})));
 		});
 
+		it('stores an object-valued credential of a plain completion as its JSON', async () => {
+			const vc = { '@context': ['https://www.w3.org/ns/credentials/v2'], type: ['VerifiableCredential'], proof: { type: 'DataIntegrityProof' } };
+			engine.onPost = (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-o' }, capabilities: { oid4vci: {} } };
+				if (m.method === 'wmp.flow.start') {
+					const id = m.params.flow_id;
+					setTimeout(() => engine.push({ jsonrpc: '2.0', method: 'wmp.flow.complete', params: { flow_id: id, result: {
+						credentials: [{ format: 'ldp_vc', credential: vc }, { format: 'dc+sd-jwt', credential: 'SDJWT' }],
+					} } }), 0);
+					return { flow_id: id, flow_type: 'oid4vci' };
+				}
+				return {};
+			};
+			const r = await transport.startOID4VCIFlow({ credentialOfferUri: 'https://i/offer' });
+			expect(r.credentials?.map((c) => c.credential)).toEqual([JSON.stringify(vc), 'SDJWT']);
+		});
+
+		it.each([
+			['a credentials list', (vc: object) => ({ credentials: [{ credential: vc }] })],
+			['a single credential', (vc: object) => ({ credential: vc })],
+		])('stores an object-valued credential of a decrypted response (%s) as its JSON', async (_name, body) => {
+			const vc = { '@context': ['https://www.w3.org/ns/credentials/v2'], type: ['VerifiableCredential'] };
+			let flowId = '';
+			engine.onPost = async (m) => {
+				if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-j' }, capabilities: { oid4vci: {}, flows: {} } };
+				if (m.method === 'wmp.flow.start' && m.params.flow_type === 'oid4vci') {
+					flowId = m.params.flow_id;
+					setTimeout(() => engine.push({ jsonrpc: '2.0', id: 'srv-p', method: 'wmp.flow.start', params: {
+						flow_type: 'sign', flow_id: `${flowId}-sign-1`,
+						params: { action: 'generate_proof', parent_flow_id: flowId, nonce: 'n1', proof_type: 'jwt',
+							credential_response_encryption: { alg: 'ECDH-ES', enc: 'A256GCM', required: true } },
+					} }), 0);
+					return { flow_id: flowId, flow_type: 'oid4vci' };
+				}
+				if (m.method === 'wmp.flow.complete' && String(m.params.flow_id).endsWith('-sign-1')) {
+					const jwk = m.params.result.credential_response_encryption_jwk;
+					const jwe = await new CompactEncrypt(new TextEncoder().encode(JSON.stringify(body(vc))))
+						.setProtectedHeader({ alg: 'ECDH-ES', enc: 'A256GCM' }).encrypt(await importJWK(jwk, 'ECDH-ES'));
+					setTimeout(() => engine.push({ jsonrpc: '2.0', id: 'srv-d', method: 'wmp.flow.start', params: {
+						flow_type: 'sign', flow_id: `${flowId}-sign-2`, params: { action: 'decrypt_credential_response', parent_flow_id: flowId, jwe },
+					} }), 0);
+				}
+				if (m.method === 'wmp.flow.complete' && String(m.params.flow_id).endsWith('-sign-2')) {
+					setTimeout(() => engine.push({ jsonrpc: '2.0', method: 'wmp.flow.complete', params: { flow_id: flowId, result: {
+						credential_response_encrypted: true, credentials: [{ format: 'ldp_vc' }],
+					} } }), 0);
+				}
+				return {};
+			};
+
+			const r = await transport.startOID4VCIFlow({ credentialOfferUri: 'https://i/offer' });
+			expect(r.success).toBe(true);
+			expect(r.credentials?.[0]).toMatchObject({ format: 'ldp_vc', credential: JSON.stringify(vc) });
+			expect(typeof r.credentials?.[0].credential).toBe('string');
+		});
+
 		it('refuses a decrypted response that carries a legacy secret member, before using it', async () => {
 			let flowId = '';
 			engine.onPost = async (m) => {

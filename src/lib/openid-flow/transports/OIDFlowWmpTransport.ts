@@ -111,6 +111,16 @@ export interface WmpAuthOptions {
 	onAuthRejected?: () => boolean;
 }
 
+/**
+ * The value the wallet stores for an issued credential: the string as issued,
+ * or the JSON of an object credential (ldp_vc / VCDM), as ClientHeldEncryptionKeys
+ * does. Anything else is not a credential.
+ */
+function storedCredential(inner: unknown): string {
+	if (typeof inner === 'string' && inner !== '') return inner;
+	if (inner && typeof inner === 'object' && !Array.isArray(inner)) return JSON.stringify(inner);
+	throw new Error('the credential response has an unusable credential');
+}
 
 export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 	private readonly wmp: WmpClient;
@@ -627,11 +637,12 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 			if (flow.credentialMetadata) result.credentialMetadata = flow.credentialMetadata;
 		} else {
 			result.credentials = wire
-				.filter((c) => typeof c.credential === 'string')
+				.filter((c) => (typeof c.credential === 'string' && c.credential !== '')
+					|| (!!c.credential && typeof c.credential === 'object' && !Array.isArray(c.credential)))
 				.map((c) => ({
 					format: c.format as string | undefined,
 					vct: c.vct as string | undefined,
-					credential: c.credential as string,
+					credential: storedCredential(c.credential),
 					notification_id: c.notification_id as string | undefined,
 				}));
 			// Display members only (3.1.4.1), as on the WebSocket: anything else is
@@ -1035,8 +1046,8 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 			contentEncryptionAlgorithms: [key.enc],
 		});
 		const resp = JSON.parse(new TextDecoder().decode(plaintext)) as {
-			credentials?: Array<{ credential: string }>;
-			credential?: string;
+			credentials?: Array<{ credential: unknown }>;
+			credential?: unknown;
 			notification_id?: string;
 			transaction_id?: string;
 			interval?: number;
@@ -1055,8 +1066,10 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		}
 		const creds = resp.credentials ?? (resp.credential ? [{ credential: resp.credential }] : []);
 		if (!creds.length) throw new Error('decrypted response carries no credential');
-		for (const c of creds) {
-			flow.decrypted.push({ credential: c.credential, notification_id: resp.notification_id });
+		// Serialized before anything is kept: an unusable entry refuses the whole response.
+		const stored = creds.map((c) => storedCredential(c?.credential));
+		for (const credential of stored) {
+			flow.decrypted.push({ credential, notification_id: resp.notification_id });
 		}
 		if (resp.credential_metadata) {
 			flow.credentialMetadata = { ...(flow.credentialMetadata ?? {}), ...resp.credential_metadata };
