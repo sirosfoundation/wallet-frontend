@@ -43,7 +43,7 @@ const WelcomeSection = () => {
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();
 	const [banner] = useState(() => attentionBannerMessages[Math.floor(Math.random() * attentionBannerMessages.length)]);
-	
+
 	return (
 		<section className="px-8 pt-4 pb-8 siros-vertical-gradient">
 			<div className="flex flex-col gap-6 w-full max-w-md mx-auto">
