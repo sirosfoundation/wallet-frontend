@@ -19,15 +19,33 @@ class FakeEngine {
 	headers: Record<string, string>[] = [];
 	onPost: (m: Msg) => Promise<unknown> | unknown = () => ({});
 
+	/** Answers the next event-stream GET with this status instead (404: the session is gone). */
+	nextStreamStatus = 200;
+
 	push(msg: Msg): void {
 		const frame = `id: ${this.nextEventId++}\nevent: wmp\ndata: ${JSON.stringify(msg)}\n\n`;
 		this.controller?.enqueue(new TextEncoder().encode(frame));
+	}
+
+	/** The connection drops: the stream ends, the session stays. */
+	dropStream(): void {
+		this.controller?.close();
+		this.controller = null;
+	}
+
+	streamGets(): Record<string, string>[] {
+		return this.headers.filter((h) => h.Accept === 'text/event-stream');
 	}
 
 	fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = String(input);
 		const headers = (init?.headers ?? {}) as Record<string, string>;
 		this.headers.push(headers);
+		if (init?.method === 'GET' && url === `${RPC}/events` && this.nextStreamStatus !== 200) {
+			const status = this.nextStreamStatus;
+			this.nextStreamStatus = 200;
+			return new Response('', { status });
+		}
 		if (init?.method === 'GET' && url === `${RPC}/events`) {
 			const stream = new ReadableStream<Uint8Array>({ start: (c) => { this.controller = c; } });
 			return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
@@ -305,6 +323,47 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		await connecting;
 		expect(engine.posts.map((p) => p.method)).toContain('wmp.session.close');
 		expect(transport.isConnected()).toBe(false);
+	});
+
+	it('reconnects the same session from Last-Event-ID when only the stream is down', async () => {
+		let n = 0;
+		engine.onPost = (m) => m.method === 'wmp.session.create'
+			? { wmp: { version: '0.1', session_id: `ses-${++n}` }, capabilities: { oid4vci: {} } }
+			: {};
+		await transport.connect();
+		engine.push({ jsonrpc: '2.0', method: 'wmp.heartbeat', params: {} }); // event id 1
+		await tick();
+
+		engine.dropStream(); // the client starts backing off
+		await vi.waitFor(() => expect(transport.isConnected()).toBe(false));
+		await transport.connect(); // back in the foreground / online
+
+		expect(n).toBe(1);
+		expect(transport.isConnected()).toBe(true);
+		const gets = engine.streamGets();
+		expect(gets).toHaveLength(2);
+		expect(gets[1]).toMatchObject({ 'Wmp-Session-Id': 'ses-1', 'Last-Event-ID': '1' });
+
+		// The backoff the drop scheduled does not open yet another stream.
+		await tick(1100);
+		expect(engine.streamGets()).toHaveLength(2);
+	});
+
+	it('creates a new session when the engine no longer knows the old one', async () => {
+		let n = 0;
+		engine.onPost = (m) => m.method === 'wmp.session.create'
+			? { wmp: { version: '0.1', session_id: `ses-${++n}` }, capabilities: { oid4vci: {} } }
+			: {};
+		await transport.connect();
+		engine.dropStream();
+		await vi.waitFor(() => expect(transport.isConnected()).toBe(false));
+
+		engine.nextStreamStatus = 404; // the session expired while the page was away
+		await transport.connect();
+
+		expect(n).toBe(2);
+		expect(engine.streamGets().at(-1)).toMatchObject({ 'Wmp-Session-Id': 'ses-2' });
+		expect(transport.isConnected()).toBe(true);
 	});
 
 	it('opens a new session when connected again after a disconnect', async () => {

@@ -377,11 +377,28 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 	private ensureSession(): Promise<void> {
 		if (this.wmp.hasSession() && this.wmp.isStreaming()) return Promise.resolve();
 		if (!this.wmpOpening) {
-			this.wmpOpening = this.wmp
-				.open({ oid4vci: {}, oid4vp: {}, flows: {}, credential_notification: {} })
-				.finally(() => { this.wmpOpening = null; });
+			this.wmpOpening = this.openOrReconnect().finally(() => { this.wmpOpening = null; });
 		}
 		return this.wmpOpening;
+	}
+
+	/**
+	 * Only the stream is down (the client is backing off, or the page was in
+	 * the background): reconnect the same session, so the flows in progress
+	 * keep it and the missed events are replayed. A new session only when
+	 * there is none, or the engine no longer knows it.
+	 */
+	private async openOrReconnect(): Promise<void> {
+		if (this.wmp.hasSession()) {
+			try {
+				await this.wmp.reconnectStream();
+				return;
+			} catch (e) {
+				if (this.wmp.hasSession()) throw e; // still the same session: retried by the client's backoff
+				logger.debug('[WMP] the session is gone; creating a new one');
+			}
+		}
+		await this.wmp.open({ oid4vci: {}, oid4vp: {}, flows: {}, credential_notification: {} });
 	}
 	/** Resolves at the next step that needs the app, or at the end of the flow. */
 	private waitForStep(flow: VciFlow): Promise<OID4VCIFlowResult> {

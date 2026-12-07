@@ -94,6 +94,7 @@ export class WmpClient {
 	private streamAbort: AbortController | null = null;
 	private streamOpen = false;
 	private streamReconnects = 0;
+	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private closed = false;
 
 	private notificationHandlers = new Set<WmpNotificationHandler>();
@@ -208,10 +209,26 @@ export class WmpClient {
 		}
 	}
 
+	/**
+	 * Reopen the event stream of the current session now (the app came back
+	 * to the foreground or online), instead of waiting for the backoff: the
+	 * same session, from Last-Event-ID, so the events missed while the stream
+	 * was down are replayed. A session the engine no longer knows (404) is
+	 * forgotten, and the call rejects; the caller then creates a new one.
+	 */
+	async reconnectStream(): Promise<void> {
+		if (!this.hasSession()) throw new Error('No WMP session to reconnect');
+		if (this.streamOpen) return;
+		this.cancelScheduledReconnect();
+		this.streamReconnects = 0; // a reconnect asked for gets the whole budget again
+		await this.startStream();
+	}
+
 	/** Close the session (best effort) and stop the stream. */
 	async close(): Promise<void> {
 		const hadSession = this.hasSession();
 		this.closed = true;
+		this.cancelScheduledReconnect();
 		this.stopStream();
 		if (hadSession) {
 			try {
@@ -436,10 +453,17 @@ export class WmpClient {
 	}
 
 	private scheduleReconnect(delayMs: number): void {
-		setTimeout(() => {
+		this.cancelScheduledReconnect();
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
 			if (this.closed) return;
 			this.startStream().catch((e) => logger.debug('[WMP] stream reconnect failed', e));
 		}, delayMs);
+	}
+
+	private cancelScheduledReconnect(): void {
+		if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = null;
 	}
 
 	private emitStreamLost(error: Error): void {
