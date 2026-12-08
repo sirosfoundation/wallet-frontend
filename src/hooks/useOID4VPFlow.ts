@@ -21,6 +21,7 @@ import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/ope
 import { DcqlQuery } from 'dcql';
 import { getLeastUsedCredentialInstance } from '@/lib/services/CredentialBatchHelper';
 import { applySelectiveDisclosure } from '@/lib/verifiable-credentials';
+import { zkpSelectionFor } from '@/lib/openid-flow/utils/zkp-req-facts';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
 import { DCAPIRequest, DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
@@ -70,7 +71,9 @@ export interface UseOID4VPFlowReturn {
 	handleCredentialSelection: (
 		verifierInfo: OID4VPVerifierInfo,
 		dcqlQuery?: DcqlQuery.Input,
-		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>
+		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>,
+		/** The verifier's `client_metadata`, which a `zkp_req` query needs. */
+		clientMetadata?: Record<string, unknown>,
 	) => Promise<OID4VPFlowResult>;
 	/**
 	 * Send authorization response with selected credentials
@@ -269,7 +272,13 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	const handleCredentialSelection = useCallback(async (
 		verifierInfo: OID4VPVerifierInfo,
 		dcqlQuery?: DcqlQuery.Input,
-		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>
+		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>,
+		/**
+		 * The verifier's `client_metadata`, which a `zkp_req` query needs: it
+		 * names the proof backends and systems the verifier accepts, and the
+		 * presenter reads them to choose a pair.
+		 */
+		clientMetadata?: Record<string, unknown>,
 	): Promise<OID4VPFlowResult> => {
 		setIsLoading(true);
 		setError(null);
@@ -325,6 +334,17 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 				const instance = await getLeastUsedCredentialInstance(batchId, credentials, walletState);
 				if (!instance) continue;
 
+				// A `zkp_req` query discloses nothing, so it carries no claims to
+				// select; what the proof needs instead is the query itself, the
+				// verifier's metadata and the seed the issuer delivered with
+				// this credential. The channel's half is settled at signing.
+				const zkpSelection = zkpSelectionFor({
+					dcqlQuery,
+					descriptorId,
+					metadata: instance.metadata,
+					clientMetadata,
+				});
+
 				selected.push({
 					batchId,
 					credentialQueryId: descriptorId,
@@ -334,6 +354,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					disclosedClaims: dcqlQuery
 						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.flatMap(c => c.path ? [c.path] : []) ?? []
 						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.flatMap(f => f.path ? [f.path] : []) ?? [],
+					...zkpSelection,
 				});
 			}
 

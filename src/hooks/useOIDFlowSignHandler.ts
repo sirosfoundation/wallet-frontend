@@ -8,9 +8,10 @@ import {
 	deriveHolderKidFromCredential,
 	type ClaimPath,
 } from '@/lib/verifiable-credentials';
-import type { ZkpRequestFacts, ZkpService } from '@/lib/zkp-service';
+import type { ZkpQueryFacts, ZkpService } from '@/lib/zkp-service';
 import { isZkpRefusal } from '@/lib/zkp-service';
 import { useZkpService } from './useZkpService';
+import { zkpRequestFactsFor } from '@/lib/openid-flow/utils/zkp-req-facts';
 import { detectCredentialFormat, VerifiableCredentialFormat } from 'wallet-common';
 import { attestFlowIfEnabled, buildClientAttestationPop } from '@/lib/services/WIA';
 import { buildDPoPProof } from '@/lib/utils/dpop';
@@ -45,11 +46,11 @@ export type OIDFlowSignOptions = {
 		credentialRaw?: string;
 		/**
 		 * Present when the verifier asked for this credential through a
-		 * `zkp_req` query: the request-side facts the presenter needs. The
+		 * `zkp_req` query: the query and the verifier's metadata. The
 		 * credential's own format does not say so — a nym_auth attestation is
 		 * an ordinary mdoc, and presented as one when the query is ordinary.
 		 */
-		zkpReq?: ZkpRequestFacts;
+		zkpReq?: ZkpQueryFacts;
 		/**
 		 * The seed that opens this credential's commitment, read from the
 		 * record the issuer delivered it with. Without it the attestation
@@ -325,7 +326,7 @@ async function createVpToken(
 	credentialData: {
 		credentialRaw: string;
 		disclosedClaims?: ClaimPath[];
-		zkpReq?: ZkpRequestFacts;
+		zkpReq?: ZkpQueryFacts;
 		zkpSeed?: Uint8Array;
 	},
 	params: {
@@ -346,11 +347,12 @@ async function createVpToken(
 	// mdoc path and disclose it - the opposite of what a zkp_req query asked
 	// for. So the query's format is read before the credential's.
 	if (zkpReq) {
-		return createVpTokenFromZkpReq(zkp, wscd, {
-			credentialRaw,
-			zkpReq,
-			...(zkpSeed ? { zkpSeed } : {}),
-		});
+		return createVpTokenFromZkpReq(
+			zkp,
+			wscd,
+			{ credentialRaw, zkpReq, ...(zkpSeed ? { zkpSeed } : {}) },
+			{ nonce, audience, responseUri, origin, verifierJwkThumbprint },
+		);
 	}
 
 	switch (detectCredentialFormat(credentialRaw)) {
@@ -417,8 +419,15 @@ async function createVpTokenFromZkpReq(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		zkpReq: ZkpRequestFacts;
+		zkpReq: ZkpQueryFacts;
 		zkpSeed?: Uint8Array;
+	},
+	channel: {
+		nonce: string;
+		audience: string;
+		responseUri?: string;
+		origin?: string;
+		verifierJwkThumbprint?: string;
 	},
 ): Promise<string> {
 	const { credentialRaw, zkpReq, zkpSeed } = credentialData;
@@ -446,9 +455,40 @@ async function createVpTokenFromZkpReq(
 		throw new Error('The attestation carries no device key to sign the proof with');
 	}
 
+	// The channel's half of the facts is settled here and not at selection: the
+	// handover binds the response URI, the nonce and the verifier's encryption
+	// key, and a proof bound to a channel guessed earlier would be bound to the
+	// wrong one. The system is chosen against what this wallet actually loaded.
+	const built = await zkpRequestFactsFor({
+		query: zkpReq.query as Record<string, unknown>,
+		clientMetadata: zkpReq.clientMetadata,
+		channel: channel.origin
+			? { kind: 'dc_api', origin: channel.origin, nonce: channel.nonce }
+			: {
+					kind: 'response_uri',
+					clientId: channel.audience,
+					responseUri: channel.responseUri ?? '',
+					nonce: channel.nonce,
+				},
+		...(channel.verifierJwkThumbprint
+			? { jwkThumbprint: channel.verifierJwkThumbprint }
+			: {}),
+		loaded: await zkp.systems(),
+	});
+	if ('refusal' in built) {
+		throw new Error(
+			`No system both the verifier and this wallet can use: ${built.refusal}`,
+		);
+	}
+
 	try {
 		const { presentation } = await zkp.present(
-			{ ...zkpReq, credential: credentialRaw, seed: zkpSeed },
+			{
+				...built.facts,
+				...(zkpReq.rulebook ? { rulebook: zkpReq.rulebook } : {}),
+				credential: credentialRaw,
+				seed: zkpSeed,
+			},
 			(dataToSign) => wscd.signZkpStatement({ kid, dataToSign }),
 		);
 		return base64url.encode(presentation);

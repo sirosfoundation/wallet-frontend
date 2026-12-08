@@ -36,6 +36,7 @@ import type {
 } from '../types/OID4VPTypes';
 import type { CredentialsMatchedResult } from '@/lib/services/CredentialMatchingService';
 import type { ClaimPath } from '@/lib/verifiable-credentials/types';
+import type { ZkpQueryFacts } from '@/lib/zkp-service/types';
 import { logger } from '@/logger';
 import { TrustEvaluators, TrustStatus } from '../types';
 import { DcqlQuery } from 'dcql';
@@ -117,6 +118,10 @@ export interface SignRequest {
 			credentialQueryId?: string;
 			disclosedClaims?: ClaimPath[];
 			credentialRaw?: string;
+			/** The query half of the presenter's inputs, for a `zkp_req` query. */
+			zkpReq?: ZkpQueryFacts;
+			/** The seed delivered with that credential. */
+			zkpSeed?: Uint8Array;
 		}>;
 		responseUri?: string;
 		verifierJwkThumbprint?: string;
@@ -234,7 +239,15 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	private errorCallbacks = new Set<(error: Error) => void>();
 	private signHandlers = new Set<SignRequestHandler>();
 	private matchHandlers = new Set<MatchRequestHandler>();
-	private vpCredentialCache = new Map<string, { credentialRaw: string; disclosedClaims: ClaimPath[] }>();
+	private vpCredentialCache = new Map<
+		string,
+		{
+			credentialRaw: string;
+			disclosedClaims: ClaimPath[];
+			zkpReq?: ZkpQueryFacts;
+			zkpSeed?: Uint8Array;
+		}
+	>();
 	/** Client-held OID4VCI response-encryption keys and what they decrypted, per flow. */
 	private responseKeys = new ClientHeldEncryptionKeys();
 	/**
@@ -815,6 +828,11 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				this.vpCredentialCache.set(vpCacheKey(c.walletCredentialRef, c.credentialQueryId), {
 					credentialRaw: c.credentialRaw,
 					disclosedClaims: c.disclosedClaims ?? [],
+					// The presenter's inputs ride the cache, not the wire: the
+					// backend is told which credential answered which query,
+					// never the seed or the handover the proof was bound to.
+					...(c.zkpReq ? { zkpReq: c.zkpReq } : {}),
+					...(c.zkpSeed ? { zkpSeed: c.zkpSeed } : {}),
 				});
 			}
 
@@ -1402,6 +1420,11 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 						// wildcards, so keep the consented paths, narrowed to what the engine sent.
 						disclosedClaims: cached?.disclosedClaims.filter(path => echoed.has(path.join('.'))),
 						credentialRaw: cached?.credentialRaw,
+						// A zkp_req query discloses nothing, so the engine echoes no
+						// claims for it; what the signer needs is the presenter's
+						// inputs, which the consent cached.
+						...(cached?.zkpReq ? { zkpReq: cached.zkpReq } : {}),
+						...(cached?.zkpSeed ? { zkpSeed: cached.zkpSeed } : {}),
 					};
 				}),
 			},

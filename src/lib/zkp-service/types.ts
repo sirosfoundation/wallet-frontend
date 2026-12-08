@@ -30,22 +30,33 @@ export type VerifierIdForm = 'x509_san_dns' | 'semantic';
  * documentation uses — whoever validated the request supplies them, and the
  * presenter trusts them because they were checked before they arrived.
  */
-export interface ZkpRequestFacts {
-	/** The system to prove with, e.g. `urn:circuits:longfellow:nym_auth:v1`. */
-	system: string;
+export interface ZkpQueryFacts {
 	/** The verifier's `zkp_req` credential query. */
 	query: unknown;
 	/** The `client_metadata` the request carried. */
 	clientMetadata: unknown;
-	/** The channel's `Handover`, CBOR (OpenID4VP 1.0, B.2.6). */
-	handover: Uint8Array;
-	verifierIdForm: VerifierIdForm;
-	verifierId: string;
 	/**
 	 * The rulebook registry entry to compose through. Absent selects the
 	 * default (`config nym_auth`), which is what a caller should want.
 	 */
 	rulebook?: string;
+}
+
+/**
+ * The facts in full, once the channel is settled.
+ *
+ * The channel's half is added later than the query's on purpose: the handover
+ * binds the response URI, the nonce and the verifier's response-encryption key,
+ * and those are only final at the signing step. Binding a proof to a channel
+ * guessed at selection time would be binding it to the wrong one.
+ */
+export interface ZkpRequestFacts extends ZkpQueryFacts {
+	/** The system to prove with, e.g. `urn:circuits:longfellow:nym_auth:v1`. */
+	system: string;
+	/** The channel's `Handover`, CBOR (OpenID4VP 1.0, B.2.6). */
+	handover: Uint8Array;
+	verifierIdForm: VerifierIdForm;
+	verifierId: string;
 }
 
 /** Everything the presenter needs to answer one `zkp_req` query. */

@@ -6,6 +6,7 @@ import type { DcqlQuery } from 'dcql';
 import type { TrustEvaluation } from './TrustTypes';
 import { TrustStatus } from 'wallet-common';
 import type { ClaimPath } from '@/lib/verifiable-credentials/types';
+import type { ZkpQueryFacts } from '@/lib/zkp-service/types';
 
 // Note: These types are defined locally to avoid coupling to wallet-common exports
 // which may vary between versions. The transport layer handles conversion.
@@ -42,6 +43,20 @@ export interface OID4VPSelectedCredential {
 	holderKeyKid: string;
 	/** claims to disclose (was: disclosureSelection) */
 	disclosedClaims?: ClaimPath[];
+	/**
+	 * Present when this credential answers a `zkp_req` query: the query and the
+	 * verifier's metadata. The channel's half of the facts — the handover, the
+	 * system — is added at the signing step, where the response URI, the nonce
+	 * and the verifier's encryption key are final. All of it stays in the
+	 * wallet: the backend is told which credential answered which query, not
+	 * how the proof was composed.
+	 */
+	zkpReq?: ZkpQueryFacts;
+	/**
+	 * The seed the issuer delivered with this credential, which the proof opens
+	 * its commitment with. Never leaves the wallet either.
+	 */
+	zkpSeed?: Uint8Array;
 }
 
 /**

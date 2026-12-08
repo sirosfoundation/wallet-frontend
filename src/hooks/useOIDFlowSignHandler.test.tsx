@@ -830,14 +830,22 @@ describe('useOIDFlowSignHandler - zkp_req presentation', () => {
 	const DATA_TO_SIGN = new Uint8Array([9, 9]);
 	const SIGNATURE = new Uint8Array(64).fill(5);
 
-	/** The request-side facts, as the transport will hand them over. */
+	const SYSTEM = 'nym_auth-longfellow-mdoc-1';
+
+	/**
+	 * The query half, as the selection hands it over. The channel's half - the
+	 * handover and the system - is the handler's to settle.
+	 */
 	const zkpReq = {
-		system: 'urn:circuits:longfellow:nym_auth:v1',
 		query: { id: 'nym', format: 'zkp_req' },
-		clientMetadata: { vp_formats_supported: { zkp_req: {} } },
-		handover: new Uint8Array([8]),
-		verifierIdForm: 'x509_san_dns' as const,
-		verifierId: 'x509_san_dns:verifier.example',
+		clientMetadata: {
+			vp_formats_supported: {
+				zkp_req: {
+					proof_backend_values: ['longfellow-libzk-v1'],
+					system_id_values: [SYSTEM],
+				},
+			},
+		},
 	};
 
 	/** A nym_auth attestation: a bare IssuerSigned whose MSO carries a device key. */
@@ -879,6 +887,7 @@ describe('useOIDFlowSignHandler - zkp_req presentation', () => {
 
 	function fakeZkpService(overrides: Record<string, unknown> = {}) {
 		return {
+			systems: vi.fn(async () => [SYSTEM]),
 			present: vi.fn(async (_request: unknown, sign: (d: Uint8Array) => Promise<Uint8Array>) => {
 				await sign(DATA_TO_SIGN);
 				return { presentation: PRESENTATION };
@@ -919,11 +928,17 @@ describe('useOIDFlowSignHandler - zkp_req presentation', () => {
 		await answer;
 
 		expect(zkp.present).toHaveBeenCalledOnce();
-		expect(zkp.present.mock.calls[0][0]).toMatchObject({
+		const request = zkp.present.mock.calls[0][0] as { handover?: unknown };
+		expect(request).toMatchObject({
 			...zkpReq,
 			credential,
 			seed: SEED,
+			// Settled here, from the channel the sign request named.
+			system: SYSTEM,
+			verifierIdForm: 'semantic',
+			verifierId: baseParams.audience,
 		});
+		expect(request.handover).toBeInstanceOf(Uint8Array);
 		expect(wscdMock.generateDeviceResponse).not.toHaveBeenCalled();
 	});
 
@@ -945,6 +960,16 @@ describe('useOIDFlowSignHandler - zkp_req presentation', () => {
 		expect(JSON.parse(response.vpToken!)).toEqual({
 			nym: [base64url.encode(PRESENTATION)],
 		});
+	});
+
+	// Nothing this wallet holds circuits for: vp_formats_not_supported, said
+	// before the presenter is asked to do anything.
+	it('refuses when the verifier accepts no system this wallet loaded', async () => {
+		const zkp = fakeZkpService({ systems: vi.fn(async () => ['nym_auth-vega-mdoc-1']) });
+
+		const { answer } = await present(zkp);
+
+		await expect(answer).rejects.toThrow(/No system both the verifier and this wallet can use/);
 	});
 
 	it('refuses when the deployment serves no presenter', async () => {
