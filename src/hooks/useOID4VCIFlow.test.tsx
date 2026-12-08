@@ -36,10 +36,9 @@ const session = {
 const wrapper = ({ children }: { children: ReactNode }) => (
 	<SessionContext.Provider value={session}>
 		<CredentialsContext.Provider value={credentials}>
-			{/* The hook reads the ZKP service to check a delivered seed at
-			    receipt; null is a deployment with no presenter. */}
+			{/* The hook reads the ZKP service to check a delivered seed at receipt. */}
 			<ZkpServiceContext.Provider value={{ zkpService: null }}>
-			{children}
+				{children}
 			</ZkpServiceContext.Provider>
 		</CredentialsContext.Provider>
 	</SessionContext.Provider>
