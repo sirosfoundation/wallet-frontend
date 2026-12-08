@@ -14,7 +14,7 @@ Each file holds the query, the verifier's `client_metadata`, and the verdict:
   "query": { },                  // or "query_text" for text that is not JSON
   "client_metadata": { },        // or "client_metadata_text"
   "expect": { "valid": { "options": [[0, 1], [0]], "req_sets": true } }
-                                 // or { "error": "<code>", "item": n, "option": n }
+                                // or { "error": "<code>", "item": n, "option": n }
 }
 ```
 
