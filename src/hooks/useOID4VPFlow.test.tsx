@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	reportNoMatchingCredentials: vi.fn(),
 	releaseFlow: vi.fn(),
 	transport: { transportType: 'websocket' as string },
+	zkpService: () => null as unknown,
 }));
 
 vi.mock('@/lib/services/CredentialMatchingService', () => ({
@@ -39,6 +40,10 @@ vi.mock('@/context/CredentialsContext', async () => {
 vi.mock('./useOIDFlowSignHandler', () => ({
 	useOIDFlowSignHandler: () => ({ signPresentation: vi.fn() }),
 }));
+
+// A deployment with no presenter, which is what these cases are about: the
+// zkp_req matching has its own suite.
+vi.mock('./useZkpService', () => ({ useZkpService: () => mocks.zkpService() }));
 
 const dcqlQuery = {
 	credentials: [{ id: 'pid', format: 'dc+sd-jwt', meta: { vct_values: ['urn:eudi:pid:1'] } }],
