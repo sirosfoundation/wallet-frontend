@@ -19,6 +19,12 @@ indent_size = 2
 indent_style = space
 indent_size = 2
 
+# Copied verbatim from siros-wallet-core, and kept that way: reformatting them
+# would break the sync contract their README states.
+[src/lib/zkp-req/__vectors__/*.json]
+indent_style = space
+indent_size = 2
+
 [src/locales/*.json]
 # `npm run translations` does not insert final newline
 insert_final_newline = false
