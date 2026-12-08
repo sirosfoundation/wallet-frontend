@@ -40,8 +40,13 @@ async function handle(message: ZkpWorkerMessage): Promise<unknown> {
 			// The exports that read their inputs and answer: no artifacts, no
 			// prepared state. They run here so the module is instantiated once
 			// per wallet rather than once per thread that asks a question.
-			const fn = loaded[message.fn] as (...args: unknown[]) => unknown;
-			return fn(...message.args);
+			const fn = loaded[message.fn];
+			if (typeof fn !== 'function') {
+				throw new Error(
+					`the presenter module serves no ${message.fn}: it is older than this wallet expects`,
+				);
+			}
+			return (fn as (...args: unknown[]) => unknown)(...message.args);
 		}
 
 		case 'systems':

@@ -42,6 +42,36 @@ function refusalCodeOf(verdict: unknown): string | null {
 	return typeof error === 'string' ? error : null;
 }
 
+/** The review's refusal code, with a review that could not be made counting as one. */
+async function reviewRefusal(
+	review: (query: unknown, clientMetadata: unknown) => Promise<unknown>,
+	query: Record<string, unknown>,
+	clientMetadata: unknown,
+): Promise<string | null> {
+	try {
+		return refusalCodeOf(await review(query, clientMetadata));
+	} catch (error) {
+		logger.warn(`[zkp] the request could not be reviewed: ${String(error)}`);
+		return 'review_unavailable';
+	}
+}
+
+/** The usability verdict, or `null` where none could be obtained (fail-open). */
+async function usableVerdict(
+	credentialUsable:
+		| ((credential: string) => Promise<{ usable: boolean; code: string } | null>)
+		| undefined,
+	credential: string,
+): Promise<{ usable: boolean; code: string } | null> {
+	if (!credentialUsable) return null;
+	try {
+		return await credentialUsable(credential);
+	} catch (error) {
+		logger.warn(`[zkp] a credential could not be judged: ${String(error)}`);
+		return null;
+	}
+}
+
 /**
  * Whether a credential is of the type the query's `meta` names.
  *
@@ -109,7 +139,12 @@ export async function matchZkpReqCredentials({
 		// The request is judged before the wallet is searched: a query that
 		// breaks a rule of the protocol is refused with that rule's code, which
 		// is what the verifier is told.
-		const refusal = refusalCodeOf(await review(query, clientMetadata));
+		//
+		// A review that cannot be made at all - a presenter older than this
+		// wallet, a module that failed to load - is a refusal too. A matcher's
+		// answer is which queries can be answered; throwing into the flow turns
+		// "this request cannot be answered" into "something went wrong".
+		const refusal = await reviewRefusal(review, query, clientMetadata);
 		if (refusal) {
 			refusals.push({ queryId, code: refusal });
 			continue;
@@ -123,9 +158,10 @@ export async function matchZkpReqCredentials({
 		for (const credential of answering) {
 			// The presenter's own filter (form, issuer signature, validity), so
 			// an attestation that could never prove does not reach the consent.
-			// It fails open: a verdict it cannot give is not a reason to hide a
-			// credential the user holds.
-			const verdict = credentialUsable ? await credentialUsable(credential.data) : null;
+			// It fails open: a verdict it cannot give - including one it could
+			// not be asked for - is not a reason to hide a credential the user
+			// holds.
+			const verdict = await usableVerdict(credentialUsable, credential.data);
 			if (verdict?.usable === false) {
 				logger.info(`[zkp] a credential cannot present: ${verdict.code}`);
 				continue;

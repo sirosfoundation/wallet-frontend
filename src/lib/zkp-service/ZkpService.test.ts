@@ -169,6 +169,18 @@ describe('ZkpInPageHost', () => {
 		expect(result).toEqual({ presentation: PRESENTATION });
 	});
 
+	// A deployment serving a presenter older than this wallet. Saying which
+	// export is missing is the difference between a one-line fix and an
+	// afternoon.
+	it('says which export a module does not serve', async () => {
+		const { module } = fakeModule();
+		delete (module as { reviewZkpReqRequest?: unknown }).reviewZkpReqRequest;
+
+		await expect(inPageHost(module).call('reviewZkpReqRequest', [{}, {}])).rejects.toThrow(
+			/serves no reviewZkpReqRequest: it is older than this wallet expects/,
+		);
+	});
+
 	it('routes the stateless exports to the module', async () => {
 		const { module } = fakeModule();
 		const host = inPageHost(module);

@@ -79,8 +79,16 @@ export class ZkpInPageHost implements ZkpHost {
 
 	async call<T>(fn: StatelessExport, args: unknown[]): Promise<T> {
 		const module = await this.#moduleOnce();
-		const target = module[fn] as (...rest: unknown[]) => T;
-		return target(...args);
+		const target = module[fn];
+		if (typeof target !== 'function') {
+			// An older presenter build, served by a deployment that has not
+			// caught up. Saying which export is missing is the difference
+			// between a one-line fix and an afternoon.
+			throw new Error(
+				`the presenter module serves no ${fn}: it is older than this wallet expects`,
+			);
+		}
+		return (target as (...rest: unknown[]) => T)(...args);
 	}
 
 	dispose(): void {

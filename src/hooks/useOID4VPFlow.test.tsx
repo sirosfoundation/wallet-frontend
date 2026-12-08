@@ -404,6 +404,22 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 		expect(flowResult.error?.message).toContain('nym: item_member_unknown');
 	});
 
+	// The symptom of a deployment serving a presenter older than this wallet:
+	// the query is refused by name, not reported as a failure of the flow.
+	it('refuses by name when the review cannot be made at all', async () => {
+		mocks.zkpService = () => ({
+			review: vi.fn(async () => {
+				throw new Error('the presenter module serves no reviewZkpReqRequest');
+			}),
+			credentialUsable: vi.fn(async () => ({ usable: true, code: '' })),
+		});
+
+		const { flowResult } = await select();
+
+		expect(flowResult.success).toBe(false);
+		expect(flowResult.error?.message).toContain('nym: review_unavailable');
+	});
+
 	// The attestation can still be selected: it just cannot prove, and the
 	// signer refuses with a reason the user can act on (re-receive it).
 	it('selects a credential whose record carries no seed, without one', async () => {

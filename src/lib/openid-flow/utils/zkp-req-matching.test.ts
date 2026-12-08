@@ -223,6 +223,39 @@ describe('matchZkpReqCredentials', () => {
 		expect(refusals).toEqual([{ queryId: 'other', code: 'format_not_zkp_req' }]);
 	});
 
+	// A presenter older than this wallet, or a module that failed to load. The
+	// matcher's answer is which queries can be answered; throwing into the flow
+	// would turn "this request cannot be answered" into "something went wrong".
+	it('refuses a query whose review could not be made at all', async () => {
+		const { matches, refusals } = await matchZkpReqCredentials({
+			dcqlQuery,
+			credentials,
+			clientMetadata,
+			review: async () => {
+				throw new Error('the presenter module serves no reviewZkpReqRequest');
+			},
+		});
+
+		expect(matches).toEqual([]);
+		expect(refusals).toEqual([{ queryId: 'nym', code: 'review_unavailable' }]);
+	});
+
+	// Fail-open, for the same reason the verdict it cannot give fails open: a
+	// question that could not be asked is not an answer about the credential.
+	it('keeps a credential whose usability could not be asked about', async () => {
+		const { matches } = await matchZkpReqCredentials({
+			dcqlQuery,
+			credentials: [mdocCredential(NYM_AUTH, 2)],
+			clientMetadata,
+			review: valid,
+			credentialUsable: async () => {
+				throw new Error('the presenter module serves no credentialUsable');
+			},
+		});
+
+		expect(matches).toEqual([{ input_descriptor_id: 'nym', credential_id: '2' }]);
+	});
+
 	it('reports a review it could not read at all', async () => {
 		const { refusals } = await matchZkpReqCredentials({
 			dcqlQuery,
