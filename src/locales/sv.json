@@ -684,7 +684,6 @@
 	},
 	"secondSecurityKey": {
 		"alreadyRegistered": "Denna säkerhetsnyckel är redan registrerad. Vänligen använd en annan.",
-		"authOnceMore": "Autentisera med din säkerhetsnyckel en gång till.",
 		"cancelled": "Inställningen av säkerhetsnyckeln avbröts. Försök igen eller hoppa över.",
 		"confirm": "Bekräfta",
 		"description": "Detta ger dig en säkerhetskopia och säkerställer att du kan komma åt ditt plånbokskonto.",

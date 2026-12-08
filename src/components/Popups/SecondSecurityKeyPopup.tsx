@@ -42,7 +42,7 @@ const SecondSecurityKeyPopup = ({ onDone, onInlineChange }: Props) => {
 		onInlineChange?.(false), [onInlineChange]);
 
 	const onYes = () => {
-		addKey.begin('security-key')
+		addKey.begin('security-key');
 	};
 
 	const askForLabel = useCallback(() => new Promise<string>((resolve) => {
@@ -91,7 +91,7 @@ const SecondSecurityKeyPopup = ({ onDone, onInlineChange }: Props) => {
 					authOnceMoreMessage={t('registerPasskey.authOnceMore')}
 				/>
 			</div>
-		)
+		);
 	}
 
 	return (

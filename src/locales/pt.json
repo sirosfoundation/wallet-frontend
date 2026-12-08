@@ -684,7 +684,6 @@
 	},
 		"secondSecurityKey": {
 		"alreadyRegistered": "Esta chave de segurança já está registada. Utilize outra.",
-		"authOnceMore": "Autentique-se com a sua chave de segurança mais uma vez.",
 		"cancelled": "A configuração da chave de segurança foi cancelada. Tente novamente ou ignore.",
 		"confirm": "Confirmar",
 		"description": "Isto dará uma cópia de segurança e garantirá que pode aceder à sua conta da carteira.",

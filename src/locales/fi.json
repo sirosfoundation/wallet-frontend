@@ -684,7 +684,6 @@
 	},
 	"secondSecurityKey": {
 		"alreadyRegistered": "Tämä turva-avain on jo rekisteröity. Käytä toista.",
-		"authOnceMore": "Todennathan turva-avaimellasi vielä kerran.",
 		"cancelled": "Turva-avaimen asetus peruutettiin. Yritä uudelleen tai ohita.",
 		"confirm": "Vahvista",
 		"description": "Tämä antaa sinulle varmuuskopion ja varmistaa, että voit käyttää lompakkotiliäsi.",

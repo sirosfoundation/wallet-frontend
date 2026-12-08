@@ -684,7 +684,6 @@
 	},
 	"secondSecurityKey": {
 		"alreadyRegistered": "This security key is already registered. Please use a different one.",
-		"authOnceMore": "Please authenticate with your security key once more.",
 		"cancelled": "The security key setup was cancelled. Try again or skip.",
 		"confirm": "Confirm",
 		"description": "This will give you a backup and make sure you can access your wallet account.",
