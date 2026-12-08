@@ -1,5 +1,10 @@
+import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+import { base64url } from 'jose';
+import { cborEncode, DataItem } from '@auth0/mdl/lib/cbor';
+import SessionContext from '@/context/SessionContext';
+import CredentialsContext, { type ExtendedVcEntity } from '@/context/CredentialsContext';
 
 import { useOID4VPFlow, type OID4VPErrorActions } from './useOID4VPFlow';
 import type { OID4VPFlowResult } from '@/lib/openid-flow/types/OID4VPTypes';
@@ -15,7 +20,10 @@ const mocks = vi.hoisted(() => ({
 	zkpService: () => null as unknown,
 }));
 
-vi.mock('@/lib/services/CredentialMatchingService', () => ({
+// Only the entry point is stubbed: `shapeCredential` stays real, because the
+// zkp_req match reads a credential's own type through it.
+vi.mock('@/lib/services/CredentialMatchingService', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/lib/services/CredentialMatchingService')>()),
 	matchCredentials: mocks.matchCredentials,
 }));
 
@@ -234,5 +242,205 @@ describe('useOID4VPFlow / cancelling releases the flow', () => {
 		unmount();
 
 		expect(mocks.releaseFlow).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('useOID4VPFlow / a zkp_req query', () => {
+	const NYM_AUTH = 'eu.europa.ec.eudi.nym_auth.1';
+	const SEED = new Uint8Array(16).fill(7);
+	const BATCH_ID = 7;
+
+	/** A bare IssuerSigned whose MSO names the doctype, which is what shaping reads. */
+	function nymAuthMdoc(): string {
+		const issuerSigned = new Map<string, unknown>([
+			['nameSpaces', new Map([[NYM_AUTH, []]])],
+			[
+				'issuerAuth',
+				[
+					cborEncode(new Map([[1, -7]])),
+					new Map(),
+					cborEncode(DataItem.fromData(new Map([['docType', NYM_AUTH]]))),
+					new Uint8Array(64),
+				],
+			],
+		]);
+		return base64url.encode(cborEncode(issuerSigned));
+	}
+
+	const credentialRaw = nymAuthMdoc();
+
+	const zkpCredentialQuery = {
+		id: 'nym',
+		format: 'zkp_req',
+		meta: { source_format: 'mso_mdoc', doctype_value: NYM_AUTH },
+		_req: [{ fn_id: 'pseudonym', return: 'nym' }],
+	};
+	const zkpDcqlQuery = { credentials: [zkpCredentialQuery] } as unknown as DcqlQuery.Input;
+	const clientMetadata = {
+		vp_formats_supported: {
+			zkp_req: {
+				proof_backend_values: ['longfellow-libzk-v1'],
+				system_id_values: ['nym_auth-longfellow-mdoc-1'],
+			},
+		},
+	};
+
+	/** The record as stored: the delivered opening rides its metadata. */
+	const storedCredential = {
+		credentialId: 70,
+		batchId: BATCH_ID,
+		instanceId: 0,
+		format: 'mso_mdoc',
+		data: credentialRaw,
+		kid: 'kid-nym',
+		credentialIssuerIdentifier: 'https://issuer.example',
+		credentialConfigurationId: 'nym_auth',
+		metadata: [
+			{
+				type: 'hash_commitment',
+				value: { alg: 'sha-256', path: [NYM_AUTH, 'ssc'], opening: base64url.encode(SEED) },
+			},
+		],
+	};
+
+	const vcEntityList = [
+		{ ...storedCredential, instances: [{ instanceId: 0, sigCount: 0 }] },
+	] as unknown as ExtendedVcEntity[];
+
+	const keystore = {
+		getCalculatedWalletState: () => ({ credentials: [storedCredential] }),
+	};
+
+	function renderWithCredentials() {
+		const onError = vi.fn<(error: Error, actions?: OID4VPErrorActions) => void>();
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<SessionContext.Provider value={{ keystore, api: {} } as never}>
+				<CredentialsContext.Provider value={{ vcEntityList } as never}>
+					{children}
+				</CredentialsContext.Provider>
+			</SessionContext.Provider>
+		);
+		const { result } = renderHook(
+			() =>
+				useOID4VPFlow({
+					onError,
+					onCredentialSelection: vi.fn().mockResolvedValue(new Map([['nym', BATCH_ID]])),
+				}),
+			{ wrapper },
+		);
+		return { result, onError };
+	}
+
+	async function select() {
+		const { result, onError } = renderWithCredentials();
+		let flowResult: OID4VPFlowResult | undefined;
+		await act(async () => {
+			flowResult = await result.current.handleCredentialSelection(
+				verifierInfo,
+				zkpDcqlQuery,
+				undefined,
+				clientMetadata,
+			);
+		});
+		return { flowResult: flowResult!, onError };
+	}
+
+	beforeEach(() => {
+		mocks.transport.transportType = 'websocket';
+		mocks.matchCredentials.mockReset();
+		mocks.reportNoMatchingCredentials.mockReset().mockResolvedValue(null);
+		mocks.zkpService = () => ({
+			review: vi.fn(async () => ({ valid: { options: [[0]], req_sets: false } })),
+			credentialUsable: vi.fn(async () => ({ usable: true, code: '' })),
+		});
+	});
+
+	// The whole chain in one: the presenter reads the query, the wallet is
+	// searched by type, the user's pick becomes a selection, and the selection
+	// carries what the proof will need.
+	it('matches, selects, and carries the query and the seed', async () => {
+		const { flowResult } = await select();
+
+		expect(flowResult.success).toBe(true);
+		expect(flowResult.selectedCredentials).toEqual([
+			{
+				batchId: BATCH_ID,
+				credentialQueryId: 'nym',
+				walletCredentialRef: '70',
+				credentialRaw,
+				holderKeyKid: 'kid-nym',
+				disclosedClaims: [],
+				zkpReq: { query: zkpCredentialQuery, clientMetadata },
+				zkpSeed: SEED,
+			},
+		]);
+	});
+
+	// The dcql library never sees the query: it cannot parse `_req`, and being
+	// handed one fails over the whole request rather than that entry.
+	it('does not hand the zkp_req query to the dcql matcher', async () => {
+		await select();
+
+		expect(mocks.matchCredentials).not.toHaveBeenCalled();
+	});
+
+	it('refuses by name when the deployment serves no presenter', async () => {
+		mocks.zkpService = () => null;
+
+		const { flowResult } = await select();
+
+		expect(flowResult.success).toBe(false);
+		expect(flowResult.error?.message).toContain('nym: no_presenter');
+	});
+
+	it('refuses by name when the presenter will not read the query', async () => {
+		mocks.zkpService = () => ({
+			review: vi.fn(async () => ({ error: 'item_member_unknown', item: 0 })),
+			credentialUsable: vi.fn(async () => ({ usable: true, code: '' })),
+		});
+
+		const { flowResult } = await select();
+
+		expect(flowResult.error?.message).toContain('nym: item_member_unknown');
+	});
+
+	// The attestation can still be selected: it just cannot prove, and the
+	// signer refuses with a reason the user can act on (re-receive it).
+	it('selects a credential whose record carries no seed, without one', async () => {
+		const withoutSeed = { ...storedCredential, metadata: [] };
+		const onError = vi.fn();
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<SessionContext.Provider
+				value={{ keystore: { getCalculatedWalletState: () => ({ credentials: [withoutSeed] }) }, api: {} } as never}
+			>
+				<CredentialsContext.Provider
+					value={{ vcEntityList: [{ ...withoutSeed, instances: [{ instanceId: 0, sigCount: 0 }] }] } as never}
+				>
+					{children}
+				</CredentialsContext.Provider>
+			</SessionContext.Provider>
+		);
+		const { result } = renderHook(
+			() =>
+				useOID4VPFlow({
+					onError,
+					onCredentialSelection: vi.fn().mockResolvedValue(new Map([['nym', BATCH_ID]])),
+				}),
+			{ wrapper },
+		);
+
+		let flowResult: OID4VPFlowResult | undefined;
+		await act(async () => {
+			flowResult = await result.current.handleCredentialSelection(
+				verifierInfo,
+				zkpDcqlQuery,
+				undefined,
+				clientMetadata,
+			);
+		});
+
+		expect(flowResult!.success).toBe(true);
+		expect(flowResult!.selectedCredentials?.[0]).toMatchObject({ zkpReq: expect.any(Object) });
+		expect(flowResult!.selectedCredentials?.[0]).not.toHaveProperty('zkpSeed');
 	});
 });
