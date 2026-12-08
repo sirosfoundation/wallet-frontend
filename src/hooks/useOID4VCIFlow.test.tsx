@@ -7,6 +7,7 @@ import CredentialsContext, {
 import SessionContext, {
 	type SessionContextValue,
 } from '@/context/SessionContext';
+import { ZkpServiceContext } from '@/context/ZkpServiceContext';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import useOID4VCIFlow from './useOID4VCIFlow';
 
@@ -35,7 +36,11 @@ const session = {
 const wrapper = ({ children }: { children: ReactNode }) => (
 	<SessionContext.Provider value={session}>
 		<CredentialsContext.Provider value={credentials}>
+			{/* The hook reads the ZKP service to check a delivered seed at
+			    receipt; null is a deployment with no presenter. */}
+			<ZkpServiceContext.Provider value={{ zkpService: null }}>
 			{children}
+			</ZkpServiceContext.Provider>
 		</CredentialsContext.Provider>
 	</SessionContext.Provider>
 );

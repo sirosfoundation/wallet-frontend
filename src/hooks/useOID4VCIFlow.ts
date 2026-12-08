@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
 import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
 import type { ParsingEngineI } from 'wallet-common';
@@ -7,7 +7,12 @@ import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/ope
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
 import { notify } from '@/context/notifier';
-import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
+import {
+	acceptAuxiliaryData,
+	deriveHolderKidFromCredential,
+	type SeedCommitmentCheck,
+} from '@/lib/verifiable-credentials';
+import { useZkpService } from './useZkpService';
 import CredentialsContext from '@/context/CredentialsContext';
 import { logger } from '@/logger';
 import { dispatchCredentialNotifications } from '@/lib/openid-flow/utils/credentialNotifications';
@@ -85,6 +90,18 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 	const { credentialEngine } = useContext(CredentialsContext);
 	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	// The receipt-time check lives in the presenter wasm, so it is only
+	// available where the deployment serves one. Absent, a delivered seed
+	// stores as delivered - the engine's own rule - and the proving step is
+	// what validates the document.
+	const zkpService = useZkpService();
+	const seedCommits: SeedCommitmentCheck | undefined = useMemo(
+		() =>
+			zkpService
+				? (credential, seed) => zkpService.seedCommits(credential, seed)
+				: undefined,
+		[zkpService],
+	);
 	const transportContext = useOIDFlowTransportSafe();
 
 	const abortRef = useRef<AbortController>(new AbortController());
@@ -443,6 +460,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 					credentialIssuer,
 					credentialConfigurationId: id,
 					parsingEngine: credentialParsingEngine,
+					...(seedCommits ? { seedCommits } : {}),
 				}),
 			));
 
@@ -487,7 +505,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		} finally {
 			setIsLoading(false);
 		}
-	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport]);
+	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport, seedCommits]);
 
 	return {
 		handleCredentialOffer,
@@ -564,11 +582,12 @@ function groupByConfiguration(
  */
 async function prepareBatch(
 	batch: IssuedCredential[],
-	{ batchId, credentialIssuer, credentialConfigurationId, parsingEngine }: {
+	{ batchId, credentialIssuer, credentialConfigurationId, parsingEngine, seedCommits }: {
 		batchId: number;
 		credentialIssuer: string;
 		credentialConfigurationId: string;
 		parsingEngine: ParsingEngineI;
+		seedCommits?: SeedCommitmentCheck;
 	},
 ) {
 	const formats = batch.map(c =>
@@ -588,6 +607,22 @@ async function prepareBatch(
 		) {
 			kid = await deriveHolderKidFromCredential(c.credential, format) ?? '';
 		}
+		// The issuer's delivered secrets ride the Credential Response's own
+		// metadata, never the published configuration's. A nym_auth seed that
+		// does not commit to this credential is dropped here rather than
+		// stored: it could only fail later, in a presentation, where nothing
+		// would be able to say why.
+		const { entries: metadata, refusals } = await acceptAuxiliaryData(
+			c.credentialMetadata,
+			c.credential,
+			seedCommits,
+		);
+		if (refusals.length > 0) {
+			logger.warn(
+				`[OID4VCI] delivered auxiliary data refused: ${refusals.join(', ')}`,
+			);
+		}
+
 		return {
 			data: c.credential,
 			format,
@@ -596,6 +631,7 @@ async function prepareBatch(
 			credentialIssuerIdentifier: credentialIssuer,
 			credentialConfigurationId,
 			instanceId: idx,
+			...(metadata.length ? { metadata } : {}),
 		};
 	}));
 

@@ -17,6 +17,7 @@ import {
 	Keypair,
 	SignSdJwtPresentationRequest,
 	SignVcdm2PresentationRequest,
+	SignZkpStatementRequest,
 	WscdEligibilityRequirements,
 } from './types';
 import {
@@ -80,6 +81,17 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 		const kbJwt = `${signingInput}.${base64url.encode(sig)}`;
 		return sdJwt + kbJwt;
+	}
+
+	public async signZkpStatement({
+		kid,
+		dataToSign,
+	}: SignZkpStatementRequest): Promise<Uint8Array> {
+		// The presenter composed the statement; the WSCD only signs it, with
+		// the credential's own key. Nothing here inspects the bytes: their
+		// meaning is the presenter's, and reading them would be a second
+		// implementation of its rules.
+		return this.#dispatchSignRequest(kid, dataToSign);
 	}
 
 	public async signVcdm2Presentation({
