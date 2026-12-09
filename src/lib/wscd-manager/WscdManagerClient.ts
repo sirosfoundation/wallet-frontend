@@ -18,6 +18,7 @@ import {
 	SignSdJwtPresentationRequest,
 	SignVcdm2PresentationRequest,
 	WscdEligibilityRequirements,
+	WscdKeyAlgorithm,
 } from './types';
 import {
 	buildOid4vpDcApiSessionTranscript,
@@ -29,6 +30,11 @@ import { base64url } from 'jose';
 import { logger } from '@/logger';
 import { Mutex } from '../utils';
 import { prepareVcdm2Presentation } from '../verifiable-credentials/formats/vcdm2';
+
+/**
+ * The algorithm holder keys are generated for.
+ */
+const HOLDER_KEY_ALGORITHM: WscdKeyAlgorithm = 'ES256';
 
 export class WscdManagerClient implements IWscdManagerClient {
 	#ready: Promise<void>;
@@ -161,7 +167,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 			const keys: Keypair[] = [];
 			for (let i = 0; i < count; i++) {
-				const kid = await host.generateKey(),
+				const kid = await host.generateKey(HOLDER_KEY_ALGORITHM),
 					publicKey = await host.exportPublicKey(kid);
 
 				keys.push({ kid, publicKey });
@@ -186,14 +192,15 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 			const proofs: string[] = [];
 			for (const { nonce, audience, issuer } of requests) {
-				const kid = await host.generateKey();
+				const kid = await host.generateKey(HOLDER_KEY_ALGORITHM);
 				const publicKey = await host.exportPublicKey(kid);
+				const alg = await host.keyAlgorithm(kid);
 
 				const proof = await this.#signCompactJws(
 					host,
 					kid,
 					{
-						alg: 'ES256',
+						alg,
 						typ: 'openid4vci-proof+jwt',
 						jwk: { ...publicKey, kid, key_ops: ['verify'] },
 					},
