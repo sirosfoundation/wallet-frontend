@@ -1089,7 +1089,6 @@ describe('WasmEngine', () => {
 	});
 });
 
-
 describe('OIDFlowWasmTransport: nothing is signed after a flow ends', () => {
 	let storage: MemoryStorage;
 	beforeEach(() => { storage = new MemoryStorage(); });
@@ -1151,5 +1150,18 @@ describe('OIDFlowWasmTransport: nothing is signed after a flow ends', () => {
 		finishSigning({ vpToken: '{"pid":["kb-token"]}' });
 		await vi.waitFor(() => expect(seen.vp).toBeDefined());
 		expect(seen.vp).toBe('The flow was released locally');
+	});
+});
+
+describe('OIDFlowWasmTransport: the key algorithm the engine asks for', () => {
+	it('answers an ES256 key ask, and refuses one for another algorithm without generating a key', async () => {
+		const generateKeypairs = vi.fn(async () => [{ kid: 'k1', publicKey: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } }]);
+		const t = transport(fakeEngine({}), new MemoryStorage(), { ...fakeWscd(), generateKeypairs } as never);
+		const host = t as any;
+		await expect(host.hostSigningKey({ flow_id: 'f1', algorithm: 'ES256' })).resolves.toMatchObject({ jwk: { kid: 'k1', crv: 'P-256' } });
+		await expect(host.hostSigningKey({ flow_id: 'f1' })).resolves.toMatchObject({ jwk: { kid: 'k1' } }); // older engines
+		generateKeypairs.mockClear();
+		await expect(host.hostSigningKey({ flow_id: 'f1', algorithm: 'ES384' })).rejects.toThrow('unsupported key algorithm ES384');
+		expect(generateKeypairs).not.toHaveBeenCalled();
 	});
 });

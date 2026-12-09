@@ -82,6 +82,12 @@ export interface EngineSigningKeyParams {
 	key_id?: string | null;
 	/** A new key must be generated (each credential in a batch binds to its own key). */
 	fresh?: boolean;
+	/**
+	 * The JWS algorithm the key must sign with (engine 0.18+), chosen from
+	 * what the issuer accepts: ES256 for P-256, ES384 for P-384. Absent from
+	 * older engines, which only asked for ES256.
+	 */
+	algorithm?: string;
 }
 
 /** host.dpopProof: a whole DPoP proof from the wallet's client-held key. */

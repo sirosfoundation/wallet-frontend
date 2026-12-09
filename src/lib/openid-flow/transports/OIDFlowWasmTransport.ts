@@ -1222,6 +1222,11 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			// Renewal (re-signing with an existing key) is not started by this transport.
 			throw new Error('signing with an existing key is not supported');
 		}
+		// The WSCD makes P-256 keys: a key of another algorithm is refused,
+		// never answered with an ES256 key the issuer would reject.
+		if (p.algorithm !== undefined && p.algorithm !== 'ES256') {
+			throw new Error(`unsupported key algorithm ${p.algorithm}`);
+		}
 		const wscd = this.requireWscd();
 		const [keypair] = await wscd.generateKeypairs(1);
 		if (!keypair) throw new Error('the WSCD generated no key');
