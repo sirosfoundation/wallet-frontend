@@ -264,7 +264,7 @@ html.dark body {
 html.dark .siros-vertical-gradient {
 	background-color: var(--color-primary);
 	background-image: linear-gradient(
-		to bottom, var(--color-primary), #ccc9c9c9 85%
+		to bottom, var(--color-primary), #1a1a1ac9 85%
 	);
 }
 

@@ -16,7 +16,7 @@ const GetStartedCard = ({ icon: Icon, title, description, onClick, onDismiss }: 
 				onClick={onClick}
 				className="flex flex-1 items-center gap-3 text-left cursor-pointer"
 			>
-				<span className="flex items-center justify-center shrink-0 w-12 h-12 rounded-lg bg-brand-lighter/20">
+				<span className="flex items-center justify-center shrink-0 w-12 h-12 rounded-lg bg-[#e5eefd] dark:bg-dm-gray-700">
 					<Icon size={28} className="text-primary dark:text-white" aria-hidden="true" />
 				</span>
 				<span className="flex flex-col">

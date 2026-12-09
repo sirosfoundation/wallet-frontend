@@ -6,13 +6,17 @@ import { useTenant } from '@/context/TenantContext';
 import SessionContext from '@/context/SessionContext';
 import Logo from '../Logo/Logo';
 
-const NativeHeader = () => {
+interface MobileHeaderProps {
+	menuOpen: boolean;
+} 
+
+const MobileHeader = ({ menuOpen }: MobileHeaderProps) => {
 	const { t } = useTranslation();
 	const { api } = useContext(SessionContext);
 	const { username, displayName } = api.getSession();
 	const { buildPath } = useTenant();
 	const location = useLocation();
-	const isHome = location.pathname === buildPath();
+	const isHome = location.pathname === buildPath() && !menuOpen;
 
 	const headerColors = isHome ? 'bg-primary text-white' : 'bg-lm-gray-50 dark:bg-dm-gray-900 text-lm-gray-900 dark:text-white';
 
@@ -34,4 +38,4 @@ const NativeHeader = () => {
 	);
 };
 
-export default NativeHeader;
+export default MobileHeader;

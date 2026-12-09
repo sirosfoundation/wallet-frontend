@@ -1,5 +1,5 @@
-import WelcomeSection from './WelcomeSection';
-import GetStartedSection from './GetStartedSection';
+import WelcomeSection from '../../components/Home/WelcomeSection';
+import GetStartedSection from '../../components/Home/GetStartedSection';
 
 const NativeHome = () => {
 	return (
