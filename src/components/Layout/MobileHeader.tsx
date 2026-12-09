@@ -8,7 +8,7 @@ import Logo from '../Logo/Logo';
 
 interface MobileHeaderProps {
 	menuOpen: boolean;
-} 
+}
 
 const MobileHeader = ({ menuOpen }: MobileHeaderProps) => {
 	const { t } = useTranslation();
