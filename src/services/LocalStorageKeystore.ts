@@ -1003,7 +1003,8 @@ export function useLocalStorageKeystore(
 		try {
 			const remotePrivateData = await keystore.parsePrivateData(remotePrivateDataRaw);
 			const [localPrivateData, localMainKey] = await assertKeystoreOpen();
-			const [remoteContainer, remoteMainKey,] = await keystore.openPrivateData(localMainKey, remotePrivateData);
+			const remoteMainKey = await keystore.importMainKey(new Uint8Array(await onDecrypt(remotePrivateData.wrappedKeys)));
+			const [remoteContainer] = await keystore.openPrivateData(remoteMainKey, remotePrivateData);
 			const [localContainer, ,] = await keystore.openPrivateData(localMainKey, localPrivateData);
 			const mergedContainer = await mergeEventHistories(remoteContainer, localContainer);
 
@@ -1032,7 +1033,7 @@ export function useLocalStorageKeystore(
 			console.error("Failed to sync with remote data", error);
 			return err('mergeFailed');
 		}
-	}, [privateData, mainKey, assertKeystoreOpen, writePrivateDataOnIdb, userHandleB64u, setPrivateData, setMainKey, onEncrypt, setCalculatedWalletState]);
+	}, [privateData, mainKey, assertKeystoreOpen, writePrivateDataOnIdb, userHandleB64u, setPrivateData, setMainKey, onEncrypt, setCalculatedWalletState, onDecrypt]);
 
 	const exportToWscdContainer = useCallback(async (): Promise<WscdContainer> => {
 		const keypairs = calculatedWalletState?.keypairs ?? [];

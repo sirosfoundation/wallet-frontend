@@ -6,7 +6,7 @@ import {
 } from './types';
 import { PrivateDataSessionState } from './PrivateDataSessionState';
 import Worker from './worker?worker';
-import { byteArrayEquals, SendToWorker, toBase64Url, toHex, WorkerClient } from '../utils';
+import { byteArrayEquals, SendToWorker, toBase64Url, WorkerClient } from '../utils';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
 import { getKnownUser, updateKnownUser } from '../known-users';
@@ -24,6 +24,7 @@ export class PrivateDataManager {
 	#sessionState: PrivateDataSessionState | null = null;
 	#apiClient: PrivateDataApiClient;
 	#worker: WorkerClient<WorkerMessage, WorkerResponse>;
+	#resumed: Promise<void> | null = null;
 
 	constructor({
 		localStorage,
@@ -102,7 +103,9 @@ export class PrivateDataManager {
 	}
 
 	public async resume() {
-		await this.#restoreWorker(this.#worker.send.bind(this.#worker));
+		this.#resumed = this.#restoreWorker(this.#worker.send.bind(this.#worker));
+
+		return this.#resumed;
 	}
 
 	public async lock() {
@@ -127,6 +130,8 @@ export class PrivateDataManager {
 		plaintext: Uint8Array,
 		externalAad: Uint8Array,
 	): Promise<Uint8Array> {
+		await this.#resumed;
+
 		const permits = this.#sessionState
 			? await this.#apiClient.getPermits()
 			: [];
@@ -145,6 +150,8 @@ export class PrivateDataManager {
 		ciphertext: Uint8Array,
 		externalAad: Uint8Array,
 	): Promise<Uint8Array> {
+		await this.#resumed;
+
 		const result = await this.#worker.send({
 			action: 'decrypt',
 			ciphertext,
