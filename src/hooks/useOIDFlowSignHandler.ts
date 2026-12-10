@@ -5,6 +5,7 @@ import { OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/co
 import { base64url } from 'jose';
 import {
 	applySelectiveDisclosure,
+	type ClaimPath,
 } from '@/lib/verifiable-credentials';
 import { detectCredentialFormat, VerifiableCredentialFormat } from 'wallet-common';
 import { attestFlowIfEnabled, buildClientAttestationPop } from '@/lib/services/WIA';
@@ -36,7 +37,7 @@ export type OIDFlowSignOptions = {
 	credentialsToInclude?: Array<{
 		credentialId: string;
 		credentialQueryId?: string;
-		disclosedClaims?: string[];
+		disclosedClaims?: ClaimPath[];
 		credentialRaw?: string;
 	}>;
 	verifierJwkThumbprint?: string;
@@ -299,7 +300,7 @@ async function createVpToken(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims?: string[];
+		disclosedClaims?: ClaimPath[];
 	},
 	params: {
 		nonce: string;
@@ -367,7 +368,7 @@ async function createVpTokenFromSdJwt(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims: string[];
+		disclosedClaims: ClaimPath[];
 	},
 	params: {
 		nonce: string;
@@ -428,7 +429,7 @@ async function createVpTokenFromMdoc(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims: string[];
+		disclosedClaims: ClaimPath[];
 	},
 	params: {
 		nonce: string;
@@ -480,5 +481,7 @@ async function createVpTokenFromMdoc(
 		throw new Error('Unexpected error: neither responseUri nor origin provided for mdoc presentation');
 	}
 
-	return base64url.encode(new Uint8Array(deviceResponseMDoc instanceof Uint8Array ? deviceResponseMDoc : deviceResponseMDoc.encode()));
+	// Both WSCD calls above are typed `Promise<Uint8Array>`, so there is no
+	// encodable-object case to narrow for here.
+	return base64url.encode(deviceResponseMDoc);
 }

@@ -35,6 +35,7 @@ import type {
 	OID4VPVerifierInfo,
 } from '../types/OID4VPTypes';
 import type { CredentialsMatchedResult } from '@/lib/services/CredentialMatchingService';
+import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 import { logger } from '@/logger';
 import { TrustEvaluators, TrustStatus } from '../types';
 import { DcqlQuery } from 'dcql';
@@ -114,7 +115,7 @@ export interface SignRequest {
 		credentialsToInclude?: Array<{
 			credentialId: string;
 			credentialQueryId?: string;
-			disclosedClaims?: string[];
+			disclosedClaims?: ClaimPath[];
 			credentialRaw?: string;
 		}>;
 		responseUri?: string;
@@ -233,7 +234,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	private errorCallbacks = new Set<(error: Error) => void>();
 	private signHandlers = new Set<SignRequestHandler>();
 	private matchHandlers = new Set<MatchRequestHandler>();
-	private vpCredentialCache = new Map<string, string>();
+	private vpCredentialCache = new Map<string, { credentialRaw: string; disclosedClaims: ClaimPath[] }>();
 	/** Client-held OID4VCI response-encryption keys and what they decrypted, per flow. */
 	private responseKeys = new ClientHeldEncryptionKeys();
 	/**
@@ -265,9 +266,17 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		this.wsUrl = wsUrl;
 		this.authToken = authToken;
 		this.tenantId = tenantId;
+		// No evaluator supplied means no PDP to ask, which TrustTypes defines as
+		// `unknown` rather than a rejection. `trusted` stays false either way.
 		this.trustEvaluators = trustEvaluators ?? {
-			evaluateIssuerTrust: async () => ({ trusted: false }),
-			evaluateVerifierTrust: async () => ({ trusted: false }),
+			evaluateIssuerTrust: async () => ({
+				trusted: false,
+				status: TrustStatusEnum.UNKNOWN,
+			}),
+			evaluateVerifierTrust: async () => ({
+				trusted: false,
+				status: TrustStatusEnum.UNKNOWN,
+			}),
 		};
 	}
 
@@ -800,9 +809,13 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 
 		if (params.selectedCredentials) {
-			// Cache locally for sign handler
+			// Cache locally for sign handler, per use of a credential in a query: the
+			// same credential can answer several queries, each with its own claims.
 			for (const c of params.selectedCredentials) {
-				this.vpCredentialCache.set(c.walletCredentialRef, c.credentialRaw);
+				this.vpCredentialCache.set(vpCacheKey(c.walletCredentialRef, c.credentialQueryId), {
+					credentialRaw: c.credentialRaw,
+					disclosedClaims: c.disclosedClaims ?? [],
+				});
 			}
 
 			const response = await this.send({
@@ -812,7 +825,8 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 					selected_credentials: params.selectedCredentials.map(c => ({
 						credential_id: c.walletCredentialRef,
 						credential_query_id: c.credentialQueryId,
-						disclosed_claims: c.disclosedClaims ?? [],
+						// The engine and other wallet SDKs speak "."-joined claim paths.
+						disclosed_claims: (c.disclosedClaims ?? []).map(path => path.join('.')),
 					})),
 				},
 			});
@@ -1378,12 +1392,18 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 						credential_query_id?: string;
 						disclosed_claims?: string[];
 					}> | undefined
-				)?.map(c => ({
-					credentialId: c.credential_id,
-					credentialQueryId: c.credential_query_id,
-					disclosedClaims: c.disclosed_claims,
-					credentialRaw: this.vpCredentialCache.get(c.credential_id),
-				})),
+				)?.map(c => {
+					const cached = this.vpCredentialCache.get(vpCacheKey(c.credential_id, c.credential_query_id));
+					const echoed = new Set(c.disclosed_claims ?? []);
+					return {
+						credentialId: c.credential_id,
+						credentialQueryId: c.credential_query_id,
+						// The engine's "."-joined paths lose dots in claim names and null
+						// wildcards, so keep the consented paths, narrowed to what the engine sent.
+						disclosedClaims: cached?.disclosedClaims.filter(path => echoed.has(path.join('.'))),
+						credentialRaw: cached?.credentialRaw,
+					};
+				}),
 			},
 		};
 
@@ -2116,6 +2136,14 @@ function isDirectPostJwtWithoutEncryption(request: SignRequest): boolean {
 /** Whether a generate_proof request names any proof type the wallet should produce. */
 function hasProofTypes(proofTypesSupported: unknown): boolean {
 	return !!proofTypesSupported && typeof proofTypesSupported === 'object' && Object.keys(proofTypesSupported).length > 0;
+}
+
+/**
+ * Key for `vpCredentialCache`: one entry per use of a credential in a query.
+ * JSON keeps the two ids apart whatever characters they contain.
+ */
+function vpCacheKey(credentialId: string, credentialQueryId: string | undefined): string {
+	return JSON.stringify([credentialId, credentialQueryId ?? null]);
 }
 
 const SIGNATURE_VERIFICATIONS = ['verified', 'deferred', 'none'] as const;

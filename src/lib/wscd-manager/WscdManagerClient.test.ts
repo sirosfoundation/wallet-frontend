@@ -170,7 +170,7 @@ describe('generateDeviceResponse', () => {
 			{} as GenerateDeviceResponseRequest['sessionTranscript'];
 		const result = await client.generateDeviceResponse({
 			credential: 'cred',
-			disclosedClaims: ['ns.field'],
+			disclosedClaims: [['ns', 'field']],
 			sessionTranscript,
 		});
 
@@ -180,7 +180,7 @@ describe('generateDeviceResponse', () => {
 		);
 		expect(generateMdocDeviceResponse).toHaveBeenCalledWith(
 			'cred',
-			['ns.field'],
+			[['ns', 'field']],
 			'transcript',
 			expect.any(Function),
 		);
@@ -198,7 +198,7 @@ describe('generateDeviceResponseForDCAPI', () => {
 
 		const result = await client.generateDeviceResponseForDCAPI({
 			credential: 'cred',
-			disclosedClaims: ['ns.field'],
+			disclosedClaims: [['ns', 'field']],
 			sessionTranscript: {} as never,
 		});
 

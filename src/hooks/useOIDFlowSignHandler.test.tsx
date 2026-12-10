@@ -455,7 +455,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 					credentialId: 'c3',
 					credentialQueryId: 'q3',
 					credentialRaw: envelopedVcdm2,
-					disclosedClaims: ['degree'],
+					disclosedClaims: [['degree']],
 				},
 			],
 		});
@@ -720,5 +720,92 @@ describe('useOIDFlowSignHandler — VCDM 2.0 carried in an SD-JWT', () => {
 
 		expect(wscdMock.signSdJwtPresentation).toHaveBeenCalledTimes(1);
 		expect(wscdMock.signVcdm2Presentation).not.toHaveBeenCalled();
+	});
+});
+
+describe('useOIDFlowSignHandler - mdoc presentation', () => {
+	// base64url of CBOR bytes starting A2 6A, which is what detectCredentialFormat
+	// looks at. The body is never parsed here: the WSCD call is mocked.
+	const mdocCredential = 'omoBAgMEBQYHCAk';
+	const RESPONSE_URI = 'https://verifier.example/response';
+
+	beforeEach(() => {
+		wscdMock.generateDeviceResponse
+			.mockReset()
+			.mockResolvedValue(new Uint8Array([1, 2, 3]));
+		wscdMock.generateDeviceResponseForDCAPI
+			.mockReset()
+			.mockResolvedValue(new Uint8Array([4, 5, 6]));
+	});
+
+	function presentMdoc(
+		params: Record<string, unknown>,
+		disclosedClaims: unknown = [['org.iso.18013.5.1', 'family_name']],
+	) {
+		const { result } = renderSignHandlerWithKeystore({});
+		return result.current.signPresentation({
+			...baseParams,
+			...params,
+			credentialsToInclude: [
+				{
+					credentialId: 'm1',
+					credentialQueryId: 'q1',
+					credentialRaw: mdocCredential,
+					disclosedClaims,
+				},
+			],
+		} as never);
+	}
+
+	// An mdoc namespace carries dots of its own, so a flattened claim path
+	// cannot be split back into namespace and element reliably. The path has to
+	// reach the WSCD as the pair it already is.
+	it('hands claim paths to the WSCD as namespace/element pairs', async () => {
+		await presentMdoc({ responseUri: RESPONSE_URI }, [
+			['org.iso.18013.5.1', 'family_name'],
+			['org.iso.18013.5.1', 'given_name'],
+		]);
+
+		const [{ credential, disclosedClaims }] =
+			wscdMock.generateDeviceResponse.mock.calls[0];
+		expect(credential).toBe(mdocCredential);
+		expect(disclosedClaims).toEqual([
+			['org.iso.18013.5.1', 'family_name'],
+			['org.iso.18013.5.1', 'given_name'],
+		]);
+	});
+
+	it('base64url-encodes the device response bytes it gets back', async () => {
+		const response = await presentMdoc({ responseUri: RESPONSE_URI });
+
+		expect(JSON.parse(response.vpToken!)).toEqual({ q1: ['AQID'] });
+	});
+
+	it('uses the DC API call when given an origin instead of a response URI', async () => {
+		await presentMdoc({ origin: 'https://verifier.example' });
+
+		expect(wscdMock.generateDeviceResponseForDCAPI).toHaveBeenCalledTimes(1);
+		expect(wscdMock.generateDeviceResponse).not.toHaveBeenCalled();
+	});
+
+	it('refuses both a response URI and an origin', async () => {
+		await expect(
+			presentMdoc({
+				responseUri: RESPONSE_URI,
+				origin: 'https://verifier.example',
+			}),
+		).rejects.toThrow(/only one should be provided/);
+	});
+
+	it('refuses neither a response URI nor an origin', async () => {
+		await expect(presentMdoc({})).rejects.toThrow(
+			/Missing responseUri or origin/,
+		);
+	});
+
+	it('refuses a presentation with no disclosed claims', async () => {
+		await expect(
+			presentMdoc({ responseUri: RESPONSE_URI }, []),
+		).rejects.toThrow(/disclosedClaims required/);
 	});
 });

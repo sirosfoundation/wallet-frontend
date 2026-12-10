@@ -430,7 +430,7 @@ describe('OIDFlowWebSocketTransport', () => {
 					walletCredentialRef: 'cred-ref-1',
 					credentialRaw: 'eyJ...credential...',
 					holderKeyKid: 'did:key:z123#key-1',
-					disclosedClaims: ['given_name'],
+					disclosedClaims: [['given_name'], ['address', 'street'], ['nationalities', null]],
 				},
 			];
 
@@ -447,7 +447,7 @@ describe('OIDFlowWebSocketTransport', () => {
 				{
 					credential_id: 'cred-ref-1',
 					credential_query_id: 'id-1',
-					disclosed_claims: ['given_name'],
+					disclosed_claims: ['given_name', 'address.street', 'nationalities.'],
 				},
 			]);
 
@@ -461,6 +461,127 @@ describe('OIDFlowWebSocketTransport', () => {
 			const result = await flowPromise;
 			expect(result.success).toBe(true);
 			expect(result.redirectUri).toBe('https://verifier.example.com/callback');
+		});
+
+		it('signs with the consented claim paths, narrowed to the ones the engine echoes', async () => {
+			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
+			await transport.connect();
+			const signHandler = vi.fn().mockResolvedValue({ vpToken: 'eyJ...vp-token...' });
+			transport.onSignRequest(signHandler);
+
+			const flowPromise = transport.startOID4VPFlow({
+				selectedCredentials: [
+					{
+						batchId: 1,
+						credentialQueryId: 'id-1',
+						walletCredentialRef: 'cred-ref-1',
+						credentialRaw: 'eyJ...credential...',
+						holderKeyKid: 'did:key:z123#key-1',
+						disclosedClaims: [['age.over_18'], ['nationalities', null], ['given_name']],
+					},
+				],
+			});
+
+			await vi.waitFor(() => {
+				expect(sockets[0].sentMessages.length).toBeGreaterThan(1);
+			});
+			const { flow_id: flowId } = JSON.parse(sockets[0].sentMessages[1]);
+
+			sockets[0].simulateMessage({
+				flow_id: flowId,
+				message_id: 'msg-sign',
+				type: 'sign_request',
+				action: 'sign_presentation',
+				params: {
+					audience: 'https://verifier.example.com',
+					nonce: 'nonce-1',
+					credentials_to_include: [
+						{
+							credential_id: 'cred-ref-1',
+							credential_query_id: 'id-1',
+							disclosed_claims: ['age.over_18', 'nationalities.'],
+						},
+					],
+				},
+			});
+
+			await vi.waitFor(() => {
+				expect(signHandler).toHaveBeenCalled();
+			});
+			expect(signHandler.mock.calls[0][0].params.credentialsToInclude).toEqual([
+				{
+					credentialId: 'cred-ref-1',
+					credentialQueryId: 'id-1',
+					disclosedClaims: [['age.over_18'], ['nationalities', null]],
+					credentialRaw: 'eyJ...credential...',
+				},
+			]);
+
+			sockets[0].simulateMessage({ flow_id: flowId, type: 'flow_complete' });
+			await flowPromise;
+		});
+
+		it.each([
+			['query A selected first', ['q-a', 'q-b']],
+			['query B selected first', ['q-b', 'q-a']],
+		])('keeps each query\'s claims apart when one credential answers two queries (%s)', async (_label, order) => {
+			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
+			await transport.connect();
+			const signHandler = vi.fn().mockResolvedValue({ vpToken: 'eyJ...vp-token...' });
+			transport.onSignRequest(signHandler);
+
+			const claimsByQuery: Record<string, string[][]> = {
+				'q-a': [['given_name']],
+				'q-b': [['family_name']],
+			};
+			const flowPromise = transport.startOID4VPFlow({
+				selectedCredentials: order.map(queryId => ({
+					batchId: 1,
+					credentialQueryId: queryId,
+					walletCredentialRef: 'cred-ref-1',
+					credentialRaw: 'eyJ...credential...',
+					holderKeyKid: 'did:key:z123#key-1',
+					disclosedClaims: claimsByQuery[queryId],
+				})),
+			});
+
+			await vi.waitFor(() => {
+				expect(sockets[0].sentMessages.length).toBeGreaterThan(1);
+			});
+			const { flow_id: flowId } = JSON.parse(sockets[0].sentMessages[1]);
+
+			for (const [i, queryId] of order.entries()) {
+				sockets[0].simulateMessage({
+					flow_id: flowId,
+					message_id: `msg-sign-${i}`,
+					type: 'sign_request',
+					action: 'sign_presentation',
+					params: {
+						audience: 'https://verifier.example.com',
+						nonce: 'nonce-1',
+						credentials_to_include: [
+							{
+								credential_id: 'cred-ref-1',
+								credential_query_id: queryId,
+								// Both names, so only the per-query cache can keep them apart.
+								disclosed_claims: ['given_name', 'family_name'],
+							},
+						],
+					},
+				});
+				await vi.waitFor(() => {
+					expect(signHandler).toHaveBeenCalledTimes(i + 1);
+				});
+			}
+
+			const received = Object.fromEntries(signHandler.mock.calls.map(([request]) => {
+				const [credential] = request.params.credentialsToInclude;
+				return [credential.credentialQueryId, credential.disclosedClaims];
+			}));
+			expect(received).toEqual(claimsByQuery);
+
+			sockets[0].simulateMessage({ flow_id: flowId, type: 'flow_complete' });
+			await flowPromise;
 		});
 
 		it('should reject invalid params', async () => {

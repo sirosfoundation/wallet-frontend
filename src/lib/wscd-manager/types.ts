@@ -5,6 +5,7 @@ import {
 	WscdContainer,
 } from './resources';
 import {
+	ClaimPath,
 	SessionTranscriptDcApiOptions,
 	SessionTranscriptOptions
 } from '../verifiable-credentials';
@@ -219,7 +220,7 @@ export type SignVcdm2PresentationRequest = {
  */
 export type GenerateDeviceResponseRequest = {
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscript: SessionTranscriptOptions,
 };
 
@@ -229,7 +230,7 @@ export type GenerateDeviceResponseRequest = {
  */
 export type GenerateDeviceResponseForDCAPIRequest = {
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscript: SessionTranscriptDcApiOptions,
 };
 
@@ -239,7 +240,7 @@ export type GenerateDeviceResponseForDCAPIRequest = {
  */
 export type GenerateDeviceResponseWithProximityRequest = {
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscriptBytes: Uint8Array,
 };
 
