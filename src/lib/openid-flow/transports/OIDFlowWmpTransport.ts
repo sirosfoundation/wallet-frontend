@@ -351,7 +351,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				wmp: this.wmp.meta(),
 				flow_type: 'oid4vci',
 				flow_id: flowId,
-				params: dropUndefined(start),
+				params: dropUndefined(withCredentialOffer(start)),
 			});
 		} catch (e) {
 			// Answer the caller through the waiter (its timer cleared), so no
@@ -1174,6 +1174,20 @@ async function encryptAuthorizationResponse(vpToken: unknown, state: string | un
 	if (typeof enc.jwk.kid === 'string' && enc.jwk.kid) header.kid = enc.jwk.kid;
 	const payload = new TextEncoder().encode(JSON.stringify(dropUndefined({ vp_token: vpToken, state })));
 	return new CompactEncrypt(payload).setProtectedHeader(header as { alg: string; enc: string }).encrypt(key);
+}
+
+/**
+ * Names the offer for both engines: go-wallet-backend reads the offer JSON
+ * as `offer`, and siros-wallet-core's engine server reads an
+ * `openid-credential-offer:` URI as `credential_offer`.
+ */
+function withCredentialOffer(start: Record<string, unknown>): Record<string, unknown> {
+	const offer = start.offer;
+	if (typeof offer !== 'string' || !offer) return start;
+	const uri = offer.startsWith('openid-credential-offer:')
+		? offer
+		: `openid-credential-offer://?credential_offer=${encodeURIComponent(offer)}`;
+	return { ...start, credential_offer: uri };
 }
 
 function dropUndefined<T extends Record<string, unknown>>(o: T): Record<string, unknown> {
