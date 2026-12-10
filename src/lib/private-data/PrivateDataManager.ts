@@ -161,14 +161,6 @@ export class PrivateDataManager {
 		return result;
 	}
 
-	public async read() {
-		throw new Error('Not implemented');
-	}
-
-	public async write() {
-		throw new Error('Not implemented');
-	}
-
 	public async addPasskey(
 		credentialId: Uint8Array,
 		prfInput: Uint8Array,
