@@ -52,8 +52,8 @@ importers:
         specifier: 0.1.0-beta.1
         version: 0.1.0-beta.1
       '@sirosfoundation/wscd-manager-wasm':
-        specifier: ^0.9.1
-        version: 0.9.1
+        specifier: ^0.15.0
+        version: 0.15.0
       asn1js:
         specifier: ^3.1.0
         version: 3.1.0
@@ -2231,8 +2231,8 @@ packages:
   '@sirosfoundation/wcc-types@0.1.0-beta.1':
     resolution: {integrity: sha512-nmLval2+yG1/rJUpjiaZlJoykxuMSndq7tpTYmy2XMAEuC3/ANoboG4VyFh7stf7vHMdAObE+jRkxLSg8VARVw==}
 
-  '@sirosfoundation/wscd-manager-wasm@0.9.1':
-    resolution: {integrity: sha512-XIHRO6O/KPF6teWT4Ew890mvkIQ4uWyNN5oes2vobRiaHHLN4F9ybpNxu4y4tpQB28YKR01E0Wqxm9vXWQPupA==}
+  '@sirosfoundation/wscd-manager-wasm@0.15.0':
+    resolution: {integrity: sha512-g8BVWlflU+WDYkYRTRQtCf1+nA/NOqR02ZOQasES+iobBKgVzSoDmKuqNiKvPfR8RAcgwc9h4SJggrON3AoCPQ==}
 
   '@svgr/babel-plugin-add-jsx-attribute@8.0.0':
     resolution: {integrity: sha512-b9MIk7yhdS1pMCZM8VeNfUlSKVRhsHZNMl5O9SfaX0l0t5wjdgu4IDzGB8bpnGBBOjGST3rRFVsaaEtI4W6f7g==}
@@ -7768,7 +7768,7 @@ snapshots:
 
   '@sirosfoundation/wcc-types@0.1.0-beta.1': {}
 
-  '@sirosfoundation/wscd-manager-wasm@0.9.1': {}
+  '@sirosfoundation/wscd-manager-wasm@0.15.0': {}
 
   '@svgr/babel-plugin-add-jsx-attribute@8.0.0(@babel/core@7.29.13(supports-color@10.2.2))':
     dependencies:

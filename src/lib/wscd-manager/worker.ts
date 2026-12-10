@@ -28,7 +28,10 @@ globalThis.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
 				result = await wscd.sign(data.kid, data.data);
 				break;
 			case 'generate_key':
-				result = await wscd.generateKey();
+				result = await wscd.generateKey(data.algorithm);
+				break;
+			case 'key_algorithm':
+				result = await wscd.keyAlgorithm(data.kid);
 				break;
 			case 'export_public_key':
 				result = await wscd.exportPublicKey(data.kid);
