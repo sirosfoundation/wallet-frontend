@@ -457,13 +457,21 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			if (!credentials || credentials.length === 0) throw new Error('No credentials to store');
 
 			const batches = groupByConfiguration(credentials, credentialConfigurationId ?? '');
+
 			const { credentialParsingEngine } = await credentialEngine;
+
 			const batchIdBase = Date.now();
-			const prepared = await Promise.all([...batches].map(([id, batch], index) =>
+			const plannedBatches = [...batches].map(([configurationId, batch], index) => ({
+				batchId: batchIdBase + index,
+				configurationId,
+				batch,
+			}));
+
+			const prepared = await Promise.all(plannedBatches.map(({ batchId, configurationId, batch }) =>
 				prepareBatch(batch, {
-					batchId: batchIdBase + index,
+					batchId,
 					credentialIssuer,
-					credentialConfigurationId: id,
+					credentialConfigurationId: configurationId,
 					parsingEngine: credentialParsingEngine,
 				}),
 			));
@@ -490,17 +498,19 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 				if (refresh.dpopKeyId && clientKey?.dpopKeyId !== refresh.dpopKeyId) {
 					logger.warn('DPoP key for refresh token not found, renewal will not be possible');
 				} else {
-					extensions.push({
-						namespace: WalletStateExtension.OID4VCI_REFRESH,
-						key: String(batchId),
-						value: serializeOID4VCIRefreshEntry({
-							refreshToken: refresh.refreshToken,
-							dpopJwk: clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk)),
-							credentialIssuerIdentifier: credentialIssuer,
-							credentialConfigurationId: credentialConfigId,
-						}),
-					});
-					logger.debug('Stored refresh token with batchId', batchId);
+					for (const { batchId, configurationId } of plannedBatches) {
+						extensions.push({
+							namespace: WalletStateExtension.OID4VCI_REFRESH,
+							key: String(batchId),
+							value: serializeOID4VCIRefreshEntry({
+								refreshToken: refresh.refreshToken,
+								dpopJwk: clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk)),
+								credentialIssuerIdentifier: credentialIssuer,
+								credentialConfigurationId: configurationId,
+							}),
+						});
+						logger.debug('Stored refresh token with batchId', batchId);
+					}
 				}
 			}
 
