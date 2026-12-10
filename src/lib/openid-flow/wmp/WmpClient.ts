@@ -68,6 +68,15 @@ export interface WmpClientOptions {
 	fetchImpl?: typeof fetch;
 }
 
+/** A session's state, saved to rejoin it from another page load (WmpClient.rejoin). */
+export interface WmpSessionState {
+	sessionId: string;
+	version: string;
+	capabilities: WmpCapabilities;
+	resumptionToken: string | null;
+	lastEventId: number;
+}
+
 /** The bearer token for the next request; asked for on every request, so it can be refreshed. */
 export type WmpTokenProvider = () => string | Promise<string>;
 
@@ -222,6 +231,34 @@ export class WmpClient {
 		this.cancelScheduledReconnect();
 		this.streamReconnects = 0; // a reconnect asked for gets the whole budget again
 		await this.startStream();
+	}
+
+	/** The open session's state, to rejoin it after a page load; null without one. */
+	sessionState(): WmpSessionState | null {
+		if (!this.sessionId || this.closed) return null;
+		return {
+			sessionId: this.sessionId,
+			version: this.version,
+			capabilities: this.negotiated,
+			resumptionToken: this.resumptionToken,
+			lastEventId: this.lastEventId,
+		};
+	}
+
+	/**
+	 * Rejoin a session saved with sessionState() on an earlier page load: its
+	 * event stream reopens from the saved event id, so nothing already handled
+	 * is replayed. Rejects when the engine no longer has the session.
+	 */
+	async rejoin(state: WmpSessionState): Promise<void> {
+		this.closed = false;
+		this.sessionId = state.sessionId;
+		this.version = state.version || this.version;
+		this.negotiated = state.capabilities ?? {};
+		this.resumptionToken = state.resumptionToken;
+		this.lastEventId = state.lastEventId;
+		await this.reconnectStream();
+		logger.debug('[WMP] session rejoined');
 	}
 
 	/** Close the session (best effort) and stop the stream. */

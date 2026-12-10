@@ -5,7 +5,7 @@
  * answered through the host callbacks with wmp.flow.complete / wmp.flow.error.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createRemoteEngine } from '../wasm/RemoteEngine';
+import { createRemoteEngine, REMOTE_ENGINE_SESSION_KEY } from '../wasm/RemoteEngine';
 import type { EngineHost, WasmEngineConfig } from '../wasm/WasmEngine';
 
 vi.mock('@/logger', () => ({
@@ -21,6 +21,9 @@ class FakeServer {
 	private nextEventId = 1;
 	posts: Msg[] = [];
 	streamUrls: string[] = [];
+	streamHeaders: Record<string, string>[] = [];
+	/** Answers the next event-stream GET with this status instead (404: the session is gone). */
+	nextStreamStatus = 200;
 	onPost: (m: Msg) => Promise<unknown> | unknown = (m) => m.method === 'wmp.session.create'
 		? { wmp: { version: '0.1', session_id: 'ses-1' }, capabilities: { flows: {} } }
 		: {};
@@ -37,6 +40,12 @@ class FakeServer {
 		const url = String(input);
 		if (init?.method === 'GET' && url.split('?')[0] === `${RPC}/events`) {
 			this.streamUrls.push(url);
+			this.streamHeaders.push((init?.headers ?? {}) as Record<string, string>);
+			if (this.nextStreamStatus !== 200) {
+				const status = this.nextStreamStatus;
+				this.nextStreamStatus = 200;
+				return new Response('', { status });
+			}
 			const stream = new ReadableStream<Uint8Array>({ start: (c) => { this.controller = c; } });
 			return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 		}
@@ -158,5 +167,59 @@ describe('RemoteEngine', () => {
 		e.free?.();
 		await tick();
 		expect(server.posts.at(-1)).toMatchObject({ method: 'wmp.session.close' });
+	});
+
+	describe('the session across page loads (the issuer login redirect)', () => {
+		class MemoryStorage {
+			m = new Map<string, string>();
+			getItem(k: string) { return this.m.get(k) ?? null; }
+			setItem(k: string, v: string) { this.m.set(k, v); }
+			removeItem(k: string) { this.m.delete(k); }
+		}
+		let storage: MemoryStorage;
+		const engineWith = () => createRemoteEngine({ rpcUrl: RPC, getToken: () => 'tok', fetchImpl: server.fetch, storage: storage as unknown as Storage }, config);
+		beforeEach(() => { storage = new MemoryStorage(); });
+
+		it('rejoins the same session after a page load, from the last event handled', async () => {
+			await engineWith().request('wmp.session.create', {});
+			server.push({ jsonrpc: '2.0', method: 'wmp.flow.progress', params: { flow_id: 'vci-1', step: 'authorization_required', payload: {} } });
+			await tick();
+
+			// The page came back from the issuer: a new engine object, the same tab.
+			const created = await engineWith().request('wmp.session.create', {});
+			expect(created).toMatchObject({ wmp: { session_id: 'ses-1' } });
+			expect(server.posts.filter((p) => p.method === 'wmp.session.create')).toHaveLength(1);
+			expect(new URL(server.streamUrls.at(-1)!).searchParams.get('session_id')).toBe('ses-1');
+			expect(server.streamHeaders.at(-1)!['Last-Event-ID']).toBe('1');
+		});
+
+		it('opens a new session when the engine no longer has the saved one', async () => {
+			await engineWith().request('wmp.session.create', {});
+			server.onPost = (m) => m.method === 'wmp.session.create'
+				? { wmp: { version: '0.1', session_id: 'ses-2' }, capabilities: {} }
+				: {};
+			server.nextStreamStatus = 404;
+			const created = await engineWith().request('wmp.session.create', {});
+			expect(created).toMatchObject({ wmp: { session_id: 'ses-2' } });
+			expect(JSON.parse(storage.getItem(REMOTE_ENGINE_SESSION_KEY)!).sessionId).toBe('ses-2');
+		});
+
+		it('answers the authorization ask before handing the URL to the page, which may leave at once', async () => {
+			const order: string[] = [];
+			host.openAuthorization = vi.fn(async () => { order.push(`host after ${server.answers().length} answer(s)`); });
+			await engineWith().request('wmp.session.create', {});
+			server.push(ask('vci-1::authorization::0', 'authorization', { flow_id: 'vci-1', url: 'https://as.test/authorize' }));
+			await tick();
+			expect(order).toEqual(['host after 1 answer(s)']);
+			expect(server.answers()[0]).toMatchObject({ method: 'wmp.flow.complete', params: { flow_id: 'vci-1::authorization::0', result: {} } });
+		});
+
+		it('forgets the session when it is closed', async () => {
+			const e = engineWith();
+			await e.request('wmp.session.create', {});
+			expect(storage.getItem(REMOTE_ENGINE_SESSION_KEY)).not.toBeNull();
+			await e.request('wmp.session.close', {});
+			expect(storage.getItem(REMOTE_ENGINE_SESSION_KEY)).toBeNull();
+		});
 	});
 });

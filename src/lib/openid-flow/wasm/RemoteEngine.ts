@@ -19,7 +19,7 @@
  * config's fetch, pdp and kv are not used.
  */
 import { logger } from '@/logger';
-import { WmpClient, type WmpClientOptions, type WmpTokenProvider } from '../wmp/WmpClient';
+import { WmpClient, type WmpClientOptions, type WmpSessionState, type WmpTokenProvider } from '../wmp/WmpClient';
 import type { EngineHost, WasmEngine, WasmEngineConfig } from './WasmEngine';
 
 /** The WMP error code of a failed flow (wmp-core's FLOW_ERROR). */
@@ -34,6 +34,20 @@ const ERR_UNSUPPORTED_ASK = -32601;
  */
 const DEFAULT_FLOW_REQUEST_TIMEOUT_MS = 10 * 60_000;
 
+/**
+ * The session kept across page loads (sessionStorage: this tab only). The
+ * engine server sends a flow's asks to the session the flow started in, so
+ * the issuance resumed after the issuer's login must run in that session.
+ */
+export const REMOTE_ENGINE_SESSION_KEY = 'wmp-remote-engine-session';
+/** A saved session older than this is not rejoined (the engine's sessions live an hour). */
+const SESSION_MAX_AGE_MS = 50 * 60_000;
+
+interface SavedSession extends WmpSessionState {
+	rpcUrl: string;
+	savedAt: number;
+}
+
 export interface RemoteEngineOptions {
 	/** The engine server's WMP endpoint (POST), e.g. https://wallet.example.org/wmp-engine/wmp. */
 	rpcUrl: string;
@@ -45,6 +59,8 @@ export interface RemoteEngineOptions {
 	requestTimeoutMs?: number;
 	/** How long a flow start or action may take. Default: 10 minutes. */
 	flowRequestTimeoutMs?: number;
+	/** Where the session is kept across page loads. Default: window.sessionStorage. */
+	storage?: Storage;
 	/** For tests. */
 	fetchImpl?: typeof fetch;
 }
@@ -58,8 +74,8 @@ const ASKS: Record<string, AskAnswer> = {
 	dpop_proof: (host, p) => host.dpopProof?.(p as never),
 	attestation: (host, p) => host.attestation?.(p as never),
 	tx_code: (host, p) => host.txCode?.(p as never),
-	// The ask completes once the wallet took the URL; the redirect resumes the
-	// flow through wmp.flow.action.
+	// Answered before the host is called (see answerAsk): the page may leave
+	// for the issuer's login as soon as the host has the URL.
 	authorization: (host, p) => host.openAuthorization?.(p as never)?.then(() => ({})),
 	match: (host, p) => host.match?.(p as never),
 	consent: (host, p) => host.consent?.(p as never),
@@ -81,9 +97,61 @@ export function createRemoteEngine(options: RemoteEngineOptions, config: WasmEng
 	};
 	const wmp = new WmpClient(options.rpcUrl, options.getToken, clientOptions);
 	const flowRequestTimeoutMs = options.flowRequestTimeoutMs ?? DEFAULT_FLOW_REQUEST_TIMEOUT_MS;
+	const storage = options.storage ?? (typeof window !== 'undefined' ? window.sessionStorage : undefined);
+
+	const saveSession = (): void => {
+		const state = wmp.sessionState();
+		if (!storage || !state) return;
+		const saved: SavedSession = { ...state, rpcUrl: options.rpcUrl, savedAt: Date.now() };
+		try { storage.setItem(REMOTE_ENGINE_SESSION_KEY, JSON.stringify(saved)); } catch { /* storage full or blocked */ }
+	};
+	const forgetSession = (): void => {
+		try { storage?.removeItem(REMOTE_ENGINE_SESSION_KEY); } catch { /* blocked */ }
+	};
+	const savedSession = (): SavedSession | null => {
+		try {
+			const saved = JSON.parse(storage?.getItem(REMOTE_ENGINE_SESSION_KEY) ?? 'null') as SavedSession | null;
+			if (!saved || saved.rpcUrl !== options.rpcUrl || typeof saved.sessionId !== 'string') return null;
+			if (!(Date.now() - saved.savedAt < SESSION_MAX_AGE_MS)) return null;
+			return saved;
+		} catch {
+			return null;
+		}
+	};
+
+	/** Rejoins this tab's session (the flow before a redirect started in it), else opens a new one. */
+	const openSession = async (capabilitiesOffered: Record<string, unknown>): Promise<void> => {
+		const saved = savedSession();
+		if (saved) {
+			try {
+				await wmp.rejoin(saved);
+				saveSession();
+				return;
+			} catch (err) {
+				logger.debug('[remote-engine] the saved session is gone; opening a new one', err instanceof Error ? err.message : String(err));
+				forgetSession();
+				await wmp.close().catch(() => {});
+			}
+		}
+		await wmp.open(capabilitiesOffered);
+		saveSession();
+	};
 
 	const answerAsk = async (childId: string, askType: string, params: Record<string, unknown>): Promise<void> => {
 		const ask = ASKS[askType];
+		if (askType === 'authorization' && ask) {
+			// The engine only needs to know the wallet took the URL; the page may
+			// leave for the issuer's login right after the host call, and the
+			// answer must not be lost with it.
+			await wmp.notify('wmp.flow.complete', { wmp: wmp.meta(), flow_id: childId, result: {} });
+			saveSession();
+			try {
+				await ask(config.host, params);
+			} catch (err) {
+				logger.warn('[remote-engine] the authorization could not be opened', err instanceof Error ? err.message : String(err));
+			}
+			return;
+		}
 		let result: unknown;
 		try {
 			const answer = ask?.(config.host, params);
@@ -112,6 +180,8 @@ export function createRemoteEngine(options: RemoteEngineOptions, config: WasmEng
 	};
 
 	wmp.onNotification((method, params) => {
+		// The event id handled so far, for a rejoin after a page load.
+		saveSession();
 		if (method === 'wmp.flow.start' && typeof params.flow_id === 'string' && typeof params.flow_type === 'string') {
 			const askParams = (params.params ?? {}) as Record<string, unknown>;
 			answerAsk(params.flow_id, params.flow_type, askParams)
@@ -131,9 +201,10 @@ export function createRemoteEngine(options: RemoteEngineOptions, config: WasmEng
 				case 'wmp.session.create':
 					// Opens the event stream too: the asks and the flows' notifications
 					// arrive on it, so no flow may start before it is up.
-					await wmp.open((p.capabilities_offered ?? {}) as Record<string, unknown>);
+					await openSession((p.capabilities_offered ?? {}) as Record<string, unknown>);
 					return { wmp: wmp.meta(), capabilities: wmp.capabilities() };
 				case 'wmp.session.close':
+					forgetSession();
 					await wmp.close();
 					return {};
 				case 'wmp.flow.start':
@@ -144,6 +215,7 @@ export function createRemoteEngine(options: RemoteEngineOptions, config: WasmEng
 			}
 		},
 		free(): void {
+			forgetSession();
 			wmp.close().catch(() => {});
 		},
 	};
