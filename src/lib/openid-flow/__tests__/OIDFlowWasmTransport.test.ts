@@ -1216,4 +1216,35 @@ describe('OIDFlowWasmTransport: the engine on the backend (remoteEngine)', () =>
 			client_id: 'e2e-test-client',
 		});
 	});
+
+	function completingEngine(complete: Record<string, unknown>) {
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p) => {
+				engine.notify('wmp.flow.progress', { flow_id: p.flow_id, step: 'offer_parsed',
+					payload: { credential_issuer: 'https://issuer.example', credential_configuration_ids: ['pid'] } });
+				setTimeout(() => engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: complete }), 0);
+				return { flow_id: p.flow_id, flow_type: 'oid4vci' };
+			},
+		});
+		return engine;
+	}
+	const PRE_AUTH_OFFER = JSON.stringify({ credential_issuer: 'https://issuer.example', credential_configuration_ids: ['pid'],
+		grants: { 'urn:ietf:params:oauth:grant-type:pre-authorized_code': { 'pre-authorized_code': 'pc-1' } } });
+
+	it("reads the credential's format from the issuer metadata at the completion", async () => {
+		const engine = completingEngine({ credential: 'MDOC', credentials: [{ credential_configuration_id: 'pid', format: '', credential: 'MDOC' }] });
+		const t = transport(engine, storage, fakeWscd(), { remoteEngine: true });
+		const r = await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(r.credentials).toEqual([{ credential: 'MDOC', format: 'mso_mdoc' }]);
+		expect(issuerCalls.map((c) => c.url)).toEqual(['https://issuer.example/.well-known/openid-credential-issuer']);
+	});
+
+	it("takes the format the engine's completion carries, without fetching", async () => {
+		const engine = completingEngine({ credential: 'SDJWT', credentials: [{ credential_configuration_id: 'pid', format: 'dc+sd-jwt', credential: 'SDJWT' }] });
+		const t = transport(engine, storage, fakeWscd(), { remoteEngine: true });
+		const r = await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(r.credentials).toEqual([{ credential: 'SDJWT', format: 'dc+sd-jwt' }]);
+		expect(issuerCalls).toEqual([]);
+	});
 });
+

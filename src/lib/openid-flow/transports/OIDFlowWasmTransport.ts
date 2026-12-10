@@ -1221,11 +1221,48 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			return;
 		}
 		const issued: IssuedCredential = { credential };
-		if (flow.format) issued.format = flow.format;
 		if (typeof r.notification_id === 'string') issued.notification_id = r.notification_id;
-		const result = this.baseResult(flow);
-		result.credentials = [issued];
-		this.settle(flow, result);
+		const settleWith = (format: string | undefined) => {
+			if (format) issued.format = format;
+			const result = this.baseResult(flow);
+			result.credentials = [issued];
+			this.settle(flow, result);
+		};
+		const entry = Array.isArray(r.credentials) ? r.credentials[0] as Record<string, unknown> | undefined : undefined;
+		const entryFormat = typeof entry?.format === 'string' && entry.format ? entry.format : undefined;
+		if (entryFormat || flow.format || !this.wasmOpts.remoteEngine) {
+			settleWith(entryFormat ?? flow.format);
+			return;
+		}
+		// A remote engine: the page did not read the issuer metadata before the
+		// flow, and the app cannot always tell the format from the credential
+		// (an mdoc's CBOR, most of all). Read it now, best effort.
+		const configurationId = typeof entry?.credential_configuration_id === 'string' && entry.credential_configuration_id
+			? entry.credential_configuration_id
+			: flow.configurationIds[0];
+		this.remoteConfigurationFormat(flow.credentialIssuer, configurationId).then(settleWith);
+	}
+
+	/**
+	 * The configuration's format from the issuer metadata, fetched from the page
+	 * for a remote engine's completion. Never fails: undefined leaves the app to
+	 * infer the format from the credential.
+	 */
+	private async remoteConfigurationFormat(credentialIssuer: string | undefined, configurationId: string | undefined): Promise<string | undefined> {
+		if (!credentialIssuer || !configurationId) return undefined;
+		try {
+			const res = await fetch(issuerMetadataUrl(credentialIssuer), {
+				headers: { accept: 'application/json' },
+				credentials: 'omit',
+			});
+			if (!res.ok) return undefined;
+			const metadata = await res.json();
+			const format = metadata?.credential_configurations_supported?.[configurationId]?.format;
+			return typeof format === 'string' ? format : undefined;
+		} catch (err) {
+			logger.warn('[wasm] could not read the credential format from the issuer metadata', reason(err));
+			return undefined;
+		}
 	}
 
 	private emitWasmProgress(event: OIDFlowProgressEvent): void {
