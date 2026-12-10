@@ -7,14 +7,15 @@ import { getEngineCapabilities } from '@/lib/services/CapabilitiesService';
 
 // vi.mock factories are hoisted above the imports, so what they share with
 // the tests has to be hoisted too.
-const { connect, wasmConnect, wasmDisconnect, wmpConnect, wmpDisconnect, wmpCreated, flags, httpClient } = vi.hoisted(() => ({
+const { connect, wasmConnect, wasmDisconnect, wasmCreated, wmpConnect, wmpDisconnect, wmpCreated, flags, httpClient } = vi.hoisted(() => ({
 	connect: vi.fn(async () => {}),
 	wasmConnect: vi.fn(async () => {}),
 	wasmDisconnect: vi.fn(async () => {}),
+	wasmCreated: [] as unknown[][],
 	wmpConnect: vi.fn(async () => {}),
 	wmpDisconnect: vi.fn(async () => {}),
 	wmpCreated: [] as unknown[][],
-	flags: { wasm: false, wmp: false },
+	flags: { wasm: false, wmp: false, rustCore: false },
 	// Stable across renders, like the real hook: a new object each time would
 	// rebuild trustEvaluators and re-run the WebSocket effect forever.
 	httpClient: {},
@@ -35,6 +36,7 @@ vi.mock('@/config', async (importOriginal) => ({
 		return [...(flags.wasm ? ['core_local'] : []), ...(flags.wmp ? ['core_remote'] : []), 'websocket'];
 	},
 	get ENGINE_TRANSPORT() { return flags.wasm ? 'core_local' : flags.wmp ? 'core_remote' : 'websocket'; },
+	get WMP_ENGINE() { return flags.rustCore ? 'siros-wallet-core' : 'go-wallet-backend'; },
 }));
 
 vi.mock('@/lib/services/CapabilitiesService', () => ({
@@ -53,6 +55,7 @@ vi.mock('@/hooks/useWscdManagerClient', () => ({
 // A stand-in for the in-browser engine, keeping its generated package out of the import graph.
 vi.mock('@/lib/openid-flow/transports/OIDFlowWasmTransport', () => ({
 	OIDFlowWasmTransport: class {
+		constructor(...args: unknown[]) { wasmCreated.push(args); }
 		connect = wasmConnect;
 		disconnect = wasmDisconnect;
 		updateAuthToken = vi.fn();
@@ -99,8 +102,10 @@ describe('OIDFlowTransportProvider transportReady', () => {
 		wmpConnect.mockClear();
 		wmpDisconnect.mockClear();
 		wmpCreated.length = 0;
+		wasmCreated.length = 0;
 		flags.wasm = false;
 		flags.wmp = false;
+		flags.rustCore = false;
 	});
 
 	// A page load such as the credential offer callback starts its flow as
@@ -175,6 +180,24 @@ describe('OIDFlowTransportProvider transportReady', () => {
 			'wss://wallet.example.org/api/v2/wallet',
 		]);
 		expect(wmpConnect).toHaveBeenCalled();
+		expect(connect).not.toHaveBeenCalled();
+		expect(result.current.transportType).toBe('core_remote');
+	});
+
+	// siros-wallet-core's engine server runs the same engine core as the
+	// in-browser engine, so the same transport drives it, over WMP.
+	it("drives siros-wallet-core's engine server (WMP_ENGINE siros-wallet-core) with the wallet core's transport", async () => {
+		flags.wmp = true;
+		flags.rustCore = true;
+		const { result } = renderTransport(async () => ({ raw: 'backend-token' }));
+
+		await waitFor(() => expect(result.current.transportReady).toBe(true));
+		expect(wmpCreated).toHaveLength(0);
+		expect(wasmCreated).toHaveLength(1);
+		const opts = wasmCreated[0][0] as { remoteEngine?: boolean; engineFactory?: unknown };
+		expect(opts.remoteEngine).toBe(true);
+		expect(typeof opts.engineFactory).toBe('function');
+		expect(wasmConnect).toHaveBeenCalled();
 		expect(connect).not.toHaveBeenCalled();
 		expect(result.current.transportType).toBe('core_remote');
 	});

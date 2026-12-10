@@ -242,6 +242,17 @@ export function pickEngineTransport(
 	return preference.find(usable) ?? null;
 }
 
+/**
+ * The engine behind WMP_URL, for core_remote:
+ * - go-wallet-backend (default): go-wallet-backend's engine, at its WMP
+ *   endpoint (ENGINE_URL + /api/v2/wallet/rpc)
+ * - siros-wallet-core: siros-wallet-core's engine server, at its /wmp
+ *   endpoint; the page answers its asks (keys, signatures, consent) as it
+ *   answers the in-browser engine's
+ */
+export type WmpEngine = 'go-wallet-backend' | 'siros-wallet-core';
+export const WMP_ENGINE: WmpEngine = config.wmp_engine?.trim() === 'siros-wallet-core' ? 'siros-wallet-core' : 'go-wallet-backend';
+
 /** The engine transport this deployment runs; only this one is started. */
 export const ENGINE_TRANSPORT = pickEngineTransport(TRANSPORT_PREFERENCE, ALLOWED_TRANSPORTS, { wmpUrl: WMP_URL, wsUrl: WS_URL });
 export const BRANDING = {

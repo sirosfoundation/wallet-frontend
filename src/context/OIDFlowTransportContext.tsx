@@ -16,6 +16,7 @@ import { OIDFlowWebSocketTransport } from '@/lib/openid-flow/transports/OIDFlowW
 import { OIDFlowWmpTransport } from '@/lib/openid-flow/transports/OIDFlowWmpTransport';
 import { OIDFlowWasmTransport } from '@/lib/openid-flow/transports/OIDFlowWasmTransport';
 import { createRegisteredClientIdLookup } from '@/lib/openid-flow/wasm/wasmPorts';
+import { createRemoteEngineFactory } from '@/lib/openid-flow/wasm/RemoteEngine';
 import type { SignRequestHandler, MatchRequestHandler } from '@/lib/openid-flow/transports/OIDFlowWebSocketTransport';
 import {
 	Capabilities,
@@ -30,6 +31,8 @@ import {
 	TRANSPORT_PREFERENCE,
 	BACKEND_URL,
 	ENGINE_TRANSPORT,
+	WMP_ENGINE,
+	WMP_REQUEST_TIMEOUT_MS,
 } from '@/config';
 import { isEngineTransport, type OIDFlowActiveTransportType, type OIDFlowTransportType } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { logger } from '@/logger';
@@ -263,8 +266,14 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const wscdRef = useRef(wscd);
 	wscdRef.current = wscd;
 
+	// siros-wallet-core's engine server (core_remote with WMP_ENGINE
+	// siros-wallet-core) runs the same engine core on the backend: the same
+	// transport drives it, with the engine reached over WMP instead of loaded
+	// into the page.
 	useEffect(() => {
-		if (ENGINE_TRANSPORT !== 'core_local') return;
+		const remoteCore = ENGINE_TRANSPORT === 'core_remote' && WMP_ENGINE === 'siros-wallet-core' && !!WMP_URL;
+		if (ENGINE_TRANSPORT !== 'core_local' && !remoteCore) return;
+		const transportType = remoteCore ? 'core_remote' : 'core_local';
 		if (!isLoggedIn) {
 			setWsTransport(null);
 			setIsConnected(false);
@@ -273,6 +282,17 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 		let cancelled = false;
 		const getAuthToken = async () => (await authTokens.ensureBackendToken()).raw;
+		const remote = remoteCore
+			? {
+				remoteEngine: true,
+				engineFactory: createRemoteEngineFactory({
+					rpcUrl: WMP_URL!,
+					getToken: getAuthToken,
+					onUnauthorized: () => authTokens.registerBackendTokenRejection(),
+					requestTimeoutMs: WMP_REQUEST_TIMEOUT_MS,
+				}),
+			}
+			: {};
 		const transport = new OIDFlowWasmTransport({
 			backendUrl: BACKEND_URL,
 			tenantId,
@@ -283,9 +303,10 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 			},
 			getWscd: () => wscdRef.current,
 			getRegisteredClientId: createRegisteredClientIdLookup({ backendUrl: BACKEND_URL, tenantId, getAuthToken }),
+			...remote,
 		});
 		setWsTransport(transport);
-		setPendingTransports(prev => new Set(prev).add('core_local'));
+		setPendingTransports(prev => new Set(prev).add(transportType));
 
 		(async () => {
 			try {
@@ -295,14 +316,14 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				setLastError(null);
 			} catch (error) {
 				if (cancelled) return;
-				logger.error('In-browser engine failed to start:', error);
+				logger.error(remoteCore ? 'Wallet core on the backend failed to start:' : 'In-browser engine failed to start:', error);
 				setIsConnected(false);
 				setLastError(error instanceof Error ? error : new Error('In-browser engine failed to start'));
 			} finally {
 				if (!cancelled) {
 					setPendingTransports(prev => {
 						const next = new Set(prev);
-						next.delete('core_local');
+						next.delete(transportType);
 						return next;
 					});
 				}
@@ -314,7 +335,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 			transport.disconnect();
 			setPendingTransports(prev => {
 				const next = new Set(prev);
-				next.delete('core_local');
+				next.delete(transportType);
 				return next;
 			});
 		};
@@ -327,7 +348,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	// asks for a fresh token on every request and refreshes it after a 401, so
 	// a token refresh neither rebuilds the transport nor ends a flow in progress.
 	useEffect(() => {
-		if (ENGINE_TRANSPORT !== 'core_remote' || !WMP_URL) return;
+		if (ENGINE_TRANSPORT !== 'core_remote' || WMP_ENGINE !== 'go-wallet-backend' || !WMP_URL) return;
 		if (!isLoggedIn) {
 			setWsTransport(null);
 			setIsConnected(false);
@@ -343,7 +364,6 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		}, {
 			getAuthToken,
 			onAuthRejected: () => authTokens.registerBackendTokenRejection(),
-			getRegisteredClientId: createRegisteredClientIdLookup({ backendUrl: BACKEND_URL, tenantId, getAuthToken }),
 		});
 		setWsTransport(wmp);
 		setPendingTransports(prev => new Set(prev).add('core_remote'));

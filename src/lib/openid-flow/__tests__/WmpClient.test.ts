@@ -30,6 +30,20 @@ describe('WmpClient requests', () => {
 		await expect(client.call('wmp.flow.action', { flow_id: 'f' })).resolves.toEqual({ status: 'accepted' });
 	});
 
+	it('lets one call wait longer than the request timeout', async () => {
+		const fetchImpl: typeof fetch = async (_input, init) => {
+			const { id } = JSON.parse(String(init?.body));
+			await new Promise((resolve, reject) => {
+				setTimeout(resolve, 120);
+				init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+			});
+			return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: { flow_id: 'f' } }), { status: 200 });
+		};
+		const client = new WmpClient(RPC, () => 'tok', { fetchImpl, requestTimeoutMs: 50 });
+		await expect(client.call('wmp.flow.start', { flow_id: 'f' }, { timeoutMs: 1000 })).resolves.toEqual({ flow_id: 'f' });
+		await expect(client.call('wmp.flow.start', { flow_id: 'f' })).rejects.toThrow('WMP request timed out after 0s');
+	});
+
 	it('passes on a network failure as it is, not as a timeout', async () => {
 		const fetchImpl: typeof fetch = async () => { throw new TypeError('Failed to fetch'); };
 		const client = new WmpClient(RPC, () => 'tok', { fetchImpl, requestTimeoutMs: 50 });

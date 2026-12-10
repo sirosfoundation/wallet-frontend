@@ -1165,3 +1165,55 @@ describe('OIDFlowWasmTransport: the key algorithm the engine asks for', () => {
 		expect(generateKeypairs).not.toHaveBeenCalled();
 	});
 });
+describe('OIDFlowWasmTransport: the engine on the backend (remoteEngine)', () => {
+	let storage: MemoryStorage;
+	let issuerCalls: any[];
+	beforeEach(() => {
+		storage = new MemoryStorage();
+		issuerCalls = stubIssuer();
+	});
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	function authorizingEngine() {
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p, c) => {
+				engine.notify('wmp.flow.progress', { flow_id: p.flow_id, step: 'offer_parsed',
+					payload: { credential_issuer: 'https://issuer.example', credential_configuration_ids: ['pid'] } });
+				engine.notify('wmp.flow.progress', { flow_id: p.flow_id, step: 'authorization_required',
+					payload: { authorization_url: 'https://as.example/authorize?r=1', state: 'st-r', code_verifier: 'cv-r' } });
+				await c.host.openAuthorization!({ flow_id: p.flow_id, url: 'https://as.example/authorize?r=1' });
+				return { flow_id: p.flow_id, flow_type: 'oid4vci' };
+			},
+		});
+		return engine;
+	}
+
+	it('leaves an offer by reference to the engine: the page fetches neither it nor the issuer metadata', async () => {
+		const engine = authorizingEngine();
+		const lookup = vi.fn(async () => 'wallet-client-1');
+		const t = transport(engine, storage, fakeWscd(), { remoteEngine: true, getRegisteredClientId: lookup });
+
+		const r = await t.startOID4VCIFlow({ credentialOfferUri: OFFER_URI, redirectUri: REDIRECT });
+
+		expect(issuerCalls).toEqual([]);
+		const start = engine.calls.find((c) => c.method === 'wmp.flow.start')!;
+		expect(start.params.params).toEqual({ credential_offer_uri: OFFER_URI, redirect_uri: REDIRECT });
+		// The issuer comes from the engine's offer_parsed.
+		expect(r).toMatchObject({ success: true, authorizationRequired: true, credentialIssuerIdentifier: 'https://issuer.example' });
+	});
+
+	it('sends an offer by value with the registered client_id, without fetching the issuer metadata', async () => {
+		const engine = authorizingEngine();
+		const t = transport(engine, storage, fakeWscd(), { remoteEngine: true, getRegisteredClientId: async () => 'e2e-test-client' });
+
+		await t.startOID4VCIFlow({ credentialOffer: OFFER_JSON, redirectUri: REDIRECT });
+
+		expect(issuerCalls).toEqual([]);
+		const start = engine.calls.find((c) => c.method === 'wmp.flow.start')!;
+		expect(start.params.params).toEqual({
+			credential_offer: `openid-credential-offer://?credential_offer=${encodeURIComponent(OFFER_JSON)}`,
+			redirect_uri: REDIRECT,
+			client_id: 'e2e-test-client',
+		});
+	});
+});

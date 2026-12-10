@@ -33,6 +33,7 @@ export const ClientEnvConfigSchema = z.object({
 	WALLET_ENGINE_URL: z.string().optional(),
 	ALLOWED_TRANSPORTS: z.string().optional(),
 	WMP_URL: z.string().optional(),
+	WMP_ENGINE: z.string().optional(),
 	ENGINE_STEP_TIMEOUT_IN_SECONDS: z.string().optional(),
 	ENGINE_PENDING_FLOW_MAX_AGE_IN_SECONDS: z.string().optional(),
 	OPENID4VCI_DEFERRED_MAX_WAIT_IN_SECONDS: z.string().optional(),

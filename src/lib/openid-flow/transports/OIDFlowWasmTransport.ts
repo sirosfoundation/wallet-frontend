@@ -161,8 +161,17 @@ export interface OIDFlowWasmTransportOptions {
 	 * (the backend's issuer record), or undefined for an unregistered client.
 	 */
 	getRegisteredClientId?: (credentialIssuer: string) => Promise<string | undefined>;
-	/** For tests: builds the engine instead of loading the .wasm. */
+	/**
+	 * Builds the engine instead of loading the .wasm: the engine server
+	 * (createRemoteEngineFactory, for core_remote), or a fake in tests.
+	 */
 	engineFactory?: (config: WasmEngineConfig) => Promise<WasmEngine>;
+	/**
+	 * The engine runs on the backend (core_remote): it fetches the offer and the
+	 * issuer metadata itself, so the page does not (an issuer without CORS
+	 * headers is then no obstacle).
+	 */
+	remoteEngine?: boolean;
 }
 
 interface PendingAuthorization {
@@ -425,23 +434,33 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			return errorResult('INVALID_PARAMS', 'A redirect URI is required for the authorization-code flow');
 		}
 		// The offer is read here first: the client_id the authorization server
-		// knows depends on the issuer, and the engine needs it at the start.
-		let offer: Record<string, unknown>;
-		try {
-			offer = await this.readOffer(params);
-		} catch (err) {
-			if (err instanceof UnreachableFromBrowserError) return errorResult(UNREACHABLE_FROM_BROWSER, err.message);
-			return errorResult('OFFER_UNAVAILABLE', reason(err));
+		// knows depends on the issuer, and the engine needs it at the start. A
+		// remote engine fetches an offer by reference itself (the page may not
+		// reach the issuer); its issuer then arrives with offer_parsed, too late
+		// for the client_id.
+		const offerByReference = this.wasmOpts.remoteEngine && !params.credentialOffer && !!params.credentialOfferUri;
+		let offer: Record<string, unknown> = {};
+		if (!offerByReference) {
+			try {
+				offer = await this.readOffer(params);
+			} catch (err) {
+				if (err instanceof UnreachableFromBrowserError) return errorResult(UNREACHABLE_FROM_BROWSER, err.message);
+				return errorResult('OFFER_UNAVAILABLE', reason(err));
+			}
 		}
 		const clientId = await this.registeredClientId(offer.credential_issuer);
 		const configurationIds = Array.isArray(offer.credential_configuration_ids)
 			? offer.credential_configuration_ids.filter((id): id is string => typeof id === 'string')
 			: [];
+		// The format is read from the page only; a remote engine's completion
+		// leaves the app to infer it from the credential.
 		let format: string | undefined;
-		try {
-			format = await this.configurationFormat(offer.credential_issuer as string, configurationIds[0]);
-		} catch (err) {
-			return errorResult(UNREACHABLE_FROM_BROWSER, reason(err));
+		if (!this.wasmOpts.remoteEngine) {
+			try {
+				format = await this.configurationFormat(offer.credential_issuer as string, configurationIds[0]);
+			} catch (err) {
+				return errorResult(UNREACHABLE_FROM_BROWSER, reason(err));
+			}
 		}
 
 		let engine: WasmEngine;
@@ -454,7 +473,7 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		}
 
 		const flow = this.newFlow(`vci-${crypto.randomUUID()}`);
-		flow.credentialIssuer = offer.credential_issuer as string;
+		flow.credentialIssuer = typeof offer.credential_issuer === 'string' ? offer.credential_issuer : undefined;
 		flow.configurationIds = configurationIds;
 		flow.format = format;
 		const preAuthorized = preAuthorizedGrant(offer);
@@ -474,7 +493,9 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			flow_id: flow.flowId,
 			flow_type: 'oid4vci',
 			params: {
-				credential_offer: `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}`,
+				...(offerByReference
+					? { credential_offer_uri: params.credentialOfferUri }
+					: { credential_offer: `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}` }),
 				redirect_uri: params.redirectUri,
 				...(clientId ? { client_id: clientId } : {}),
 			},

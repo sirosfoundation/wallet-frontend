@@ -244,8 +244,13 @@ export class WmpClient {
 
 	// ===== JSON-RPC =====
 
-	async call(method: string, params: Record<string, unknown>): Promise<unknown> {
-		const body = await this.post({ jsonrpc: '2.0', id: crypto.randomUUID(), method, params });
+	/**
+	 * One JSON-RPC request. `timeoutMs` overrides the request timeout for this
+	 * call: an engine that runs the flow within the request (siros-wallet-core's
+	 * engine server answers wmp.flow.start once the flow waits) needs longer.
+	 */
+	async call(method: string, params: Record<string, unknown>, options: { timeoutMs?: number } = {}): Promise<unknown> {
+		const body = await this.post({ jsonrpc: '2.0', id: crypto.randomUUID(), method, params }, false, options.timeoutMs);
 		if (body?.error) {
 			throw new WmpRpcError(body.error.code, body.error.message, body.error.data);
 		}
@@ -264,7 +269,7 @@ export class WmpClient {
 		await this.post({ jsonrpc: '2.0', id, error: { code, message } });
 	}
 
-	private async post(message: WmpMessage, retried = false): Promise<WmpMessage | null> {
+	private async post(message: WmpMessage, retried = false, timeoutMs = this.requestTimeoutMs): Promise<WmpMessage | null> {
 		const headers: Record<string, string> = {
 			'Content-Type': 'application/json',
 			Authorization: `Bearer ${await this.getToken()}`,
@@ -274,7 +279,7 @@ export class WmpClient {
 		// A backend that accepts the connection but never answers would
 		// otherwise hold the call, and the flow waiting on it, indefinitely.
 		const abort = new AbortController();
-		const timer = setTimeout(() => abort.abort(), this.requestTimeoutMs);
+		const timer = setTimeout(() => abort.abort(), timeoutMs);
 		let res: Response;
 		let text: string;
 		try {
@@ -287,7 +292,7 @@ export class WmpClient {
 			text = await res.text();
 		} catch (e) {
 			if (abort.signal.aborted) {
-				throw new WmpRpcError(0, `WMP request timed out after ${Math.round(this.requestTimeoutMs / 1000)}s`);
+				throw new WmpRpcError(0, `WMP request timed out after ${Math.round(timeoutMs / 1000)}s`);
 			}
 			throw e;
 		} finally {
@@ -295,7 +300,7 @@ export class WmpClient {
 		}
 		if (res.status === 401 && !retried && (await this.mayRetryWithFreshToken())) {
 			// The token expired or was revoked: once more, with a fresh one.
-			return this.post(message, true);
+			return this.post(message, true, timeoutMs);
 		}
 		if (!res.ok) {
 			// A JSON-RPC error may come with an HTTP error status.
