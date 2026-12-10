@@ -4,6 +4,7 @@ import { renderHook, act } from '@testing-library/react';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
 import SessionContext from '@/context/SessionContext';
 import StatusContext from '@/context/StatusContext';
+import { ZkpServiceContext } from '@/context/ZkpServiceContext';
 
 import {
 	useOIDFlowSignHandler,
@@ -37,6 +38,7 @@ const { wscdMock } = vi.hoisted(() => ({
 		generateDeviceResponse: vi.fn(),
 		generateDeviceResponseForDCAPI: vi.fn(),
 		generateDeviceResponseWithProximity: vi.fn(),
+		signZkpStatement: vi.fn(),
 	},
 }));
 
@@ -102,7 +104,14 @@ function primeWiaResponses() {
 }
 
 function renderSignHandler() {
-	return renderHook(() => useOIDFlowSignHandler());
+	// The hook reads the ZKP service from its context, so even the sign_client_auth
+	// cases need one; null is the shape of a deployment with no presenter.
+	const wrapper = ({ children }: { children: React.ReactNode }) => (
+		<ZkpServiceContext.Provider value={{ zkpService: null } as any}>
+			{children}
+		</ZkpServiceContext.Provider>
+	);
+	return renderHook(() => useOIDFlowSignHandler(), { wrapper });
 }
 
 describe('useOIDFlowSignHandler / sign_client_auth', () => {
@@ -368,11 +377,16 @@ const ldpVcdm2 = JSON.stringify({
 	},
 });
 
-function renderSignHandlerWithKeystore(keystore: unknown) {
+function renderSignHandlerWithKeystore(
+	keystore: unknown,
+	zkpService: unknown = null,
+) {
 	const wrapper = ({ children }: { children: React.ReactNode }) => (
 		<StatusContext.Provider value={{ isOnline: true } as any}>
 			<SessionContext.Provider value={{ keystore } as any}>
-				{children}
+				<ZkpServiceContext.Provider value={{ zkpService } as any}>
+					{children}
+				</ZkpServiceContext.Provider>
 			</SessionContext.Provider>
 		</StatusContext.Provider>
 	);
@@ -807,5 +821,182 @@ describe('useOIDFlowSignHandler - mdoc presentation', () => {
 		await expect(
 			presentMdoc({ responseUri: RESPONSE_URI }, []),
 		).rejects.toThrow(/disclosedClaims required/);
+	});
+});
+
+describe('useOIDFlowSignHandler - zkp_req presentation', () => {
+	const SEED = new Uint8Array(16).fill(7);
+	const PRESENTATION = new Uint8Array([1, 2, 3, 4]);
+	const DATA_TO_SIGN = new Uint8Array([9, 9]);
+	const SIGNATURE = new Uint8Array(64).fill(5);
+
+	const SYSTEM = 'nym_auth-longfellow-mdoc-1';
+
+	/**
+	 * The query half, as the selection hands it over. The channel's half - the
+	 * handover and the system - is the handler's to settle.
+	 */
+	const zkpReq = {
+		query: { id: 'nym', format: 'zkp_req' },
+		clientMetadata: {
+			vp_formats_supported: {
+				zkp_req: {
+					proof_backend_values: ['longfellow-libzk-v1'],
+					system_id_values: [SYSTEM],
+				},
+			},
+		},
+	};
+
+	/** A nym_auth attestation: a bare IssuerSigned whose MSO carries a device key. */
+	async function nymAuthMdoc(): Promise<{ credential: string; kid: string }> {
+		const { cborEncode, DataItem } = await import('@auth0/mdl/lib/cbor');
+		const { base64url, calculateJwkThumbprint } = await import('jose');
+		const x = new Uint8Array(32).fill(1);
+		const y = new Uint8Array(32).fill(2);
+		const coseKey = new Map<number, unknown>([
+			[1, 2], // kty: EC2
+			[-1, 1], // crv: P-256
+			[-2, x],
+			[-3, y],
+		]);
+		const mso = DataItem.fromData(
+			new Map<string, unknown>([
+				['docType', 'eu.europa.ec.eudi.nym_auth.1'],
+				['deviceKeyInfo', new Map([['deviceKey', coseKey]])],
+			]),
+		);
+		const issuerSigned = new Map<string, unknown>([
+			['nameSpaces', new Map()],
+			[
+				'issuerAuth',
+				[cborEncode(new Map([[1, -7]])), new Map(), cborEncode(mso), new Uint8Array(64)],
+			],
+		]);
+		const kid = await calculateJwkThumbprint(
+			{
+				kty: 'EC',
+				crv: 'P-256',
+				x: base64url.encode(x),
+				y: base64url.encode(y),
+			},
+			'sha256',
+		);
+		return { credential: base64url.encode(cborEncode(issuerSigned)), kid };
+	}
+
+	function fakeZkpService(overrides: Record<string, unknown> = {}) {
+		return {
+			systems: vi.fn(async () => [SYSTEM]),
+			present: vi.fn(async (_request: unknown, sign: (d: Uint8Array) => Promise<Uint8Array>) => {
+				await sign(DATA_TO_SIGN);
+				return { presentation: PRESENTATION };
+			}),
+			...overrides,
+		};
+	}
+
+	async function present(
+		zkpService: unknown,
+		entry: Record<string, unknown> = {},
+	) {
+		const { credential, kid } = await nymAuthMdoc();
+		const { result } = renderSignHandlerWithKeystore({}, zkpService);
+		const answer = result.current.signPresentation({
+			...baseParams,
+			credentialsToInclude: [
+				{
+					credentialId: 'z1',
+					credentialQueryId: 'nym',
+					credentialRaw: credential,
+					zkpReq,
+					zkpSeed: SEED,
+					...entry,
+				},
+			],
+		} as never);
+		return { answer, credential, kid };
+	}
+
+	// The credential is an ordinary mdoc: only the request says it must be
+	// proven rather than disclosed, so routing on the credential's format would
+	// disclose it instead.
+	it('routes a zkp_req query to the ZKP service, not the mdoc path', async () => {
+		const zkp = fakeZkpService();
+
+		const { answer, credential } = await present(zkp);
+		await answer;
+
+		expect(zkp.present).toHaveBeenCalledOnce();
+		const request = zkp.present.mock.calls[0][0] as { handover?: unknown };
+		expect(request).toMatchObject({
+			...zkpReq,
+			credential,
+			seed: SEED,
+			// Settled here, from the channel the sign request named.
+			system: SYSTEM,
+			verifierIdForm: 'semantic',
+			verifierId: baseParams.audience,
+		});
+		expect(request.handover).toBeInstanceOf(Uint8Array);
+		expect(wscdMock.generateDeviceResponse).not.toHaveBeenCalled();
+	});
+
+	it('signs the presenter statement with the attestation device key', async () => {
+		wscdMock.signZkpStatement = vi.fn().mockResolvedValue(SIGNATURE);
+
+		const { answer, kid } = await present(fakeZkpService());
+		await answer;
+
+		expect(wscdMock.signZkpStatement).toHaveBeenCalledWith({ kid, dataToSign: DATA_TO_SIGN });
+	});
+
+	it('carries the presentation into the vp_token, base64url', async () => {
+		const { base64url } = await import('jose');
+
+		const { answer } = await present(fakeZkpService());
+		const response = await answer;
+
+		expect(JSON.parse(response.vpToken!)).toEqual({
+			nym: [base64url.encode(PRESENTATION)],
+		});
+	});
+
+	// Nothing this wallet holds circuits for: vp_formats_not_supported, said
+	// before the presenter is asked to do anything.
+	it('refuses when the verifier accepts no system this wallet loaded', async () => {
+		const zkp = fakeZkpService({ systems: vi.fn(async () => ['nym_auth-vega-mdoc-1']) });
+
+		const { answer } = await present(zkp);
+
+		await expect(answer).rejects.toThrow(/No system both the verifier and this wallet can use/);
+	});
+
+	it('refuses when the deployment serves no presenter', async () => {
+		const { answer } = await present(null);
+
+		await expect(answer).rejects.toThrow(/serves no zkp_req presenter/);
+	});
+
+	// The seed arrives with the credential at issuance. Its absence is this
+	// wallet's problem, not the verifier's, and re-receiving is the remedy.
+	it('refuses when the credential carries no delivered seed', async () => {
+		const { answer } = await present(fakeZkpService(), { zkpSeed: undefined });
+
+		await expect(answer).rejects.toThrow(/no delivered seed/);
+	});
+
+	it('keeps the code the presenter refused with', async () => {
+		const zkp = fakeZkpService({
+			present: vi.fn().mockRejectedValue({
+				error_code: 'access_denied',
+				kind: 'credential',
+				code: 'seed_does_not_open_ssc',
+			}),
+		});
+
+		const { answer } = await present(zkp);
+
+		await expect(answer).rejects.toThrow(/access_denied \(seed_does_not_open_ssc\)/);
 	});
 });

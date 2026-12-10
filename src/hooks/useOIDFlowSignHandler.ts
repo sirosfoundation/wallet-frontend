@@ -5,8 +5,13 @@ import { OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/co
 import { base64url } from 'jose';
 import {
 	applySelectiveDisclosure,
+	deriveHolderKidFromCredential,
 	type ClaimPath,
 } from '@/lib/verifiable-credentials';
+import type { ZkpQueryFacts, ZkpService } from '@/lib/zkp-service';
+import { isZkpRefusal } from '@/lib/zkp-service';
+import { useZkpService } from './useZkpService';
+import { zkpRequestFactsFor } from '@/lib/openid-flow/utils/zkp-req-facts';
 import { detectCredentialFormat, VerifiableCredentialFormat } from 'wallet-common';
 import { attestFlowIfEnabled, buildClientAttestationPop } from '@/lib/services/WIA';
 import { buildDPoPProof } from '@/lib/utils/dpop';
@@ -39,6 +44,20 @@ export type OIDFlowSignOptions = {
 		credentialQueryId?: string;
 		disclosedClaims?: ClaimPath[];
 		credentialRaw?: string;
+		/**
+		 * Present when the verifier asked for this credential through a
+		 * `zkp_req` query: the query and the verifier's metadata. The
+		 * credential's own format does not say so — a nym_auth attestation is
+		 * an ordinary mdoc, and presented as one when the query is ordinary.
+		 */
+		zkpReq?: ZkpQueryFacts;
+		/**
+		 * The seed that opens this credential's commitment, read from the
+		 * record the issuer delivered it with. Without it the attestation
+		 * cannot prove, and the presentation refuses rather than falling back
+		 * to disclosing the mdoc.
+		 */
+		zkpSeed?: Uint8Array;
 	}>;
 	verifierJwkThumbprint?: string;
 	htm?: string;
@@ -94,6 +113,9 @@ export function useOIDFlowSignHandler() {
 	} = useContext(SessionContext);
 	const httpClient = useHttpClient();
 	const wscd = useWscdManagerClient();
+	// Null where the deployment serves no presenter wasm: a wallet without one
+	// works, and refuses only the presentations that need it.
+	const zkpService = useZkpService();
 
 	const signPresentation = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
 		const { audience, nonce, credentialsToInclude, responseUri, origin, verifierJwkThumbprint } = options;
@@ -122,6 +144,8 @@ export function useOIDFlowSignHandler() {
 				{
 					credentialRaw: c.credentialRaw,
 					disclosedClaims: c.disclosedClaims,
+					zkpReq: c.zkpReq,
+					zkpSeed: c.zkpSeed,
 				},
 				{
 					nonce,
@@ -129,6 +153,7 @@ export function useOIDFlowSignHandler() {
 					responseUri,
 					origin,
 					verifierJwkThumbprint,
+					zkp: zkpService,
 				}
 			);
 
@@ -140,7 +165,7 @@ export function useOIDFlowSignHandler() {
 		return {
 			vpToken: JSON.stringify(vpTokenMap)
 		};
-	}, [wscd]);
+	}, [wscd, zkpService]);
 
 	const generateProof = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
 		const { audience, nonce, proofTypesSupported, issuer, count = 1 } = options;
@@ -301,6 +326,8 @@ async function createVpToken(
 	credentialData: {
 		credentialRaw: string;
 		disclosedClaims?: ClaimPath[];
+		zkpReq?: ZkpQueryFacts;
+		zkpSeed?: Uint8Array;
 	},
 	params: {
 		nonce: string;
@@ -308,10 +335,25 @@ async function createVpToken(
 		responseUri?: string;
 		origin?: string;
 		verifierJwkThumbprint?: string;
+		/** The ZKP service, or null where the deployment serves no presenter. */
+		zkp?: ZkpService | null;
 	}
 ) {
-	const { credentialRaw, disclosedClaims } = credentialData;
-	const { nonce, audience, responseUri, origin, verifierJwkThumbprint } = params;
+	const { credentialRaw, disclosedClaims, zkpReq, zkpSeed } = credentialData;
+	const { nonce, audience, responseUri, origin, verifierJwkThumbprint, zkp } = params;
+
+	// The REQUEST decides this one, not the credential: a nym_auth attestation
+	// is an ordinary mdoc, and detectCredentialFormat would route it to the
+	// mdoc path and disclose it - the opposite of what a zkp_req query asked
+	// for. So the query's format is read before the credential's.
+	if (zkpReq) {
+		return createVpTokenFromZkpReq(
+			zkp,
+			wscd,
+			{ credentialRaw, zkpReq, ...(zkpSeed ? { zkpSeed } : {}) },
+			{ nonce, audience, responseUri, origin, verifierJwkThumbprint },
+		);
+	}
 
 	switch (detectCredentialFormat(credentialRaw)) {
 			case VerifiableCredentialFormat.DC_SDJWT:
@@ -362,6 +404,103 @@ async function createVpToken(
 			default:
 				throw new Error('Unsupported credential format for presentation signing');
 		}
+}
+
+/**
+ * Present a nym_auth attestation as a zero-knowledge proof.
+ *
+ * Nothing of the credential is disclosed: the presenter evaluates the query's
+ * functions over it inside the proof, and what comes back is the proof and,
+ * when the query asked for one, a pseudonym. The device key signs the
+ * presenter's statement and never leaves the WSCD.
+ */
+async function createVpTokenFromZkpReq(
+	zkp: ZkpService | null | undefined,
+	wscd: IWscdManagerClient,
+	credentialData: {
+		credentialRaw: string;
+		zkpReq: ZkpQueryFacts;
+		zkpSeed?: Uint8Array;
+	},
+	channel: {
+		nonce: string;
+		audience: string;
+		responseUri?: string;
+		origin?: string;
+		verifierJwkThumbprint?: string;
+	},
+): Promise<string> {
+	const { credentialRaw, zkpReq, zkpSeed } = credentialData;
+
+	if (!zkp) {
+		throw new Error(
+			'A zero-knowledge presentation was requested, but this wallet serves no zkp_req presenter',
+		);
+	}
+	if (!zkpSeed) {
+		// The seed arrives with the credential at issuance. Its absence is not
+		// a protocol failure to report to the verifier: this wallet simply
+		// cannot prove with this record, and re-receiving the credential is
+		// the remedy.
+		throw new Error(
+			'The credential carries no delivered seed, so it cannot answer a zkp_req query',
+		);
+	}
+
+	const kid = await deriveHolderKidFromCredential(
+		credentialRaw,
+		VerifiableCredentialFormat.MSO_MDOC,
+	);
+	if (!kid) {
+		throw new Error('The attestation carries no device key to sign the proof with');
+	}
+
+	// The channel's half of the facts is settled here and not at selection: the
+	// handover binds the response URI, the nonce and the verifier's encryption
+	// key, and a proof bound to a channel guessed earlier would be bound to the
+	// wrong one. The system is chosen against what this wallet actually loaded.
+	const built = await zkpRequestFactsFor({
+		query: zkpReq.query as Record<string, unknown>,
+		clientMetadata: zkpReq.clientMetadata,
+		channel: channel.origin
+			? { kind: 'dc_api', origin: channel.origin, nonce: channel.nonce }
+			: {
+					kind: 'response_uri',
+					clientId: channel.audience,
+					responseUri: channel.responseUri ?? '',
+					nonce: channel.nonce,
+				},
+		...(channel.verifierJwkThumbprint
+			? { jwkThumbprint: channel.verifierJwkThumbprint }
+			: {}),
+		loaded: await zkp.systems(),
+	});
+	if ('refusal' in built) {
+		throw new Error(
+			`No system both the verifier and this wallet can use: ${built.refusal}`,
+		);
+	}
+
+	try {
+		const { presentation } = await zkp.present(
+			{
+				...built.facts,
+				...(zkpReq.rulebook ? { rulebook: zkpReq.rulebook } : {}),
+				credential: credentialRaw,
+				seed: zkpSeed,
+			},
+			(dataToSign) => wscd.signZkpStatement({ kid, dataToSign }),
+		);
+		return base64url.encode(presentation);
+	} catch (error) {
+		// The presenter refuses with its own shape, and its code is what the
+		// verifier is told (zkp_req, Section 5). Keep it in the message rather
+		// than losing it to a generic failure.
+		if (isZkpRefusal(error)) {
+			throw new Error(`zkp_req presentation refused: ${error.error_code} (${error.code})`);
+		}
+		throw error;
+	}
 }
 
 async function createVpTokenFromSdJwt(

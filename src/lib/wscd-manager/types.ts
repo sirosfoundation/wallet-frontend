@@ -114,6 +114,18 @@ export interface IWscdSignOperations {
 	 */
 	signVcdm2Presentation(request: SignVcdm2PresentationRequest): Promise<string>;
 	/**
+	 * Sign a `zkp_req` presenter's statement with a credential's device key.
+	 *
+	 * The other signing operations build what they sign inside the WSCD, which
+	 * is the shape to prefer: nothing outside can ask for a signature over
+	 * bytes of its own choosing. A zero-knowledge presentation cannot work that
+	 * way — the statement is composed by the presenter, from the verifier's
+	 * query and the credential, and only its bytes come back out. So this
+	 * operation does take bytes, and is named for the one thing it may sign so
+	 * that a reader (and a reviewer) can tell it from a general signing oracle.
+	 */
+	signZkpStatement(request: SignZkpStatementRequest): Promise<Uint8Array>;
+	/**
 	 * Generate a device response for mDoc.
 	 */
 	generateDeviceResponse(request: GenerateDeviceResponseRequest): Promise<Uint8Array>;
@@ -210,6 +222,16 @@ export type SignSdJwtPresentationRequest = {
 		transaction_data_hashes: string[],
 		transaction_data_hashes_alg: string[]
 	}
+};
+
+/**
+ * Request parameters for signing a `zkp_req` presenter's statement.
+ */
+export type SignZkpStatementRequest = {
+	/** The credential's device key, by its canonical thumbprint. */
+	kid: string,
+	/** The presenter's `dataToSign`, verbatim. */
+	dataToSign: Uint8Array,
 };
 
 /**

@@ -60,7 +60,14 @@ export async function createWalletSessionEvent(container: WalletStateContainer):
 	}
 }
 
-export async function addNewCredentialEvent(container: WalletStateContainer, data: string, format: string, kid: string, batchId: number = 0, credentialIssuerIdentifier: string = "", credentialConfigurationId = "", instanceId: number = 0, credentialId: number = WalletStateUtils.getRandomUint32()): Promise<WalletStateContainer> {
+/**
+ * @param metadata - Issuer-delivered metadata to keep with the credential
+ *   (schema version 4's `CredentialMetadataEntry[]`), such as the opening of a
+ *   nym_auth seed commitment. Omitted or empty, the event carries none - the
+ *   reducer drops an empty list, so there is no stored difference between the
+ *   two.
+ */
+export async function addNewCredentialEvent(container: WalletStateContainer, data: string, format: string, kid: string, batchId: number = 0, credentialIssuerIdentifier: string = "", credentialConfigurationId = "", instanceId: number = 0, credentialId: number = WalletStateUtils.getRandomUint32(), metadata?: CurrentSchema.CredentialMetadataEntry[]): Promise<WalletStateContainer> {
 	await validateEventHistoryContinuity(container);
 	const newContainer: WalletStateContainer = {
 		lastEventHash: container.lastEventHash,
@@ -77,6 +84,7 @@ export async function addNewCredentialEvent(container: WalletStateContainer, dat
 				credentialIssuerIdentifier,
 				credentialConfigurationId,
 				instanceId,
+				...(metadata?.length ? { metadata } : {}),
 			},
 		],
 		S: container.S,

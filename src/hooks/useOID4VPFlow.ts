@@ -21,6 +21,15 @@ import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/ope
 import { DcqlQuery } from 'dcql';
 import { getLeastUsedCredentialInstance } from '@/lib/services/CredentialBatchHelper';
 import { applySelectiveDisclosure } from '@/lib/verifiable-credentials';
+import { zkpReqQueriesOf, zkpSelectionFor } from '@/lib/openid-flow/utils/zkp-req-facts';
+import {
+	matchZkpReqCredentials,
+	withoutZkpReqQueries,
+	withZkpRefusals,
+	type ZkpReqMatchRefusal,
+} from '@/lib/openid-flow/utils/zkp-req-matching';
+import type { ZkpService } from '@/lib/zkp-service';
+import { useZkpService } from './useZkpService';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
 import { DCAPIRequest, DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
@@ -70,7 +79,9 @@ export interface UseOID4VPFlowReturn {
 	handleCredentialSelection: (
 		verifierInfo: OID4VPVerifierInfo,
 		dcqlQuery?: DcqlQuery.Input,
-		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>
+		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>,
+		/** The verifier's `client_metadata`, which a `zkp_req` query needs. */
+		clientMetadata?: Record<string, unknown>,
 	) => Promise<OID4VPFlowResult>;
 	/**
 	 * Send authorization response with selected credentials
@@ -121,6 +132,10 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 
 	const transportContext = useOIDFlowTransportSafe();
 	const { keystore, api } = useContext(SessionContext);
+	// Null where the deployment serves no presenter: a `zkp_req` query then has
+	// no reader and no prover, and is refused by name rather than silently
+	// dropped from the match.
+	const zkpService = useZkpService();
 	const { vcEntityList } = useContext(CredentialsContext);
 	const { signPresentation } = useOIDFlowSignHandler();
 
@@ -269,7 +284,13 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	const handleCredentialSelection = useCallback(async (
 		verifierInfo: OID4VPVerifierInfo,
 		dcqlQuery?: DcqlQuery.Input,
-		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>
+		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>,
+		/**
+		 * The verifier's `client_metadata`, which a `zkp_req` query needs: it
+		 * names the proof backends and systems the verifier accepts, and the
+		 * presenter reads them to choose a pair.
+		 */
+		clientMetadata?: Record<string, unknown>,
 	): Promise<OID4VPFlowResult> => {
 		setIsLoading(true);
 		setError(null);
@@ -289,15 +310,25 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			if (preMatchedCredentials) {
 				conformantCredentialsMap = new Map(preMatchedCredentials);
 			} else if (dcqlQuery) {
-				const matchResult = matchCredentials(credentials, dcqlQuery);
+				// The `dcql` library parses neither `_req` nor `_req_sets`, so a
+				// `zkp_req` credential query is matched separately - through the
+				// presenter, which is the only reader of `zkp_req` the wallet
+				// has - and the ordinary queries go to the library without it.
+				const ordinary = withoutZkpReqQueries(dcqlQuery);
+				const matchResult = ordinary.credentials.length > 0
+					? matchCredentials(credentials, ordinary)
+					: { matches: [] } as CredentialsMatchedResult;
 
-				if (matchResult.matches.length === 0) {
+				const zkp = await matchZkpReq(dcqlQuery, credentials, clientMetadata, zkpService);
+				const matches = [...matchResult.matches, ...zkp.matches];
+
+				if (matches.length === 0) {
 					noMatchPendingRef.current = true;
-					throw noMatchError(matchResult);
+					throw noMatchError(withZkpRefusals(matchResult, zkp.refusals));
 				}
 
 				conformantCredentialsMap = new Map(buildConformantCredentialsMap(
-					matchResult.matches,
+					matches,
 					dcqlQuery,
 				));
 			} else {
@@ -325,6 +356,17 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 				const instance = await getLeastUsedCredentialInstance(batchId, credentials, walletState);
 				if (!instance) continue;
 
+				// A `zkp_req` query discloses nothing, so it carries no claims to
+				// select; what the proof needs instead is the query itself, the
+				// verifier's metadata and the seed the issuer delivered with
+				// this credential. The channel's half is settled at signing.
+				const zkpSelection = zkpSelectionFor({
+					dcqlQuery,
+					descriptorId,
+					metadata: instance.metadata,
+					clientMetadata,
+				});
+
 				selected.push({
 					batchId,
 					credentialQueryId: descriptorId,
@@ -334,6 +376,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					disclosedClaims: dcqlQuery
 						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.flatMap(c => c.path ? [c.path] : []) ?? []
 						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.flatMap(f => f.path ? [f.path] : []) ?? [],
+					...zkpSelection,
 				});
 			}
 
@@ -379,6 +422,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		waitForCredentials,
 		reportError,
 		transport,
+		zkpService,
 	]);
 
 	/**
@@ -597,6 +641,37 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 }
 
 export default useOID4VPFlow;
+
+
+/**
+ * The `zkp_req` matches, or the reason there are none. Without a presenter
+ * there is nothing to match for - nothing could prove the answer - and every
+ * such query is refused by name rather than disappearing from the result.
+ */
+async function matchZkpReq(
+	dcqlQuery: DcqlQuery.Input,
+	credentials: ExtendedVcEntity[],
+	clientMetadata: Record<string, unknown> | undefined,
+	zkpService: ZkpService | null,
+): Promise<{ matches: Array<{ input_descriptor_id: string; credential_id: string }>; refusals: ZkpReqMatchRefusal[] }> {
+	const queries = zkpReqQueriesOf(dcqlQuery);
+	if (queries.length === 0) return { matches: [], refusals: [] };
+
+	if (!zkpService) {
+		return {
+			matches: [],
+			refusals: queries.map(({ queryId }) => ({ queryId, code: 'no_presenter' })),
+		};
+	}
+
+	return matchZkpReqCredentials({
+		dcqlQuery,
+		credentials,
+		clientMetadata: clientMetadata ?? null,
+		review: (query, metadata) => zkpService.review(query, metadata),
+		credentialUsable: (credential) => zkpService.credentialUsable(credential),
+	});
+}
 
 function noMatchError({ code, no_match_reason, missing_types }: CredentialsMatchedResult): OIDFlowError {
 	return new OIDFlowError({

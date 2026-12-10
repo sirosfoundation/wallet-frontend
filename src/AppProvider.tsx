@@ -18,6 +18,7 @@ import { ErrorDialogContextProvider } from './context/ErrorDialogContextProvider
 import { TxCodeInputProvider } from './context/TxCodeInputContext';
 import { WalletCompanionProvider } from './context/WalletCompanionContext';
 import { WscdManagerClientContextProvider } from './context/WscdManagerClientContextProvider';
+import { ZkpServiceContextProvider } from './context/ZkpServiceContextProvider';
 import { ActiveTabProvider } from './hocs/ActiveTabProvider';
 
 
@@ -35,6 +36,7 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 							<SessionContextProvider>
 								<CredentialsContextProvider>
 									<WscdManagerClientContextProvider>
+										<ZkpServiceContextProvider>
 										<OIDFlowTransportProvider>
 											<WebSocketSignHandlerProvider>
 												<OpenID4VPContextProvider>
@@ -48,6 +50,7 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 												</OpenID4VPContextProvider>
 											</WebSocketSignHandlerProvider>
 										</OIDFlowTransportProvider>
+										</ZkpServiceContextProvider>
 									</WscdManagerClientContextProvider>
 								</CredentialsContextProvider>
 							</SessionContextProvider>

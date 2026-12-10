@@ -521,6 +521,78 @@ describe('OIDFlowWebSocketTransport', () => {
 			await flowPromise;
 		});
 
+		// A zkp_req query discloses nothing, so the engine echoes no claims for
+		// it. What the signer needs is the presenter's inputs, and those never
+		// go to the backend - they ride the wallet's own cache of the consent.
+		it('carries the zkp_req facts from the consent to the sign request', async () => {
+			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
+			await transport.connect();
+			const signHandler = vi.fn().mockResolvedValue({ vpToken: 'eyJ...proof...' });
+			transport.onSignRequest(signHandler);
+
+			const zkpReq = {
+				query: { id: 'nym', format: 'zkp_req', meta: { source_format: 'mso_mdoc' } },
+				clientMetadata: { vp_formats_supported: { zkp_req: { system_id_values: ['s-1'] } } },
+			};
+			const zkpSeed = new Uint8Array(16).fill(7);
+
+			const flowPromise = transport.startOID4VPFlow({
+				selectedCredentials: [
+					{
+						batchId: 2,
+						credentialQueryId: 'nym',
+						walletCredentialRef: 'cred-ref-nym',
+						credentialRaw: 'omoB...attestation...',
+						holderKeyKid: 'did:key:z456#key-1',
+						zkpReq,
+						zkpSeed,
+					},
+				],
+			});
+
+			await vi.waitFor(() => {
+				expect(sockets[0].sentMessages.length).toBeGreaterThan(1);
+			});
+			const { flow_id: flowId } = JSON.parse(sockets[0].sentMessages[1]);
+
+			// What the backend was told: which credential answered which query,
+			// and nothing about the proof.
+			const consent = JSON.parse(sockets[0].sentMessages[1]);
+			expect(JSON.stringify(consent)).not.toContain('zkpReq');
+			expect(JSON.stringify(consent)).not.toContain('system_id_values');
+
+			sockets[0].simulateMessage({
+				flow_id: flowId,
+				message_id: 'msg-sign-zkp',
+				type: 'sign_request',
+				action: 'sign_presentation',
+				params: {
+					audience: 'https://verifier.example.com',
+					nonce: 'nonce-1',
+					credentials_to_include: [
+						{ credential_id: 'cred-ref-nym', credential_query_id: 'nym' },
+					],
+				},
+			});
+
+			await vi.waitFor(() => {
+				expect(signHandler).toHaveBeenCalled();
+			});
+			expect(signHandler.mock.calls[0][0].params.credentialsToInclude).toEqual([
+				{
+					credentialId: 'cred-ref-nym',
+					credentialQueryId: 'nym',
+					disclosedClaims: [],
+					credentialRaw: 'omoB...attestation...',
+					zkpReq,
+					zkpSeed,
+				},
+			]);
+
+			sockets[0].simulateMessage({ flow_id: flowId, type: 'flow_complete' });
+			await flowPromise;
+		});
+
 		it.each([
 			['query A selected first', ['q-a', 'q-b']],
 			['query B selected first', ['q-b', 'q-a']],

@@ -1,4 +1,7 @@
-import { WalletState, WalletStateCredential } from "@/services/WalletStateSchemaVersion3";
+// The current schema, not version 3: a credential record carries the
+// issuer-delivered metadata from version 4 on, and a caller that reads it
+// needs the type to say so.
+import { WalletState, WalletStateCredential } from "@/services/WalletStateSchemaVersion4";
 import { compareBy } from '@/lib/utils';
 import { ExtendedVcEntity } from "@/context/CredentialsContext";
 
