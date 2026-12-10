@@ -11,6 +11,7 @@ set -e
 # - VCT_REGISTRY_URL
 # - OIDC_GATE_OP_URL
 # - WMP_URL (the core_remote transport's endpoint, when not on WALLET_ENGINE_URL)
+# - WMP_ENGINE (siros-wallet-core: core_remote reads the issuer metadata from the page)
 # - ALLOWED_TRANSPORTS (with core_local, the page connects to issuers and verifiers itself)
 # - NGINX_CSP_ENFORCE_RESOURCE_HTTPS ("true" or "false". Default: "false")
 # - NGINX_ENABLE_HSTS ("true" or "false". Default: "false")
@@ -69,10 +70,17 @@ fi
 
 # The wallet core in the browser (core_local) fetches issuers and verifiers
 # straight from the page, and they can be any host, so it needs to connect to
-# them like the images above. Without core_local, connect-src stays limited
-# to the wallet's own services.
+# them like the images above. So does core_remote on siros-wallet-core's engine
+# server (WMP_ENGINE=siros-wallet-core), for one read: the issuer metadata,
+# which names an issued credential's format. Otherwise connect-src stays
+# limited to the wallet's own services.
 case ",$(echo "${ALLOWED_TRANSPORTS}" | tr -d ' ')," in
 	*,core_local,*) CONNECT_SRC="${CONNECT_SRC} ${RESOURCE_SCHEME_SRC}" ;;
+	*,core_remote,*)
+		if [ "$(echo "${WMP_ENGINE}" | tr -d ' ')" = "siros-wallet-core" ]; then
+			CONNECT_SRC="${CONNECT_SRC} ${RESOURCE_SCHEME_SRC}"
+		fi
+		;;
 esac
 
 # -------------------------------------------------------------------------------------------------
