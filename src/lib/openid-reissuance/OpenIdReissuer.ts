@@ -71,7 +71,8 @@ export class OpenIdReissuer {
 		let earliest: Date | null = null;
 
 		for (const credential of this.#credentials) {
-			const dueAt = reissueDueAt(credential, now);
+			const refreshEntry = this.#getRefreshEntry(credential.batchId);
+			const dueAt = reissueDueAt(credential, now, refreshEntry?.reusePolicy);
 			if (!dueAt) continue;
 
 			const dueNow = dueAt <= now;
@@ -81,10 +82,7 @@ export class OpenIdReissuer {
 			}
 
 			if (dueNow) {
-				const blocker = reissueBlocker(
-					credential,
-					this.#getRefreshEntry(credential.batchId),
-				);
+				const blocker = reissueBlocker(credential, refreshEntry);
 
 				if (blocker) {
 					notices.set(credential.batchId, blocker);

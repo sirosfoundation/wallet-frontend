@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
-import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
+import { CredentialOfferSchema, CredentialReusePolicySchema, VerifiableCredentialFormat } from 'wallet-common';
 import type { ParsingEngineI } from 'wallet-common';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
@@ -16,9 +17,14 @@ import { SerializedClientAuthMaterial } from '@/lib/openid-flow/OIDFlowClientAut
 import { WalletStateExtension } from '@/services/WalletStateSchema';
 import { generateRandomIdentifier } from '@/lib/utils/generateRandomIdentifier';
 import { parseOID4VCIRefreshEntry, serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
+import { useOpenID4VCIHelper } from '@/lib/services/OpenID4VCIHelper';
 
 // Held by every OID4VCI flow, so a background refresh never overlaps a page flow.
 export const OID4VCI_FLOW_LOCK = 'oid4vci-flow';
+
+const ConfigurationReusePolicySchema = z.object({
+	credential_metadata: z.object({ credential_reuse_policy: CredentialReusePolicySchema }),
+});
 
 export interface UseOID4VCIFlowOptions {
 	/**
@@ -103,6 +109,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 	const { credentialEngine } = useContext(CredentialsContext);
 	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	const { getCredentialIssuerMetadata } = useOpenID4VCIHelper();
 	const transportContext = useOIDFlowTransportSafe();
 
 	const abortRef = useRef<AbortController>(new AbortController());
@@ -498,7 +505,18 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 				if (refresh.dpopKeyId && clientKey?.dpopKeyId !== refresh.dpopKeyId) {
 					logger.warn('DPoP key for refresh token not found, renewal will not be possible');
 				} else {
+					// Without metadata the reissuer falls back to its defaults.
+					// @todo set a short timeout once HttpClient supports it (#422),
+					// this must not hold up storing.
+					const issuerMetadata = credentialIssuer
+						? (await getCredentialIssuerMetadata(credentialIssuer, true))?.metadata
+						: undefined;
+
 					for (const { batchId, configurationId } of plannedBatches) {
+						const reusePolicy = ConfigurationReusePolicySchema.safeParse(
+							issuerMetadata?.credential_configurations_supported?.[configurationId],
+						).data?.credential_metadata.credential_reuse_policy;
+
 						extensions.push({
 							namespace: WalletStateExtension.OID4VCI_REFRESH,
 							key: String(batchId),
@@ -507,6 +525,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 								dpopJwk: clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk)),
 								credentialIssuerIdentifier: credentialIssuer,
 								credentialConfigurationId: configurationId,
+								reusePolicy,
 							}),
 						});
 						logger.debug('Stored refresh token with batchId', batchId);
@@ -550,7 +569,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		} finally {
 			setIsLoading(false);
 		}
-	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport, oidFlowClientAuthMaterialManager]);
+	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport, oidFlowClientAuthMaterialManager, getCredentialIssuerMetadata]);
 
 	/**
 	 * Renew a credential batch with its stored refresh token.

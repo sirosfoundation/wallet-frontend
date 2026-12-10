@@ -32,6 +32,20 @@ const OpenIdClaimSchema = z.object({
 	).optional(),
 });
 
+/**
+ * ETSI TS 119 472-3 §4.2.4. The options are in the issuer's order of preference.
+ */
+export const CredentialReusePolicySchema = z.object({
+	id: z.string().optional(),
+	options: z.array(z.object({
+		details: z.array(z.string()).optional(),
+		batch_size: z.number().int().positive().optional(),
+		reissue_trigger_unused: z.number().int().nonnegative().optional(),
+		// Seconds.
+		reissue_trigger_lifetime_left: z.number().nonnegative().optional(),
+	})),
+});
+
 const commonSchema = z.object({
 	credential_metadata: z.object({
 		display: z.array(z.object({
@@ -54,6 +68,8 @@ const commonSchema = z.object({
 			}).optional(),
 		})).optional(),
 		claims: z.array(OpenIdClaimSchema).optional(),
+		// A malformed policy must not reject the whole issuer metadata.
+		credential_reuse_policy: CredentialReusePolicySchema.optional().catch(undefined),
 	}).optional(),
 	scope: z.string(),
 	cryptographic_binding_methods_supported: z.array(z.string()).optional(),
@@ -104,3 +120,5 @@ export const CredentialConfigurationSupportedSchema = sdJwtSchema.or(msoDocSchem
 export type CredentialConfigurationSupported = z.infer<typeof CredentialConfigurationSupportedSchema>;
 
 export type OpenIdClaim = z.infer<typeof OpenIdClaimSchema>;
+
+export type CredentialReusePolicy = z.infer<typeof CredentialReusePolicySchema>;

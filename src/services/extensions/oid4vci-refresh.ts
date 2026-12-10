@@ -1,4 +1,6 @@
 import type { JWK } from 'jose';
+import { CredentialReusePolicySchema } from 'wallet-common';
+import type { CredentialReusePolicy } from 'wallet-common';
 
 /**
  * An org.siros.oid4vci.refresh entry (privatedata-spec §6.1.7).
@@ -9,6 +11,7 @@ export type OID4VCIRefreshEntry = {
 	dpopKid?: string;
 	credentialIssuerIdentifier: string;
 	credentialConfigurationId: string;
+	reusePolicy?: CredentialReusePolicy;
 };
 
 /**
@@ -36,12 +39,16 @@ export function parseOID4VCIRefreshEntry(value: string | undefined): OID4VCIRefr
 		(dpopJwk !== undefined && dpopKid !== undefined)
 	) return undefined;
 
+	// A bad policy only loses the policy, not the refresh token.
+	const reusePolicy = CredentialReusePolicySchema.safeParse(entry.reusePolicy);
+
 	return {
 		refreshToken,
 		dpopJwk: dpopJwk as JWK | undefined,
 		dpopKid: dpopKid as string | undefined,
 		credentialIssuerIdentifier,
 		credentialConfigurationId,
+		reusePolicy: reusePolicy.success ? reusePolicy.data : undefined,
 	};
 }
 

@@ -460,10 +460,10 @@
 		"slidePrevious": "Anterior",
 		"status": {
 			"batchExhausted": {
-				"description": "Esta credencial esgotou-se e tem de ser atualizada antes de poder ser utilizada novamente.",
-				"label": "Esgotada",
-				"short": "Sem utilizações restantes.",
-				"title": "Credencial esgotada"
+				"description": "Esta credencial ainda funciona, mas cada nova utilização reutiliza uma anterior, o que pode permitir que os verificadores associem as suas partilhas. Atualize-a para obter novas.",
+				"label": "Todas as utilizações gastas",
+				"short": "Ainda funciona, mas atualize-a em breve.",
+				"title": "Todas as novas utilizações gastas"
 			},
 			"expired": {
 				"description": "Esta credencial expirou. Para continuar a utilizá-la, é necessário atualizá-la.",

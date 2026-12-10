@@ -460,10 +460,10 @@
 		"slidePrevious": "previous",
 		"status": {
 			"batchExhausted": {
-				"description": "This credential is depleted and needs to be refreshed before it can be used again.",
-				"label": "Depleted",
-				"short": "No uses remaining.",
-				"title": "Credential depleted"
+				"description": "This credential still works, but each further use reuses an earlier one, which can let verifiers link your presentations. Refresh it to get fresh ones.",
+				"label": "All uses spent",
+				"short": "Still works, but refresh it soon.",
+				"title": "All fresh uses spent"
 			},
 			"expired": {
 				"description": "This credential has expired. To continue using it, it needs to be refreshed.",

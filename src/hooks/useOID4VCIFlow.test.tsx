@@ -22,6 +22,10 @@ vi.mock('@/context/OIDFlowTransportContext', () => ({
 	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
 }));
 
+vi.mock('@/lib/services/OpenID4VCIHelper', () => ({
+	useOpenID4VCIHelper: () => ({ getCredentialIssuerMetadata: vi.fn() }),
+}));
+
 // The credentials context has no default value: the hook needs a provider (only the engine is read here).
 const credentials = {
 	credentialEngine: new Promise(() => undefined),

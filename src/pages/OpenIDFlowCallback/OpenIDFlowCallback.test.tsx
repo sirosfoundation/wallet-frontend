@@ -17,10 +17,10 @@ const { log, flow } = vi.hoisted(() => ({
 vi.mock('@/logger', () => ({ logger: log, jsonToLog: (value: unknown) => JSON.stringify(value) }));
 vi.mock('@/context/OIDFlowTransportContext', () => ({ useOIDFlowTransport: () => ({ transportReady: true }) }));
 vi.mock('@/context/TenantContext', () => ({ useTenant: () => ({ buildPath: () => '/' }) }));
-vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn() }));
+vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn(), useLocation: () => ({ state: null }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useErrorDialog', () => ({ default: () => ({ displayError: vi.fn() }) }));
-vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: () => flow }));
+vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: () => flow, OID4VCI_FLOW_LOCK: 'oid4vci-flow' }));
 vi.mock('@/hooks/useOID4VPFlow', () => ({ default: () => ({}) }));
 vi.mock('@/context/OpenID4VPContext', () => ({ default: {} }));
 vi.mock('@/context/TxCodeInputContext', () => ({
@@ -30,6 +30,7 @@ vi.mock('@/components/Popups/TxCodeInputPopup', () => ({ TxCodeInputPopup: () =>
 vi.mock('@/components/Popups/IssuanceWarningPopup', () => ({ default: () => null }));
 vi.mock('@/components/Shared/Spinner', () => ({ default: () => null }));
 vi.mock('@/hooks/useStatusContext', () => ({ useStatusContext: () => ({ blockUpdates: () => () => undefined }) }));
+vi.mock('@/lib/utils/lock', () => ({ withLockOrSteal: (_name: string, task: () => Promise<unknown>) => task() }));
 vi.mock('@/lib/openid-flow/platforms/dc-api', () => ({ DCAPISession: {} }));
 vi.mock('@/components/flows/PresentCredentialsFlow', () => ({
 	ConformantCredentials: {},

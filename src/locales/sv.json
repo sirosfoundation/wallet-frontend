@@ -460,10 +460,10 @@
 		"slidePrevious": "föregående",
 		"status": {
 			"batchExhausted": {
-				"description": "Detta intyg är förbrukat och behöver förnyas innan det kan användas igen.",
-				"label": "Förbrukat",
-				"short": "Inga användningar kvar.",
-				"title": "Intyget är förbrukat"
+				"description": "Intyget fungerar fortfarande, men varje ny användning återanvänder en tidigare, vilket kan låta mottagare koppla ihop dina delningar. Förnya det för att få nya.",
+				"label": "Alla användningar förbrukade",
+				"short": "Fungerar fortfarande, men förnya det snart.",
+				"title": "Alla nya användningar förbrukade"
 			},
 			"expired": {
 				"description": "Detta intyg har gått ut. För att kunna fortsätta använda det behöver det förnyas.",

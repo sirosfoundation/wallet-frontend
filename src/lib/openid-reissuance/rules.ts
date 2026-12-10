@@ -1,4 +1,5 @@
 import { TokenStatus } from '@sirosfoundation/token-status-list';
+import type { CredentialReusePolicy } from 'wallet-common';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import type{ OID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { requirementsForCredential } from '@/lib/wscd-manager/utils';
@@ -6,39 +7,70 @@ import { isUsableInstance } from '@/lib/services/CredentialBatchHelper';
 import { ReissueBlocker } from './types';
 import { ReissueNotice } from './resources';
 
+type ReuseOption = CredentialReusePolicy['options'][number];
+
+// Method D (per-relying-party) is not supported.
+const SUPPORTED_REUSE_METHODS = ['once_only', 'limited_time', 'rotating-batch'];
+
 /**
  * When the batch should be reissued: now if it is running out of instances,
- * otherwise when less than 10% of its validity is left. Null if it never
- * should, e.g. when revoked.
+ * otherwise when little of its validity is left. Null if it never should,
+ * e.g. when revoked. The issuer's reuse policy sets the thresholds, any it
+ * leaves out fall back to fewer than 2 usable instances and 10% validity left.
  */
 export function reissueDueAt(
 	credential: ExtendedVcEntity,
 	now: Date = new Date(),
+	reusePolicy?: CredentialReusePolicy,
 ): Date | null {
 	if (TokenStatus.isBlocked(credential.status)) return null;
-	if (isRunningLow(credential)) return now;
 
-	return validityDueAt(credential);
+	const option = selectReuseOption(reusePolicy);
+	if (isRunningLow(credential, option?.reissue_trigger_unused)) return now;
+
+	return validityDueAt(credential, option?.reissue_trigger_lifetime_left);
 }
 
-function validityDueAt(credential: ExtendedVcEntity): Date | null {
+function selectReuseOption(
+	reusePolicy: CredentialReusePolicy | undefined,
+): ReuseOption | undefined {
+	return reusePolicy?.options.find(({ details }) =>
+		details?.length &&
+		details.every((method) => SUPPORTED_REUSE_METHODS.includes(method)),
+	);
+}
+
+function validityDueAt(
+	credential: ExtendedVcEntity,
+	lifetimeLeftSeconds: number | undefined,
+): Date | null {
 	const { validFrom, validUntil, signed } =
 		credential.parsedCredential.validityInfo;
+	if (!validUntil) return null;
+
+	if (lifetimeLeftSeconds !== undefined) {
+		return new Date(validUntil.getTime() - lifetimeLeftSeconds * 1000);
+	}
+
 	const start = validFrom ?? signed;
-	if (!start || !validUntil) return null;
+	if (!start) return null;
 
 	const total = validUntil.getTime() - start.getTime();
 
 	return new Date(validUntil.getTime() - total * 0.1);
 }
 
-function isRunningLow(credential: ExtendedVcEntity): boolean {
+function isRunningLow(
+	credential: ExtendedVcEntity,
+	triggerUnused: number | undefined,
+): boolean {
 	const instances = credential.instances;
+	const usable = instances.filter(isUsableInstance).length;
+
+	if (triggerUnused !== undefined) return usable <= triggerUnused;
 	if (instances.length < 2) return false;
 
-	const usableInstances = instances.filter(isUsableInstance);
-
-	return usableInstances.length < 2;
+	return usable < 2;
 }
 
 /**

@@ -62,7 +62,7 @@ export const CREDENTIAL_STATUSES = {
 	},
 	batchExhausted: {
 		...THEME_WARN,
-		severity: 'medium',
+		severity: 'low',
 		labelKey: 'pageCredentials.status.batchExhausted.label',
 		shortKey: 'pageCredentials.status.batchExhausted.short',
 		titleKey: 'pageCredentials.status.batchExhausted.title',

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
+import type { CredentialReusePolicy } from 'wallet-common';
 import type { ExtendedVcEntity, Instance } from '@/context/CredentialsContext';
 import type { OID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { requirementsForCredential } from '@/lib/wscd-manager/utils';
@@ -136,6 +137,101 @@ describe('reissueDueAt', () => {
 	});
 });
 
+describe('reissueDueAt with a reuse policy', () => {
+	it('is due now when usable instances reach reissue_trigger_unused', () => {
+		const batch = credential({
+			instances: [instance(), instance(), instance(), instance({ sigCount: 1 })],
+		});
+
+		expect(reissueDueAt(batch, NOW, policy({ reissue_trigger_unused: 3 }))).toEqual(NOW);
+	});
+
+	it('is not due while usable instances are above reissue_trigger_unused', () => {
+		const batch = credential({
+			instances: [instance(), instance(), instance(), instance({ sigCount: 1 })],
+		});
+
+		expect(reissueDueAt(batch, NOW, policy({ reissue_trigger_unused: 2 }))).toBeNull();
+	});
+
+	it('applies reissue_trigger_unused to a single-instance batch', () => {
+		const single = credential({ instances: [instance({ sigCount: 1 })] });
+
+		expect(reissueDueAt(single, NOW, policy({ reissue_trigger_unused: 0 }))).toEqual(NOW);
+	});
+
+	it('is due when reissue_trigger_lifetime_left is left', () => {
+		const validUntil = new Date(NOW.getTime() + 30 * DAY);
+
+		expect(
+			reissueDueAt(
+				credential({ validUntil }),
+				NOW,
+				policy({ reissue_trigger_lifetime_left: 7 * DAY / 1000 }),
+			),
+		).toEqual(new Date(NOW.getTime() + 23 * DAY));
+	});
+
+	it('needs no start date with reissue_trigger_lifetime_left', () => {
+		const validUntil = new Date(NOW.getTime() + 10 * DAY);
+
+		expect(
+			reissueDueAt(credential({ validUntil }), NOW, policy({ reissue_trigger_lifetime_left: 0 })),
+		).toEqual(validUntil);
+	});
+
+	it('falls back to the defaults for triggers the policy leaves out', () => {
+		const validFrom = new Date(NOW.getTime() + 10 * DAY);
+		const validUntil = new Date(NOW.getTime() + 110 * DAY);
+		const batch = credential({
+			instances: [instance(), instance({ sigCount: 1 }), instance({ sigCount: 1 })],
+			validFrom,
+			validUntil,
+		});
+
+		expect(reissueDueAt(batch, NOW, policy({ batch_size: 3 }))).toEqual(NOW);
+		expect(
+			reissueDueAt(credential({ validFrom, validUntil }), NOW, policy({ batch_size: 3 })),
+		).toEqual(new Date(NOW.getTime() + 100 * DAY));
+	});
+
+	it('uses the first option with only supported methods', () => {
+		const batch = credential({
+			instances: [instance(), instance(), instance({ sigCount: 1 })],
+		});
+		const reusePolicy = {
+			options: [
+				{ details: ['per-relying-party'], reissue_trigger_unused: 0 },
+				{ details: ['once_only', 'per-relying-party'], reissue_trigger_unused: 0 },
+				{ details: [], reissue_trigger_unused: 0 },
+				{ details: ['rotating-batch'], reissue_trigger_unused: 2 },
+			],
+		};
+
+		expect(reissueDueAt(batch, NOW, reusePolicy)).toEqual(NOW);
+	});
+
+	it('falls back to the defaults when no option is supported', () => {
+		const batch = credential({
+			instances: [instance(), instance(), instance({ sigCount: 1 })],
+		});
+		const reusePolicy = {
+			options: [{ details: ['per-relying-party'], reissue_trigger_unused: 5 }],
+		};
+
+		expect(reissueDueAt(batch, NOW, reusePolicy)).toBeNull();
+	});
+
+	it('is never due when the batch is revoked', () => {
+		const revoked = credential({
+			status: TokenStatus.INVALID,
+			instances: [instance({ sigCount: 1 })],
+		});
+
+		expect(reissueDueAt(revoked, NOW, policy({ reissue_trigger_unused: 0 }))).toBeNull();
+	});
+});
+
 describe('reissueBlocker', () => {
 	beforeEach(() => {
 		vi.mocked(requirementsForCredential).mockReturnValue({
@@ -203,4 +299,15 @@ function credential({
 		status,
 		parsedCredential: { validityInfo: { validFrom, validUntil, signed } },
 	} as unknown as ExtendedVcEntity;
+}
+
+function policy(option: {
+	batch_size?: number;
+	reissue_trigger_unused?: number;
+	reissue_trigger_lifetime_left?: number;
+}): CredentialReusePolicy {
+	return {
+		id: 'arf_annex_ii',
+		options: [{ details: ['once_only'], ...option }],
+	};
 }

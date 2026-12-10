@@ -460,10 +460,10 @@
 		"slidePrevious": "edellinen",
 		"status": {
 			"batchExhausted": {
-				"description": "Tämä todistus on käytetty loppuun, ja se on päivitettävä ennen kuin sitä voi käyttää uudelleen.",
-				"label": "Käytetty loppuun",
-				"short": "Käyttökertoja ei ole jäljellä.",
-				"title": "Todistus käytetty loppuun"
+				"description": "Todistus toimii yhä, mutta jokainen uusi käyttökerta käyttää uudelleen aiempaa, jolloin tarkastajat voivat yhdistää jakamisesi toisiinsa. Päivitä se saadaksesi uusia.",
+				"label": "Kaikki käyttökerrat käytetty",
+				"short": "Toimii yhä, mutta päivitä se pian.",
+				"title": "Kaikki uudet käyttökerrat käytetty"
 			},
 			"expired": {
 				"description": "Tämä todistus on vanhentunut. Jotta voit jatkaa sen käyttöä, se on päivitettävä.",
