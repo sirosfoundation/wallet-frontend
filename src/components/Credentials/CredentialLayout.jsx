@@ -22,6 +22,8 @@ import { CredentialStatusDetails } from './CredentialStatusDetails';
 
 const UsageStats = ({ zeroSigCount, sigTotal, screenType, t }) => {
 	if (zeroSigCount === null || sigTotal === null) return null;
+	// A single instance is meant to be reused.
+	if (sigTotal < 2) return null;
 
 	const usageClass =
 		zeroSigCount === 0
