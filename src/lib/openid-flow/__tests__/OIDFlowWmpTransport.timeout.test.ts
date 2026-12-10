@@ -33,7 +33,7 @@ class FakeEngine {
 	}
 
 	fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-		if (init?.method === 'GET' && String(input) === `${RPC}/events`) {
+		if (init?.method === 'GET' && String(input).split('?')[0] === `${RPC}/events`) {
 			const stream = new ReadableStream<Uint8Array>({ start: (c) => { this.controller = c; } });
 			return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 		}

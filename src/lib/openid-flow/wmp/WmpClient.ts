@@ -346,6 +346,19 @@ export class WmpClient {
 		});
 	}
 
+	/**
+	 * The event stream's URL. The session goes both in the `Wmp-Session-Id`
+	 * header (go-wmp's engine) and as the `session_id` query parameter
+	 * (siros-wallet-core's engine server, which reads only the query), so
+	 * either engine can serve core_remote.
+	 */
+	private streamUrl(): string {
+		if (!this.sessionId) return this.eventsUrl;
+		const url = new URL(this.eventsUrl, typeof window !== 'undefined' ? window.location.href : undefined);
+		url.searchParams.set('session_id', this.sessionId);
+		return url.toString();
+	}
+
 	private stopStream(): void {
 		this.streamAbort?.abort();
 		this.streamAbort = null;
@@ -360,7 +373,7 @@ export class WmpClient {
 		if (this.sessionId) headers['Wmp-Session-Id'] = this.sessionId;
 		if (this.lastEventId) headers['Last-Event-ID'] = String(this.lastEventId);
 
-		const res = await this.fetchImpl(this.eventsUrl, { method: 'GET', headers, signal: abort.signal });
+		const res = await this.fetchImpl(this.streamUrl(), { method: 'GET', headers, signal: abort.signal });
 		if (res.status === 410) {
 			throw new WmpRpcError(410, 'WMP event replay gap');
 		}

@@ -18,7 +18,8 @@ class FakeEngine {
 	posts: Msg[] = [];
 	headers: Record<string, string>[] = [];
 	onPost: (m: Msg) => Promise<unknown> | unknown = () => ({});
-
+	/** The event-stream GETs' URLs, query included. */
+	streamUrls: string[] = [];
 	/** Answers the next event-stream GET with this status instead (404: the session is gone). */
 	nextStreamStatus = 200;
 
@@ -41,12 +42,14 @@ class FakeEngine {
 		const url = String(input);
 		const headers = (init?.headers ?? {}) as Record<string, string>;
 		this.headers.push(headers);
-		if (init?.method === 'GET' && url === `${RPC}/events` && this.nextStreamStatus !== 200) {
+		const path = url.split('?')[0];
+		if (init?.method === 'GET' && path === `${RPC}/events`) this.streamUrls.push(url);
+		if (init?.method === 'GET' && path === `${RPC}/events` && this.nextStreamStatus !== 200) {
 			const status = this.nextStreamStatus;
 			this.nextStreamStatus = 200;
 			return new Response('', { status });
 		}
-		if (init?.method === 'GET' && url === `${RPC}/events`) {
+		if (init?.method === 'GET' && path === `${RPC}/events`) {
 			const stream = new ReadableStream<Uint8Array>({ start: (c) => { this.controller = c; } });
 			return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 		}
@@ -323,6 +326,16 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		await connecting;
 		expect(engine.posts.map((p) => p.method)).toContain('wmp.session.close');
 		expect(transport.isConnected()).toBe(false);
+	});
+
+	it('names the session on the event stream both as a header and as the session_id query parameter', async () => {
+		engine.onPost = (m) => m.method === 'wmp.session.create'
+			? { wmp: { version: '0.1', session_id: 'ses-q' }, capabilities: { oid4vci: {} } }
+			: {};
+		await transport.connect();
+		// go-wmp's engine reads the header, siros-wallet-core's engine server the query.
+		expect(engine.streamGets().at(-1)).toMatchObject({ 'Wmp-Session-Id': 'ses-q' });
+		expect(new URL(engine.streamUrls.at(-1)!).searchParams.get('session_id')).toBe('ses-q');
 	});
 
 	it('reconnects the same session from Last-Event-ID when only the stream is down', async () => {
