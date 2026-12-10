@@ -130,6 +130,16 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	const transportType = transportContext?.transportType ?? 'none';
 	const transport = transportContext?.transport;
 
+	// The latest transport, for the unmount cleanup below (which runs once).
+	const transportRef = useRef(transport);
+	transportRef.current = transport;
+
+	useEffect(() => {
+		return () => {
+			transportRef.current?.releaseFlow?.();
+		};
+	}, []);
+
 	const clearError = useCallback(() => {
 		setError(null);
 		transportContext?.clearError?.();
@@ -334,8 +344,8 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					credentialRaw: instance.data,
 					holderKeyKid: instance.kid,
 					disclosedClaims: dcqlQuery
-						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.map(c => c.path?.join('.')) ?? []
-						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.map(f => f.path?.join('.')) ?? [],
+						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.flatMap(c => c.path ? [c.path] : []) ?? []
+						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.flatMap(f => f.path ? [f.path] : []) ?? [],
 				});
 			}
 
@@ -345,6 +355,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			};
 		} catch (err) {
 			if (err instanceof OIDFlowError && err.code === 'USER_CANCELLED') {
+				transport?.releaseFlow?.();
 				return {
 					success: false,
 					error: {
@@ -379,6 +390,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		options,
 		waitForCredentials,
 		reportError,
+		transport,
 	]);
 
 	/**
