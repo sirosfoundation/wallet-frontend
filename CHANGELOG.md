@@ -6,7 +6,7 @@
 
 - Convert `i18n.js` to TypeScript by [@smncd](https://github.com/smncd) in [#494](https://github.com/sirosfoundation/wallet-frontend/pull/494)
 - Better "lossless" presentation construction by using a list of paths per claim (like DCQL) instead of a dot-separated string. by [@smncd](https://github.com/smncd) in [#495](https://github.com/sirosfoundation/wallet-frontend/pull/495)
-  
+
 
 ## 0.8.1
 
