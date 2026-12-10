@@ -17,7 +17,7 @@ import { COSEKeyToJWK } from "cose-kit";
 import { withHintsFromAllowCredentials } from "@/lib/utils/webauthn";
 import { addDeleteKeypairEvent, addNewKeypairEvent, CurrentSchema, foldState, SchemaV1, SchemaV2, SchemaV4 } from "./WalletStateSchema";
 import { logger } from "../logger";
-import type { UnverifiedPasskey, WrappedKeys } from "@/lib/private-data";
+import type { UnverifiedPasskey } from "@/lib/private-data";
 
 /**
  * Receives a passkey's PRF output right where it's created, so it never has to
@@ -29,9 +29,9 @@ export type OnPrfOutput = (
 	prfOutput: Uint8Array,
 ) => Promise<void>;
 
-export type OnWrapKey = (contentKey: Uint8Array) => Promise<WrappedKeys>;
+export type OnEncrypt = (plaintext: Uint8Array) => Promise<Uint8Array>;
 
-export type OnUnwrapKey = (wrappedKeys: WrappedKeys) => Promise<Uint8Array>;
+export type OnDecrypt = (ciphertext: Uint8Array) => Promise<Uint8Array>;
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateContainerV2 = SchemaV2.WalletStateContainer;
@@ -46,14 +46,14 @@ type EncryptedContainerContent = { jwe: string }
 export type EncryptedContainerKeys = {
 	mainKey?: EphemeralEncapsulationInfo,
 	prfKeys: WebauthnPrfEncryptionKeyInfo[],
-	wrappedKeys?: WrappedKeys
+	wrappedKeys?: Uint8Array
 }
 export type MixedEncryptedContainer = EncryptedContainerKeys & EncryptedContainerContent;
 
 export type AsymmetricEncryptedContainerKeys = {
 	mainKey: EphemeralEncapsulationInfo,
 	prfKeys: WebauthnPrfEncryptionKeyInfoV2[],
-	wrappedKeys?: WrappedKeys,
+	wrappedKeys?: Uint8Array,
 }
 export type AsymmetricEncryptedContainer = AsymmetricEncryptedContainerKeys & EncryptedContainerContent;
 export type OpenedContainer = [AsymmetricEncryptedContainer, CryptoKey];
@@ -346,7 +346,7 @@ export async function updatePrivateData(
 	update: (
 		privateData: PrivateData,
 	) => Promise<PrivateData>,
-	onWrapKey: OnWrapKey,
+	onEncrypt: OnEncrypt,
 ): Promise<OpenedContainer> {
 	const newMainKey = await crypto.subtle.generateKey(
 		{ name: "AES-GCM", length: 256 },
@@ -357,7 +357,7 @@ export async function updatePrivateData(
 	const privateDataContent = await update(await decryptPrivateData(privateData.jwe, currentMainKey));
 
 	const raw = new Uint8Array(await exportMainKey(newMainKey));
-	const wrappedKeys = await onWrapKey(raw);
+	const wrappedKeys = await onEncrypt(raw);
 
 	return [
 		{
@@ -825,13 +825,13 @@ export async function unlockPrf(
 	credential: PublicKeyCredential,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 	onPrfOutput: OnPrfOutput,
-	onUnwrapKey: OnUnwrapKey,
+	onDecrypt: OnDecrypt,
 ): Promise<[UnlockSuccess, EncryptedContainer | null]> {
 	await getPrfKey(passkeys, credential, promptForPrfRetry, onPrfOutput);
 
 	const wrappedKeys = privateData.wrappedKeys;
 	if (!wrappedKeys) throw new Error("No wrapped keys");
-	const mainKey = await importMainKey(await onUnwrapKey(wrappedKeys));
+	const mainKey = await importMainKey(await onDecrypt(wrappedKeys));
 
 	return [await unlock(mainKey, privateData), null];
 }
@@ -839,9 +839,9 @@ export async function unlockPrf(
 export async function init(
 	mainKey: CryptoKey,
 	keyInfo: AsymmetricEncryptedContainerKeys,
-	onWrapKey: OnWrapKey,
+	onEncrypt: OnEncrypt,
 ): Promise<UnlockSuccess> {
-	const wrappedKeys = await onWrapKey(new Uint8Array(await exportMainKey(mainKey)));
+	const wrappedKeys = await onEncrypt(new Uint8Array(await exportMainKey(mainKey)));
 
 	const privateData: EncryptedContainer = {
 		...keyInfo,
@@ -856,9 +856,9 @@ export async function initPrf(
 	credential: PublicKeyCredential,
 	prfSalt: Uint8Array,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-	onWrapKey: OnWrapKey,
+	onEncrypt: OnEncrypt,
 	onPrfOutput?: OnPrfOutput,
-): Promise<{ mainKey: CryptoKey, wrappedKeys: WrappedKeys, keyInfo: AsymmetricEncryptedContainerKeys }> {
+): Promise<{ mainKey: CryptoKey, wrappedKeys: Uint8Array, keyInfo: AsymmetricEncryptedContainerKeys }> {
 	const mainKeyInfo = await createAsymmetricMainKey();
 	const keyInfo = await createPrfKey(
 		credential,
@@ -869,7 +869,7 @@ export async function initPrf(
 		onPrfOutput,
 	);
 
-	const wrappedKeys = await onWrapKey(new Uint8Array(await exportMainKey(mainKeyInfo.mainKey)));
+	const wrappedKeys = await onEncrypt(new Uint8Array(await exportMainKey(mainKeyInfo.mainKey)));
 
 	return {
 		mainKey: mainKeyInfo.mainKey,
@@ -924,7 +924,7 @@ async function createW3CDID(publicKey: CryptoKey): Promise<{ didKeyString: strin
 export async function updateWalletState(
 	[privateData, mainKey]: OpenedContainer,
 	walletStateContainer: WalletStateContainer,
-	onWrapKey: OnWrapKey,
+	onEncrypt: OnEncrypt,
 ): Promise<{ newContainer: OpenedContainer }> {
 
 	return {
@@ -936,7 +936,7 @@ export async function updateWalletState(
 					...walletStateContainer,
 				}
 			},
-			onWrapKey,
+			onEncrypt,
 		)
 	}
 }
@@ -945,7 +945,7 @@ async function addNewCredentialKeypairs(
 	[privateData, mainKey]: OpenedContainer,
 	didKeyVersion: DidKeyVersion,
 	deriveKid: (publicKey: CryptoKey, did: string) => Promise<string>,
-	onWrapKey: OnWrapKey,
+	onEncrypt: OnEncrypt,
 	numberOfKeyPairs: number = 1,
 ): Promise<{
 	privateKeys: CryptoKey[],
@@ -997,7 +997,7 @@ async function addNewCredentialKeypairs(
 					lastEventHash: privateData.lastEventHash ?? "",
 				}
 			},
-			onWrapKey,
+			onEncrypt,
 		),
 	};
 }

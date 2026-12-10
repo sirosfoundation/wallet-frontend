@@ -2,7 +2,7 @@ import init, {
 	TrustedPasskeyChain,
 	SessionKeys,
 	SessionPermit,
-	wrapKeyForAccountRecipients,
+	encryptForAccountRecipients,
 } from '@sirosfoundation/wallet-private-data';
 import {
 	ChainInfo,
@@ -50,8 +50,8 @@ const HANDLER_MAP: WorkerHandlerMap = {
 	'chain.append': chainAppendHandler,
 	'session.create': sessionCreateHandler,
 	'session.restore_keys': sessionRestoreKeysHandler,
-	wrap_key: wrapKeyHandler,
-	unwrap_key: unwrapKeyHandler,
+	encrypt: encryptHandler,
+	decrypt: decryptHandler,
 	sign_data: signDataHandler,
 	verify_data: verifyDataHandler,
 	reset: resetHandler,
@@ -135,7 +135,11 @@ async function chainReloadHandler({
 	credentialId,
 	remembered,
 }: WorkerMessageOf<'chain.reload'>): Promise<WorkerResultOf<'chain.reload'>> {
-	const loaded = await TrustedPasskeyChain.reload(steps, credentialId, remembered);
+	const loaded = await TrustedPasskeyChain.reload(
+		steps,
+		credentialId,
+		remembered,
+	);
 	chain?.free();
 	chain = loaded;
 	currentCredentialId = null;
@@ -145,10 +149,16 @@ async function chainReloadHandler({
 
 async function chainDeauthorizeHandler({
 	credentialId,
-}: WorkerMessageOf<'chain.deauthorize'>): Promise<WorkerResultOf<'chain.deauthorize'>> {
+}: WorkerMessageOf<'chain.deauthorize'>): Promise<
+	WorkerResultOf<'chain.deauthorize'>
+> {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
 
-	const reloaded = await TrustedPasskeyChain.reload(chain.steps(), credentialId, chain.headHash());
+	const reloaded = await TrustedPasskeyChain.reload(
+		chain.steps(),
+		credentialId,
+		chain.headHash(),
+	);
 	chain.free();
 	chain = reloaded;
 	currentCredentialId = null;
@@ -271,64 +281,44 @@ async function sessionRestoreKeysHandler({
 	return true;
 }
 
-async function wrapKeyHandler({
-	contentKey,
+async function encryptHandler({
 	permits,
-}: WorkerMessageOf<'wrap_key'>): Promise<WorkerResultOf<'wrap_key'>> {
+	plaintext,
+	externalAad,
+}: WorkerMessageOf<'encrypt'>): Promise<WorkerResultOf<'encrypt'>> {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
 
-	const result = await wrapKeyForAccountRecipients(chain, permits, contentKey);
+	const result = await encryptForAccountRecipients(
+		chain,
+		permits,
+		plaintext,
+		externalAad,
+	);
 
-	const ephemeralPublicKey = result.ephemeralPublicKey;
-
-	const wrappedPasskeys = result.wrappedPasskeys.map((w) => {
-		const plain = { credentialId: w.credentialId, wrappedKey: w.wrappedKey };
-		w.free();
-		return plain;
-	});
-
-	const wrappedPermits = result.wrappedPermits.map((w) => {
-		const plain = { wrappedKey: w.wrappedKey, permitHash: w.permitHash };
-		w.free();
-		return plain;
-	});
-
-	result.free();
-
-	return { ephemeralPublicKey, wrappedPasskeys, wrappedPermits };
+	return result;
 }
 
-async function unwrapKeyHandler({
-	wrappedKeys,
-}: WorkerMessageOf<'unwrap_key'>): Promise<WorkerResultOf<'unwrap_key'>> {
+async function decryptHandler({
+	ciphertext,
+	externalAad,
+}: WorkerMessageOf<'decrypt'>): Promise<WorkerResultOf<'decrypt'>> {
 	if (sessionKeys && sessionPermit) {
-		const hash = sessionPermit.hash();
-		const wrappedPermit = wrappedKeys.wrappedPermits.find((wrapped) =>
-			byteArrayEquals(wrapped.permitHash, hash),
-		);
-
-		if (wrappedPermit) {
-			return await sessionKeys.unwrapKey(
-				wrappedKeys.ephemeralPublicKey,
-				wrappedPermit.wrappedKey,
+		try {
+			return await sessionKeys.decrypt(
+				ciphertext,
+				sessionPermit.hash(),
+				externalAad,
 			);
+		} catch {
+			// ignore, proceed to chain decryption
 		}
 	}
 
-	if (chain && currentCredentialId) {
-		const wrappedPasskey = wrappedKeys.wrappedPasskeys.find((wrapped) =>
-			byteArrayEquals(wrapped.credentialId, currentCredentialId),
-		);
-
-		if (wrappedPasskey) {
-			return await chain.unwrapKey(
-				wrappedKeys.ephemeralPublicKey,
-				wrappedPasskey.wrappedKey,
-			);
-		}
+	if (chain) {
+		return await chain.decrypt(ciphertext, externalAad);
 	}
 
-	throw new WorkerError('no_matching_key', 'No matching wrapped key');
+	throw new WorkerError('no_matching_key', 'No key to decrypt with');
 }
 
 async function signDataHandler({
@@ -350,7 +340,6 @@ async function signDataHandler({
 
 async function verifyDataHandler({
 	permit,
-	stepHash,
 	data: dataToVerify,
 	signature,
 }: WorkerMessageOf<'verify_data'>): Promise<WorkerResultOf<'verify_data'>> {
@@ -361,15 +350,15 @@ async function verifyDataHandler({
 	try {
 		const result = await permitObj.verifyData(
 			chain,
-			stepHash,
 			dataToVerify,
 			signature,
 		);
 
 		const plain = {
+			stepHash: result.stepHash,
 			credentialId: result.credentialId,
-			signingPublicKey: result.signingPublicKey,
-			ecdhPublicKey: result.ecdhPublicKey,
+			publicSigningKey: result.publicSigningKey,
+			publicRecipientKey: result.publicRecipientKey,
 			expiresAt: result.expiresAt,
 		};
 
@@ -406,14 +395,14 @@ function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
 		trustedPasskeys: chain.trustedPasskeys().map((tp) => {
 			const plain = {
 				credentialId: tp.credentialId,
-				ecdhPublicKey: tp.ecdhPublicKey,
+				recipientKey: tp.recipientKey,
 				prfInput: tp.prfInput,
 			};
 			tp.free();
 			return plain;
 		}),
 		firstStep,
-	}
+	};
 }
 
 /**

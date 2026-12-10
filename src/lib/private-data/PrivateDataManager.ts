@@ -3,11 +3,10 @@ import {
 	WorkerResponse,
 	ActivateCreated,
 	TrustedPasskey,
-	WrappedKeys,
 } from './types';
 import { PrivateDataSessionState } from './PrivateDataSessionState';
 import Worker from './worker?worker';
-import { byteArrayEquals, SendToWorker, toHex, WorkerClient } from '../utils';
+import { byteArrayEquals, SendToWorker, toBase64Url, toHex, WorkerClient } from '../utils';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
 import { getKnownUser, updateKnownUser } from '../known-users';
@@ -117,31 +116,39 @@ export class PrivateDataManager {
 
 		if (permitHash) {
 			try {
-				await this.#apiClient.deletePermit(toHex(permitHash));
+				await this.#apiClient.deletePermit(toBase64Url(permitHash));
 			} catch (e) {
 				logger.warn('Failed to delete permit', e);
 			}
 		}
 	}
 
-	public async wrapContentKey(contentKey: Uint8Array): Promise<WrappedKeys> {
+	public async encrypt(
+		plaintext: Uint8Array,
+		externalAad: Uint8Array,
+	): Promise<Uint8Array> {
 		const permits = this.#sessionState
 			? await this.#apiClient.getPermits()
 			: [];
 
 		const result = await this.#worker.send({
-			action: 'wrap_key',
-			contentKey,
+			action: 'encrypt',
+			plaintext,
+			externalAad,
 			permits,
 		});
 
 		return result;
 	}
 
-	public async unwrapContentKey(wrappedKeys: WrappedKeys): Promise<Uint8Array> {
+	public async decrypt(
+		ciphertext: Uint8Array,
+		externalAad: Uint8Array,
+	): Promise<Uint8Array> {
 		const result = await this.#worker.send({
-			action: 'unwrap_key',
-			wrappedKeys,
+			action: 'decrypt',
+			ciphertext,
+			externalAad,
 		});
 
 		return result;
@@ -191,9 +198,7 @@ export class PrivateDataManager {
 		}
 	}
 
-	public async removePasskey(
-		credentialId: Uint8Array,
-	) {
+	public async removePasskey(credentialId: Uint8Array) {
 		const userId = this.#sessionState?.userId;
 		if (!userId) throw new WorkerError('no_session', 'No active session');
 
@@ -210,7 +215,7 @@ export class PrivateDataManager {
 
 			updateKnownUser(this.#localStorage, userId, (knownUser) => ({
 				...knownUser,
-				passkeys: info.trustedPasskeys.map(({ credentialId, prfInput}) => ({
+				passkeys: info.trustedPasskeys.map(({ credentialId, prfInput }) => ({
 					credentialId,
 					prfInput,
 				})),

@@ -61,13 +61,15 @@ export type WorkerMessage = {
 		permit: Uint8Array,
 	}
 	| {
-		action: 'wrap_key',
+		action: 'encrypt',
 		permits: Uint8Array[],
-		contentKey: Uint8Array,
+		plaintext: Uint8Array,
+		externalAad: Uint8Array,
 	}
 	| {
-		action: 'unwrap_key',
-		wrappedKeys: WrappedKeys,
+		action: 'decrypt',
+		ciphertext: Uint8Array,
+		externalAad: Uint8Array,
 	}
 	| {
 		action: 'sign_data',
@@ -76,7 +78,6 @@ export type WorkerMessage = {
 	| {
 		action: 'verify_data',
 		permit: Uint8Array,
-		stepHash: Uint8Array,
 		data: Uint8Array,
 		signature: Uint8Array,
 	}
@@ -138,11 +139,11 @@ export type WorkerResponse = (
 		result: true,
 	}
 	| {
-		action: 'wrap_key',
-		result: WrappedKeys,
+		action: 'encrypt',
+		result: Uint8Array,
 	}
 	| {
-		action: 'unwrap_key',
+		action: 'decrypt',
 		result: Uint8Array,
 	}
 	| {
@@ -174,7 +175,7 @@ export type ChainInfo = {
 
 export type TrustedPasskey = {
 	readonly credentialId: Uint8Array,
-	readonly ecdhPublicKey: Uint8Array,
+	readonly recipientKey: Uint8Array,
 	readonly prfInput: Uint8Array,
 }
 
@@ -188,31 +189,13 @@ export type UnverifiedPasskey = {
 }
 
 /**
- * The content key, wrapped for every trusted passkey and valid permit.
- */
-export type WrappedKeys = {
-	ephemeralPublicKey: Uint8Array,
-	wrappedPasskeys: WrappedPasskey[],
-	wrappedPermits: WrappedPermit[],
-}
-
-export type WrappedPasskey = {
-	credentialId: Uint8Array,
-	wrappedKey: Uint8Array,
-}
-
-export type WrappedPermit = {
-	permitHash: Uint8Array,
-	wrappedKey: Uint8Array,
-}
-
-/**
  * What a verified permit says about the session that signed the data.
  */
 export type PermitData = {
+	stepHash: Uint8Array,
 	credentialId: Uint8Array,
-	signingPublicKey: Uint8Array,
-	ecdhPublicKey: Uint8Array,
+	publicSigningKey: Uint8Array,
+	publicRecipientKey: Uint8Array,
 	expiresAt: number,
 }
 
