@@ -343,6 +343,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		}, {
 			getAuthToken,
 			onAuthRejected: () => authTokens.registerBackendTokenRejection(),
+			getRegisteredClientId: createRegisteredClientIdLookup({ backendUrl: BACKEND_URL, tenantId, getAuthToken }),
 		});
 		setWsTransport(wmp);
 		setPendingTransports(prev => new Set(prev).add('core_remote'));

@@ -109,6 +109,11 @@ export interface WmpAuthOptions {
 	getAuthToken?: WmpTokenProvider;
 	/** The backend refused the token: drop it, and say whether a fresh one may be tried. */
 	onAuthRejected?: () => boolean;
+	/**
+	 * The client_id the issuer's authorization server registered for this wallet
+	 * (the backend's issuer record), or undefined for an unregistered client.
+	 */
+	getRegisteredClientId?: (credentialIssuer: string) => Promise<string | undefined>;
 }
 
 /**
@@ -144,6 +149,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 	/** The flow started last, of either kind: what releaseFlow() ends. */
 	private lastStartedFlowId: string | null = null;
 	private readonly releasedFlows = new ReleasedFlows();
+	private readonly getRegisteredClientId?: (credentialIssuer: string) => Promise<string | undefined>;
 	constructor(
 		wmpUrl: string,
 		wsUrl: string,
@@ -154,6 +160,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 	) {
 		super(wsUrl, authToken, tenantId, trustEvaluators);
 		this.wmpToken = authToken;
+		this.getRegisteredClientId = auth.getRegisteredClientId;
 		this.wmpTrust = trustEvaluators ?? ({
 			evaluateIssuerTrust: async () => ({ trusted: false }),
 			evaluateVerifierTrust: async () => ({ trusted: false }),
@@ -339,7 +346,8 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 
 	private async startVciFlow(start: Record<string, unknown>): Promise<OID4VCIFlowResult> {
 		await this.ensureSession();
-
+		const clientId = await this.registeredClientId(start.offer);
+		if (clientId) start = { ...start, client_id: clientId };
 		const flowId = `vci-${crypto.randomUUID()}`;
 		const flow: VciFlow = { flowId, waiter: null, offerConfigIds: [], decrypted: [], ended: false };
 		this.vciFlows.set(flowId, flow);
@@ -360,6 +368,31 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 			this.endFlow(flow);
 		}
 		return result;
+	}
+
+	/**
+	 * The client_id the offer's issuer registered for this wallet. Without one,
+	 * the engine uses the redirect_uri (the unregistered-client convention),
+	 * which an issuer with a static clients list refuses at PAR. Only an offer
+	 * by value names its issuer here.
+	 */
+	private async registeredClientId(offer: unknown): Promise<string | undefined> {
+		if (!this.getRegisteredClientId || typeof offer !== 'string') return undefined;
+		let issuer: unknown;
+		try {
+			issuer = (JSON.parse(offer) as { credential_issuer?: unknown }).credential_issuer;
+		} catch {
+			return undefined;
+		}
+		if (typeof issuer !== 'string' || !issuer) return undefined;
+		try {
+			const clientId = await this.getRegisteredClientId(issuer);
+			if (!clientId) logger.warn('[WMP] no issuer record with a clientId; the client_id is the redirect_uri');
+			return clientId;
+		} catch (err) {
+			logger.warn('[WMP] registered client_id lookup failed; the client_id is the redirect_uri:', err instanceof Error ? err.message : err);
+			return undefined;
+		}
 	}
 
 	private async actAndWait(flow: VciFlow, action: string, params: Record<string, unknown>): Promise<OID4VCIFlowResult> {

@@ -176,6 +176,26 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		expect(start.params.params.credential_offer).toBe(`openid-credential-offer://?credential_offer=${encodeURIComponent(offer)}`);
 	});
 
+	it("sends the issuer record's registered client_id, which the issuer's PAR needs", async () => {
+		const lookups: string[] = [];
+		const registered = new OIDFlowWmpTransport(RPC, 'wss://engine.test/api/v2/wallet', 'token-123', 'default', undefined, {
+			getRegisteredClientId: async (issuer) => { lookups.push(issuer); return 'e2e-test-client'; },
+		});
+		engine.onPost = (m) => {
+			if (m.method === 'wmp.session.create') return { wmp: { version: '0.1', session_id: 'ses-c' }, capabilities: { oid4vci: {} } };
+			if (m.method === 'wmp.flow.start') {
+				setTimeout(() => engine.push({ jsonrpc: '2.0', method: 'wmp.flow.error', params: { flow_id: m.params.flow_id, error: { code: 'stop', message: 'stop' } } }), 0);
+				return { flow_id: m.params.flow_id, flow_type: 'oid4vci' };
+			}
+			return {};
+		};
+		await registered.startOID4VCIFlow({ credentialOffer: '{"credential_issuer":"https://issuer.test","credential_configuration_ids":["mdl"]}', redirectUri: 'https://wallet.test/cb' });
+		const start = engine.posts.find((p) => p.method === 'wmp.flow.start')!;
+		expect(lookups).toEqual(['https://issuer.test']);
+		expect(start.params.params.client_id).toBe('e2e-test-client');
+		await registered.disconnect();
+	});
+
 	it('hands the app the tx code request and continues the same flow with provide_tx_code', async () => {
 		let flowId = '';
 		engine.onPost = (m) => {
