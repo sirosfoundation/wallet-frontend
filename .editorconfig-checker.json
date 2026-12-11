@@ -1,0 +1,7 @@
+{
+	"Exclude": [
+		"(^|/)\\.changeset/",
+		"(^|/)CHANGELOG\\.md$",
+		"^docs/"
+	]
+}

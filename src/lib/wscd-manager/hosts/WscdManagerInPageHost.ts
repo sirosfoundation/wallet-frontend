@@ -11,6 +11,7 @@ import type {
 	AuthFactor,
 	IWscdManagerHost,
 	WscdEligibilityRequirements,
+	WscdKeyAlgorithm,
 } from '../types';
 import { logger } from '@/logger';
 import { ensureDecodedWscdContainer, ensureEncodedWscdContainer } from '../utils';
@@ -62,8 +63,12 @@ export class WscdManagerInPageHost implements IWscdManagerHost {
 		return this.#wscd.sign(kid, data);
 	}
 
-	async generateKey(): Promise<string> {
-		return this.#wscd.generateKey();
+	async generateKey(algorithm: WscdKeyAlgorithm): Promise<string> {
+		return this.#wscd.generateKey(algorithm);
+	}
+
+	async keyAlgorithm(kid: string): Promise<string> {
+		return this.#wscd.keyAlgorithm(kid);
 	}
 
 	async exportPublicKey(kid: string): Promise<JWK> {

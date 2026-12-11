@@ -268,7 +268,7 @@ describe('OIDFlowWasmTransport: authorization-code issuance', () => {
 			flowId: 'vci-1',
 			credentialIssuerIdentifier: 'https://issuer.example',
 			selectedCredentialConfigurationId: 'pid',
-			credentials: [{ credential: 'eyJ.cred', format: 'mso_mdoc', notification_id: 'n-1' }],
+			credentials: [{ credential: 'eyJ.cred', format: 'mso_mdoc', notificationId: 'n-1' }],
 		});
 		const action = engine.calls.find((c) => c.method === 'wmp.flow.action')!;
 		expect(action.params).toMatchObject({
@@ -621,7 +621,7 @@ const SELECTED = [{
 	walletCredentialRef: '42',
 	credentialRaw: 'eyJ.sd-jwt~',
 	holderKeyKid: 'kid-1',
-	disclosedClaims: ['age_over_18'],
+	disclosedClaims: [['age_over_18']],
 }];
 
 /** One presentation run by a scripted engine; the engine's answers are recorded. */
@@ -685,7 +685,7 @@ describe('OIDFlowWasmTransport: presentation', () => {
 				audience: VP_CLIENT_ID,
 				nonce: 'n-1',
 				responseUri: 'https://verifier.example/post',
-				credentialsToInclude: [{ credentialId: '42', credentialQueryId: 'pid', disclosedClaims: ['age_over_18'], credentialRaw: 'eyJ.sd-jwt~' }],
+				credentialsToInclude: [{ credentialId: '42', credentialQueryId: 'pid', disclosedClaims: [['age_over_18']], credentialRaw: 'eyJ.sd-jwt~' }],
 			}),
 		}));
 	});

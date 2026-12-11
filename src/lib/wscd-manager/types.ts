@@ -5,6 +5,7 @@ import {
 	WscdContainer,
 } from './resources';
 import {
+	ClaimPath,
 	SessionTranscriptDcApiOptions,
 	SessionTranscriptOptions
 } from '../verifiable-credentials';
@@ -64,10 +65,15 @@ export interface IWscdManagerHost {
 	 */
 	sign(kid: string, data: Uint8Array): Promise<Uint8Array>;
 	/**
-	 * Generates new cryptographic key material within the host. Returns the
-	 * canonical thumbprint (kid).
+	 * Generates new cryptographic key material for `algorithm` within the
+	 * host. Returns the canonical thumbprint (kid).
 	 */
-	generateKey(): Promise<string>;
+	generateKey(algorithm: WscdKeyAlgorithm): Promise<string>;
+	/**
+	 * The JOSE algorithm the key with the given canonical thumbprint (kid)
+	 * was generated for.
+	 */
+	keyAlgorithm(kid: string): Promise<string>;
 	/**
 	 * Exports the public key for the given canonical thumbprint (kid).
 	 */
@@ -88,6 +94,11 @@ export interface IWscdManagerHost {
 	 */
 	dispose?(): Promise<void>;
 }
+
+/**
+ * A JOSE algorithm the WSCD generates holder keys for.
+ */
+export type WscdKeyAlgorithm = 'ES256' | 'ES384';
 
 /**
  * Sign operations. These involve signing data or generating responses that
@@ -233,7 +244,7 @@ export type SignVcdm2PresentationRequest = {
  */
 export type GenerateDeviceResponseRequest = {
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscript: SessionTranscriptOptions,
 };
 
@@ -243,7 +254,7 @@ export type GenerateDeviceResponseRequest = {
  */
 export type GenerateDeviceResponseForDCAPIRequest = {
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscript: SessionTranscriptDcApiOptions,
 };
 
@@ -253,7 +264,7 @@ export type GenerateDeviceResponseForDCAPIRequest = {
  */
 export type GenerateDeviceResponseWithProximityRequest = {
 	credential: string,
-	disclosedClaims: string[],
+	disclosedClaims: ClaimPath[],
 	sessionTranscriptBytes: Uint8Array,
 };
 
@@ -297,6 +308,11 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'generate_key',
+		algorithm: WscdKeyAlgorithm,
+	}
+	| {
+		action: 'key_algorithm',
+		kid: string,
 	}
 	| {
 		action: 'export_public_key',
@@ -329,6 +345,10 @@ export type WorkerResponse = {
 	}
 	| {
 		action: 'generate_key';
+		result: string;
+	}
+	| {
+		action: 'key_algorithm';
 		result: string;
 	}
 	| {

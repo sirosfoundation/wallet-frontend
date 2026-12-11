@@ -35,6 +35,7 @@ import type {
 	OID4VPVerifierInfo,
 } from '../types/OID4VPTypes';
 import type { CredentialsMatchedResult } from '@/lib/services/CredentialMatchingService';
+import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 import { logger } from '@/logger';
 import { TrustEvaluators, TrustStatus } from '../types';
 import { DcqlQuery } from 'dcql';
@@ -59,6 +60,19 @@ interface ServerMessage {
 	flowId?: string;   // camelCase for backwards compat
 	type: string;
 	[key: string]: unknown;
+}
+
+/**
+ * One result of a `flow_complete`, as the engine sent it.
+ */
+type CompletionEntry = Record<string, unknown>;
+
+type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
+
+interface ConfigurationRefusal {
+	credential_configuration_id: string;
+	code: string;
+	error: string;
 }
 
 interface ProofTypeConfig {
@@ -101,7 +115,7 @@ export interface SignRequest {
 		credentialsToInclude?: Array<{
 			credentialId: string;
 			credentialQueryId?: string;
-			disclosedClaims?: string[];
+			disclosedClaims?: ClaimPath[];
 			credentialRaw?: string;
 			/** The raw transaction data entries this credential's presentation binds. */
 			transactionData?: string[];
@@ -122,6 +136,10 @@ export interface SignRequest {
 		jwe?: string;
 		/** decrypt_credential_response: whether this answers a deferred-credential poll. */
 		deferred?: boolean;
+		/**
+		 * Which configuration a key or JWE is for; older engines omit it.
+		 */
+		credentialConfigurationId?: string;
 		/** sign_presentation (direct_post.jwt only): the verifier's key and algorithms, resolved by the engine. */
 		responseEncryption?: VerifierResponseEncryption;
 		/** sign_presentation: the verifier request's `state`, when it had one. */
@@ -220,14 +238,14 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	private errorCallbacks = new Set<(error: Error) => void>();
 	private signHandlers = new Set<SignRequestHandler>();
 	private matchHandlers = new Set<MatchRequestHandler>();
-	private vpCredentialCache = new Map<string, string>();
+	private vpCredentialCache = new Map<string, { credentialRaw: string; disclosedClaims: ClaimPath[] }>();
 	/** Client-held OID4VCI response-encryption keys and what they decrypted, per flow. */
 	private responseKeys = new ClientHeldEncryptionKeys();
 	/**
-	 * What this wallet decrypted for a completed issuance, keyed by the completion message itself:
-	 * a WeakMap, so no member of an engine frame can ever impersonate it.
+	 * Keyed by completed entry, so no engine value can pose as decrypted.
+	 * Presence alone marks an entry as encrypted, even with no metadata.
 	 */
-	private decryptedIssuance = new WeakMap<ServerMessage, DecryptedCredentialResponse>();
+	#decryptedMetadata = new WeakMap<object, Record<string, unknown> | undefined>();
 	/**
 	 * One abort controller per flow. Releasing a flow aborts it; every operation keeps the signal it
 	 * started with and checks it before answering the engine, so nothing can undo the release.
@@ -252,9 +270,17 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		this.wsUrl = wsUrl;
 		this.authToken = authToken;
 		this.tenantId = tenantId;
+		// No evaluator supplied means no PDP to ask, which TrustTypes defines as
+		// `unknown` rather than a rejection. `trusted` stays false either way.
 		this.trustEvaluators = trustEvaluators ?? {
-			evaluateIssuerTrust: async () => ({ trusted: false }),
-			evaluateVerifierTrust: async () => ({ trusted: false }),
+			evaluateIssuerTrust: async () => ({
+				trusted: false,
+				status: TrustStatusEnum.UNKNOWN,
+			}),
+			evaluateVerifierTrust: async () => ({
+				trusted: false,
+				status: TrustStatusEnum.UNKNOWN,
+			}),
 		};
 	}
 
@@ -389,6 +415,28 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	}
 
 	/**
+	 * An empty answer is still sent: the engine refuses it at once
+	 * instead of waiting out its timeout.
+	 */
+	#selectAllCredentialConfigurations(flowId: string, availableCredentials: unknown): void {
+		const credentialConfigurationIds = Array.isArray(availableCredentials)
+			? availableCredentials
+				.map((available) => (available as { id?: unknown } | null)?.id)
+				.filter((id): id is string => typeof id === 'string' && id !== '')
+			: [];
+		if (credentialConfigurationIds.length === 0) {
+			logger.warn('The engine asked for a credential selection without offering any configuration');
+		}
+		this.ws?.send(JSON.stringify({
+			type: 'flow_action',
+			flow_id: flowId,
+			action: 'select_credential',
+			timestamp: new Date().toISOString(),
+			payload: { credential_configuration_ids: credentialConfigurationIds },
+		}));
+	}
+
+	/**
 	 * The wallet aborted or cancelled the flow in progress locally: drop its response-encryption
 	 * key and decrypted response now, instead of leaving them until the engine ends the flow or
 	 * the socket closes.
@@ -488,6 +536,9 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				redirect_uri: params.redirectUri,
 				auth_code: params.authorizationCode,
 				code_verifier: params.codeVerifier,
+				state: params.state,
+				iss: params.authorizationResponseIssuer,
+				authorization_context: params.authorizationContext,
 			});
 
 			return this.mapOID4VCIResponse(response);
@@ -536,6 +587,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 					code: params.authorizationCode,
 					code_verifier: params.codeVerifier,
 					state: params.state,
+					iss: params.authorizationResponseIssuer,
 				},
 			});
 
@@ -593,12 +645,21 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			};
 		}
 
-		// A response whose own credential_metadata (a plain frame, whatever message carried it) has a
-		// superseded secret-bearing member is refused, never ignored: nothing of it is returned or kept.
-		// An encrypted completion has no frame metadata left (completeEncryptedIssuance strips it), and
-		// what this wallet decrypted was checked when it was decrypted.
-		if (carriesLegacySecretMember(response.credential_metadata)) {
-			logger.warn('Refusing a credential response that carries a superseded secret member');
+		// A superseded secret member is refused, never ignored. Decrypted
+		// metadata was checked at decrypt, and its frame copy is stripped.
+		const resultMetadata = Array.isArray(response.credentials)
+			? (response.credentials as Array<Record<string, unknown> | null>).map(
+					(entry) => entry?.credential_metadata,
+				)
+			: [];
+		if (
+			[response.credential_metadata, ...resultMetadata].some(
+				carriesLegacySecretMember,
+			)
+		) {
+			logger.warn(
+				'Refusing a credential response that carries a superseded secret member',
+			);
 			return {
 				success: false,
 				error: {
@@ -607,6 +668,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				},
 			};
 		}
+
 
 		// Map server response to OID4VCIFlowResult
 		const result: OID4VCIFlowResult = {
@@ -640,6 +702,9 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 		if (payload?.state) {
 			result.issuerState = payload.state as string;
+		}
+		if (payload?.authorization_context) {
+			result.authorizationContext = payload.authorization_context as string;
 		}
 
 		// Credential offer (for storage and resumption after redirect)
@@ -676,17 +741,16 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (response?.format) {
 			result.format = response.format as string;
 		}
-		// Handle credentials array from server
-		if (response?.credentials && Array.isArray(response.credentials)) {
-			result.credentials = (response.credentials as Array<{format: string; credential: string; vct?: string; notification_id?: string}>);
+
+		if (Array.isArray(response.credentials)) {
+			result.credentials = this.#mapCredentials(response);
 		}
-		// Response-level credential_metadata. For an encrypted response it is the object this
-		// wallet decrypted. From any message that resolves the flow, a frame's own value is
-		// limited to display and claims, so no other extension arrives that way.
-		const decrypted = this.decryptedIssuance.get(response);
-		const credentialMetadata = decrypted ? decrypted.credentialMetadata : displayMetadataOnly(response.credential_metadata);
+		const credentialMetadata = legacyCredentialMetadataOf(response, result.credentials);
 		if (credentialMetadata) {
 			result.credentialMetadata = credentialMetadata;
+		}
+		if (Array.isArray(response.failures)) {
+			result.failures = mapFailures(response.failures as Array<Record<string, unknown>>);
 		}
 
 		// Flow ID (needed for credential notification)
@@ -701,6 +765,36 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 
 		return result;
+	}
+
+	#mapCredentials(response: ServerMessage): IssuedCredential[] {
+		const entries = response.credentials as CompletionEntry[];
+		// Shared metadata only fits when one configuration was issued.
+		const shared = isSingleConfiguration(entries)
+			? displayMetadataOnly(response.credential_metadata)
+			: undefined;
+		return entries.map((entry) => {
+			const metadata = this.#metadataOf(entry, shared);
+			return {
+				format: entry.format as string | undefined,
+				credential: entry.credential as string,
+				vct: entry.vct as string | undefined,
+				notificationId: entry.notification_id as string | undefined,
+				credentialConfigurationId: entry.credential_configuration_id as string | undefined,
+				...(metadata ? { credentialMetadata: metadata } : {}),
+			};
+		});
+	}
+
+	#metadataOf(
+		entry: CompletionEntry,
+		shared: Record<string, unknown> | undefined,
+	): Record<string, unknown> | undefined {
+		if (this.#decryptedMetadata.has(entry)) {
+			return this.#decryptedMetadata.get(entry);
+		}
+		// The engine is only trusted with display and claims.
+		return displayMetadataOnly(entry.credential_metadata) ?? shared;
 	}
 
 	// ===== OID4VP Flow =====
@@ -719,9 +813,13 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 
 		if (params.selectedCredentials) {
-			// Cache locally for sign handler
+			// Cache locally for sign handler, per use of a credential in a query: the
+			// same credential can answer several queries, each with its own claims.
 			for (const c of params.selectedCredentials) {
-				this.vpCredentialCache.set(c.walletCredentialRef, c.credentialRaw);
+				this.vpCredentialCache.set(vpCacheKey(c.walletCredentialRef, c.credentialQueryId), {
+					credentialRaw: c.credentialRaw,
+					disclosedClaims: c.disclosedClaims ?? [],
+				});
 			}
 
 			const response = await this.send({
@@ -731,7 +829,8 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 					selected_credentials: params.selectedCredentials.map(c => ({
 						credential_id: c.walletCredentialRef,
 						credential_query_id: c.credentialQueryId,
-						disclosed_claims: c.disclosedClaims ?? [],
+						// The engine and other wallet SDKs speak "."-joined claim paths.
+						disclosed_claims: (c.disclosedClaims ?? []).map(path => path.join('.')),
 					})),
 				},
 			});
@@ -955,6 +1054,11 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				}
 			}
 
+			// No picker for the engine's user_selects policy yet: pick all.
+			if (stage === 'awaiting_selection' && !released) {
+				this.#selectAllCredentialConfigurations(flowId, payload?.available_credentials);
+			}
+
 			if (stage === 'credential_selection') {
 				// A zkp_req request that does not meet the wallet's policy is refused before any selection
 				// UI: the engine is told to decline (it answers the verifier access_denied), and the result
@@ -1014,24 +1118,10 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			return;
 		}
 
-		// An issuance the engine relayed as ciphertext: put the credentials this
-		// wallet decrypted back into the completion, then drop the flow's key.
+		// The engine only saw ciphertext: fill in what this wallet decrypted.
 		let resolved = message;
 		if (type === 'flow_complete') {
-			if (message.credential_response_encrypted === true) {
-				// An issuance the engine relayed as ciphertext: put the credentials this wallet
-				// decrypted back into the completion.
-				resolved = this.completeEncryptedIssuance(message, flowId);
-			} else if (this.responseKeys.has(flowId)) {
-				// A response-encryption key was offered for this flow, so a plain completion is
-				// an error, never silently accepted plaintext.
-				logger.warn('Issuance completed in plaintext although response encryption was offered');
-				resolved = flowErrorMessage(
-					flowId,
-					'CREDENTIAL_RESPONSE_NOT_ENCRYPTED',
-					'The credential response was not encrypted although encryption was offered',
-				);
-			}
+			resolved = this.#completeIssuance(message, flowId);
 		}
 		if (type === 'flow_complete' || type === 'flow_error' || type === 'error') {
 			this.responseKeys.drop(flowId);
@@ -1065,32 +1155,109 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	}
 
 	/**
-	 * The engine's `flow_complete` for an encrypted issuance carries no credential
-	 * values. Fill entry i from the i-th decrypted credential; a count mismatch,
-	 * or no decrypt at all, turns the completion into an error.
+	 * Configurations are matched one by one, so one that can't be
+	 * matched is reported in `failures` and the rest are still kept.
 	 */
-	private completeEncryptedIssuance(message: ServerMessage, flowId: string): ServerMessage {
-		const decrypted = this.responseKeys.response(flowId);
-		const entries = message.credentials;
-		if (!decrypted || !Array.isArray(entries) || entries.length !== decrypted.credentials.length) {
-			logger.warn('Encrypted issuance completed without matching decrypted credentials');
-			return flowErrorMessage(
-				flowId,
-				'CREDENTIAL_DECRYPTION_FAILED',
-				'The issued credentials could not be matched to the decrypted response',
-			);
+	#completeIssuance(message: ServerMessage, flowId: string): ServerMessage {
+		const flowEncrypted = message.credential_response_encrypted === true;
+		if (!Array.isArray(message.credentials)) {
+			return flowEncrypted ? decryptionFailedMessage(flowId) : message;
 		}
-		const credentials = (entries as Array<Record<string, unknown>>).map((entry, i) => ({
-			...entry,
-			credential: decrypted.credentials[i],
-			...(decrypted.notificationId ? { notification_id: decrypted.notificationId } : {}),
-		}));
-		// The frame's own credential_metadata is dropped for an encrypted response; the
-		// decrypted object travels on a side channel the frame cannot reach.
-		const { credential_metadata: _frameMetadata, ...rest } = message;
-		const completed: ServerMessage = { ...rest, credentials };
-		this.decryptedIssuance.set(completed, decrypted);
-		return completed;
+
+		const entries = message.credentials as CompletionEntry[];
+		const isEncrypted = encryptionFlagOf(message, entries);
+		const groups = groupByConfiguration(entries);
+
+		const anyEncrypted = flowEncrypted || entries.some(isEncrypted);
+		const anyOffered = [...groups.keys()].some((id) =>
+			this.responseKeys.offered(flowId, id),
+		);
+		if (!anyEncrypted && !anyOffered) {
+			return message;
+		}
+
+		const credentials: CompletionEntry[] = [];
+		const refused: ConfigurationRefusal[] = [];
+		for (const [id, group] of groups) {
+			const refusal = this.#refusalOf(flowId, id, group, isEncrypted);
+			const decrypted = this.responseKeys.response(flowId, id);
+			if (refusal) {
+				refused.push(refusal);
+			} else if (!group.some(isEncrypted)) {
+				credentials.push(...group);
+			} else if (decrypted) {
+				credentials.push(...this.#fillDecrypted(group, decrypted));
+			}
+		}
+
+		return completedMessage(message, flowId, credentials, refused);
+	}
+
+	/**
+	 * A configuration offered a key must answer encrypted, and every
+	 * result must match its decrypted response.
+	 */
+	#refusalOf(
+		flowId: string,
+		credentialConfigurationId: string,
+		group: CompletionEntry[],
+		isEncrypted: (entry: CompletionEntry) => boolean,
+	): ConfigurationRefusal | undefined {
+		const encryptedCount = group.filter(isEncrypted).length;
+		if (encryptedCount === 0) {
+			if (!this.responseKeys.offered(flowId, credentialConfigurationId)) {
+				return undefined;
+			}
+			logger.warn(
+				'Issuance completed in plaintext although response encryption was offered',
+			);
+			return {
+				credential_configuration_id: credentialConfigurationId,
+				code: 'CREDENTIAL_RESPONSE_NOT_ENCRYPTED',
+				error:
+					'The credential response was not encrypted although encryption was offered',
+			};
+		}
+
+		const decrypted = this.responseKeys.response(
+			flowId,
+			credentialConfigurationId,
+		);
+		if (
+			encryptedCount !== group.length ||
+			!decrypted ||
+			decrypted.credentials.length !== group.length
+		) {
+			logger.warn(
+				'Encrypted issuance completed without matching decrypted credentials',
+			);
+			return {
+				credential_configuration_id: credentialConfigurationId,
+				code: 'CREDENTIAL_DECRYPTION_FAILED',
+				error:
+					'The issued credentials could not be matched to the decrypted response',
+			};
+		}
+
+		return undefined;
+	}
+
+	#fillDecrypted(
+		group: CompletionEntry[],
+		decrypted: DecryptedCredentialResponse,
+	): CompletionEntry[] {
+		return group.map((entry, i) => {
+			const { credential_metadata: _frameMetadata, ...rest } = entry;
+			const completed: CompletionEntry = {
+				...rest,
+				credential: decrypted.credentials[i],
+				...(decrypted.notificationId
+					? { notification_id: decrypted.notificationId }
+					: {}),
+			};
+			this.#decryptedMetadata.set(completed, decrypted.credentialMetadata);
+			return completed;
+		});
 	}
 
 	/**
@@ -1219,6 +1386,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				credentialResponseEncryption: rawParams.credential_response_encryption as SignRequest['params']['credentialResponseEncryption'],
 				jwe: rawParams.jwe as string | undefined,
 				deferred: rawParams.deferred as boolean | undefined,
+				credentialConfigurationId: rawParams.credential_configuration_id as string | undefined,
 				responseEncryption: rawParams.response_encryption as SignRequest['params']['responseEncryption'],
 				state: rawParams.state as string | undefined,
 				verifiedRequest: mapVerifiedRequest(rawParams.verified_request),
@@ -1228,12 +1396,18 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 						credential_query_id?: string;
 						disclosed_claims?: string[];
 					}> | undefined
-				)?.map(c => ({
-					credentialId: c.credential_id,
-					credentialQueryId: c.credential_query_id,
-					disclosedClaims: c.disclosed_claims,
-					credentialRaw: this.vpCredentialCache.get(c.credential_id),
-				})),
+				)?.map(c => {
+					const cached = this.vpCredentialCache.get(vpCacheKey(c.credential_id, c.credential_query_id));
+					const echoed = new Set(c.disclosed_claims ?? []);
+					return {
+						credentialId: c.credential_id,
+						credentialQueryId: c.credential_query_id,
+						// The engine's "."-joined paths lose dots in claim names and null
+						// wildcards, so keep the consented paths, narrowed to what the engine sent.
+						disclosedClaims: cached?.disclosedClaims.filter(path => echoed.has(path.join('.'))),
+						credentialRaw: cached?.credentialRaw,
+					};
+				}),
 			},
 		};
 
@@ -1268,7 +1442,11 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		let responseKey: GeneratedResponseKey | undefined;
 		if (request.action === 'generate_proof' && request.params.credentialResponseEncryption) {
 			try {
-				responseKey = await this.responseKeys.generate(request.flowId, request.params.credentialResponseEncryption);
+				responseKey = await this.responseKeys.generate(
+					request.flowId,
+					request.params.credentialResponseEncryption,
+					request.params.credentialConfigurationId,
+				);
 			} catch (err) {
 				this.sendSignResponse(request.flowId, request.messageId, signal, {}, err instanceof Error ? err.message : 'Response encryption failed');
 				return;
@@ -1434,9 +1612,20 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			return;
 		}
 		try {
-			const control = await this.responseKeys.decrypt(request.flowId, jwe);
+			const control = await this.responseKeys.decrypt(request.flowId, jwe, request.params.credentialConfigurationId);
 			this.sendSignResponse(request.flowId, request.messageId, signal, control);
 		} catch (err) {
+			// A flow released while decrypting reports the release.
+			if (signal.aborted) {
+				this.sendSignResponse(
+					request.flowId,
+					request.messageId,
+					signal,
+					{},
+					RELEASED_FLOW_ERROR,
+				);
+				return;
+			}
 			const reason = err instanceof ClientHeldEncryptionError ? err.message : 'Could not decrypt the credential response';
 			logger.warn('Credential response decryption failed:', reason);
 			this.sendSignResponse(request.flowId, request.messageId, signal, {}, reason);
@@ -1834,6 +2023,111 @@ function flowErrorMessage(flowId: string, code: string, message: string): Server
 	return { type: 'flow_error', flow_id: flowId, error: { code, message } };
 }
 
+function decryptionFailedMessage(flowId: string): ServerMessage {
+	return flowErrorMessage(
+		flowId,
+		'CREDENTIAL_DECRYPTION_FAILED',
+		'The issued credentials could not be matched to the decrypted response',
+	);
+}
+
+/**
+ * `''` for older engines that send no configuration id.
+ */
+function credentialConfigurationIdOf(entry: Record<string, unknown>): string {
+	return typeof entry.credential_configuration_id === 'string'
+		? entry.credential_configuration_id
+		: '';
+}
+/**
+ * Older engines only flag the whole completion as encrypted.
+ */
+function encryptionFlagOf(
+	message: ServerMessage,
+	entries: CompletionEntry[],
+): (entry: CompletionEntry) => boolean {
+	const flowEncrypted = message.credential_response_encrypted === true;
+	const perResultFlags = entries.some(
+		(entry) => entry.credential_response_encrypted === true,
+	);
+	return (entry) =>
+		perResultFlags
+			? entry.credential_response_encrypted === true
+			: flowEncrypted;
+}
+
+function groupByConfiguration(
+	entries: CompletionEntry[],
+): Map<string, CompletionEntry[]> {
+	const groups = new Map<string, CompletionEntry[]>();
+	for (const entry of entries) {
+		const id = credentialConfigurationIdOf(entry);
+		groups.set(id, [...(groups.get(id) ?? []), entry]);
+	}
+	return groups;
+}
+
+/**
+ * With nothing left the whole issuance failed; otherwise the refused
+ * configurations join the engine's own `failures`.
+ */
+function completedMessage(
+	message: ServerMessage,
+	flowId: string,
+	credentials: CompletionEntry[],
+	refused: ConfigurationRefusal[],
+): ServerMessage {
+	if (credentials.length === 0) {
+		const [first] = refused;
+		return first
+			? flowErrorMessage(flowId, first.code, first.error)
+			: decryptionFailedMessage(flowId);
+	}
+	const {
+		credential_metadata: _frameMetadata,
+		failures: engineFailures,
+		...rest
+	} = message;
+	const failures = [
+		...(Array.isArray(engineFailures) ? engineFailures : []),
+		...refused.map(({ credential_configuration_id, error }) => ({
+			credential_configuration_id,
+			error,
+		})),
+	];
+	return { ...rest, credentials, ...(failures.length > 0 ? { failures } : {}) };
+}
+
+function isSingleConfiguration(entries: CompletionEntry[]): boolean {
+	return new Set(entries.map(credentialConfigurationIdOf)).size <= 1;
+}
+
+/**
+ * Kept for older callers; several configurations have no single one.
+ */
+function legacyCredentialMetadataOf(
+	response: ServerMessage,
+	credentials: IssuedCredential[] | undefined,
+): Record<string, unknown> | undefined {
+	if (!credentials) {
+		return displayMetadataOnly(response.credential_metadata);
+	}
+	return isSingleConfiguration(response.credentials as CompletionEntry[])
+		? credentials[0]?.credentialMetadata
+		: undefined;
+}
+
+function mapFailures(
+	raw: Array<Record<string, unknown>>,
+): NonNullable<OID4VCIFlowResult['failures']> {
+	return raw
+		.filter((failure) => typeof failure.credential_configuration_id === 'string')
+		.map((failure) => ({
+			credentialConfigurationId: failure.credential_configuration_id as string,
+			error: typeof failure.error === 'string' ? failure.error : 'Unknown error',
+		}));
+}
+
 /** A presentation whose verified response mode is direct_post.jwt but that carries no response_encryption. */
 function isDirectPostJwtWithoutEncryption(request: SignRequest): boolean {
 	return (
@@ -1846,6 +2140,14 @@ function isDirectPostJwtWithoutEncryption(request: SignRequest): boolean {
 /** Whether a generate_proof request names any proof type the wallet should produce. */
 function hasProofTypes(proofTypesSupported: unknown): boolean {
 	return !!proofTypesSupported && typeof proofTypesSupported === 'object' && Object.keys(proofTypesSupported).length > 0;
+}
+
+/**
+ * Key for `vpCredentialCache`: one entry per use of a credential in a query.
+ * JSON keeps the two ids apart whatever characters they contain.
+ */
+function vpCacheKey(credentialId: string, credentialQueryId: string | undefined): string {
+	return JSON.stringify([credentialId, credentialQueryId ?? null]);
 }
 
 const SIGNATURE_VERIFICATIONS = ['verified', 'deferred', 'none'] as const;

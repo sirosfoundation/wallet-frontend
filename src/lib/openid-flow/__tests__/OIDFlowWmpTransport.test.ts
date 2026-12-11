@@ -150,7 +150,7 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		expect(result.flowId).toBe(flowId);
 		expect(result.credentialIssuerIdentifier).toBe('https://issuer.test');
 		expect(result.selectedCredentialConfigurationId).toBe('nym_auth_mdoc');
-		expect(result.credentials).toEqual([{ format: 'mso_mdoc', vct: undefined, credential: 'MDOC-BYTES', notification_id: 'nid-1' }]);
+		expect(result.credentials).toEqual([{ format: 'mso_mdoc', vct: undefined, credential: 'MDOC-BYTES', notificationId: 'nid-1' }]);
 		expect(result.credentialMetadata).toEqual({ display: [{ name: 'Nym auth' }] });
 		// The flow start carried the offer and redirect URI; the stream was opened with the bearer token.
 		const start = engine.posts.find((p) => p.method === 'wmp.flow.start')!;
@@ -185,7 +185,7 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		expect(first.txCode).toEqual({ inputMode: 'numeric', length: 6, description: 'PIN from the letter' });
 
 		const second = await transport.startOID4VCIFlow({ preAuthorizedCode: first.preAuthorizedCode!, txCodeInput: '123456' });
-		expect(second.credentials).toEqual([{ format: 'dc+sd-jwt', vct: 'urn:x', credential: 'SDJWT', notification_id: undefined }]);
+		expect(second.credentials).toEqual([{ format: 'dc+sd-jwt', vct: 'urn:x', credential: 'SDJWT', notificationId: undefined }]);
 	});
 
 	it('returns the authorization URL and PKCE verifier, and ends that flow', async () => {
@@ -233,7 +233,7 @@ describe('OIDFlowWmpTransport (issuance)', () => {
 		});
 		expect(r.success).toBe(true);
 		expect(r.authorizationUrl).toBeUndefined();
-		expect(r.credentials).toEqual([{ format: 'mso_mdoc', vct: undefined, credential: 'MDOC', notification_id: undefined }]);
+		expect(r.credentials).toEqual([{ format: 'mso_mdoc', vct: undefined, credential: 'MDOC', notificationId: undefined }]);
 		expect(engine.posts.some((p) => p.method === 'wmp.flow.cancel')).toBe(false);
 	});
 
@@ -602,7 +602,7 @@ describe('OIDFlowWmpTransport (presentation)', () => {
 	const dcql = { credentials: [{ id: 'pid', format: 'dc+sd-jwt', claims: [{ path: ['age_over_18'] }] }] };
 	const selected = [{
 		batchId: 1, credentialQueryId: 'pid', walletCredentialRef: '42', credentialRaw: 'SDJWT-RAW', holderKeyKid: 'kid-1',
-		disclosedClaims: ['age_over_18'],
+		disclosedClaims: [['age_over_18']],
 	}];
 
 	/** Drives the engine side: start -> awaiting_consent; consent -> sign_presentation with signParams. */
@@ -684,7 +684,7 @@ describe('OIDFlowWmpTransport (presentation)', () => {
 		expect(signed).toHaveLength(1);
 		expect(signed[0].params).toMatchObject({ audience: 'x509_san_dns:verifier.test', nonce: 'n-1', responseUri: 'https://verifier.test/cb' });
 		expect(signed[0].params.credentialsToInclude).toEqual([
-			{ credentialId: '42', credentialQueryId: 'pid', disclosedClaims: ['age_over_18'], credentialRaw: 'SDJWT-RAW' },
+			{ credentialId: '42', credentialQueryId: 'pid', disclosedClaims: [['age_over_18']], credentialRaw: 'SDJWT-RAW' },
 		]);
 	});
 

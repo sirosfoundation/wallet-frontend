@@ -76,6 +76,7 @@ import type { OID4VPFlowParams, OID4VPFlowResult, OID4VPSelectedCredential, OID4
 import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult, OID4VCITxCode } from '../types/OID4VCITypes';
 import type { DcqlQuery } from 'dcql';
 import type { TrustEvaluators } from '../types';
+import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 import type { IWscdManagerClient } from '@/lib/wscd-manager';
 import {
 	createWasmEngine,
@@ -219,7 +220,7 @@ interface VpChoice {
 	credentialId: string;
 	credentialQueryId: string;
 	credentialRaw: string;
-	disclosedClaims: string[];
+	disclosedClaims: ClaimPath[];
 }
 
 interface VpFlow {
@@ -726,7 +727,8 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			selections: Array.from(choices.values()).map((c) => ({
 				credential_query_id: c.credentialQueryId,
 				credential_id: c.credentialId,
-				disclosed_claims: c.disclosedClaims,
+				// The engine takes claim paths as dotted strings, as go-wallet-backend does.
+				disclosed_claims: c.disclosedClaims.map((path) => path.join('.')),
 			})),
 			...(flow.selectionHandle ? { handle: flow.selectionHandle } : {}),
 		});
@@ -903,7 +905,7 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 	private async hostConsent(p: EngineConsentParams): Promise<{ consented: boolean }> {
 		const flow = this.vpFlows.get(p.flow_id);
 		if (!flow || flow.ended || !flow.choices.size) return { consented: false };
-		const selected = new Set(Array.from(flow.choices.values()).flatMap((c) => c.disclosedClaims));
+		const selected = new Set(Array.from(flow.choices.values()).flatMap((c) => c.disclosedClaims.map((path) => path.join('.'))));
 		return { consented: (p.requested_claims ?? []).every((claim) => selected.has(claim)) };
 	}
 
@@ -1221,7 +1223,7 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			return;
 		}
 		const issued: IssuedCredential = { credential };
-		if (typeof r.notification_id === 'string') issued.notification_id = r.notification_id;
+		if (typeof r.notification_id === 'string') issued.notificationId = r.notification_id;
 		const settleWith = (format: string | undefined) => {
 			if (format) issued.format = format;
 			const result = this.baseResult(flow);

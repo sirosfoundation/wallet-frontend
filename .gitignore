@@ -28,6 +28,7 @@
 !/.buildignore
 !/.dockerignore
 !/.editorconfig
+!/.editorconfig-checker.json
 !/.env.template
 !/.eslintrc.js
 !/.gitattributes

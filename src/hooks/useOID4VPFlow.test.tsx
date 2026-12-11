@@ -220,7 +220,7 @@ describe('useOID4VPFlow / DC API on the in-browser engine', () => {
 	const ORIGIN = 'https://verifier.example.com';
 	const request = { engineParams: () => ({ nonce: 'n-1', dcql_query: dcqlQuery, response_mode: 'dc_api' }) } as unknown as DCAPIRequest;
 	const selected = [{
-		batchId: 1, credentialQueryId: 'pid', walletCredentialRef: '7', credentialRaw: 'eyJ.cred~', holderKeyKid: 'k', disclosedClaims: ['age'],
+		batchId: 1, credentialQueryId: 'pid', walletCredentialRef: '7', credentialRaw: 'eyJ.cred~', holderKeyKid: 'k', disclosedClaims: [['age']],
 	}];
 	const session = () => ({ verifiedOrigin: ORIGIN, sendEngineResponse: vi.fn(), sendErrorAndClose: vi.fn() });
 

@@ -42,6 +42,7 @@ import type { OIDFlowProgressEvent } from '../types/OIDFlowTypes';
 import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult } from '../types/OID4VCITypes';
 import type { OID4VPFlowParams, OID4VPFlowResult } from '../types/OID4VPTypes';
 import type { TrustEvaluators } from '../types';
+import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 import { WmpClient, WmpRpcError, type WmpTokenProvider } from '../wmp/WmpClient';
 import { logger } from '@/logger';
 import type { SignHandlerAction, SignHandlerRequest, SignRequest, SignRequestHandler, SignResponse } from './OIDFlowWebSocketTransport';
@@ -84,7 +85,7 @@ interface VpSelection {
 	credentialId: string;
 	credentialQueryId: string;
 	credentialRaw: string;
-	disclosedClaims: string[];
+	disclosedClaims: ClaimPath[];
 }
 
 interface VpFlow {
@@ -632,7 +633,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				format: (c.format as string) ?? flow.decrypted[i].format,
 				vct: (c.vct as string) ?? flow.decrypted[i].vct,
 				credential: flow.decrypted[i].credential,
-				notification_id: flow.decrypted[i].notification_id,
+				notificationId: flow.decrypted[i].notificationId,
 			}));
 			if (flow.credentialMetadata) result.credentialMetadata = flow.credentialMetadata;
 		} else {
@@ -643,7 +644,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 					format: c.format as string | undefined,
 					vct: c.vct as string | undefined,
 					credential: storedCredential(c.credential),
-					notification_id: c.notification_id as string | undefined,
+					notificationId: c.notification_id as string | undefined,
 				}));
 			// Display members only (3.1.4.1), as on the WebSocket: anything else is
 			// dropped here without being read, whatever the engine sent.
@@ -1069,7 +1070,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		// Serialized before anything is kept: an unusable entry refuses the whole response.
 		const stored = creds.map((c) => storedCredential(c?.credential));
 		for (const credential of stored) {
-			flow.decrypted.push({ credential, notification_id: resp.notification_id });
+			flow.decrypted.push({ credential, notificationId: resp.notification_id });
 		}
 		if (resp.credential_metadata) {
 			flow.credentialMetadata = { ...(flow.credentialMetadata ?? {}), ...resp.credential_metadata };
