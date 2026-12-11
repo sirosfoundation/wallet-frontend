@@ -191,7 +191,11 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 					assertNotAborted();
 
-					if (result.authorizationUrl && result.authorizationContext) {
+					// go-wallet-backend resumes from its signed context; the wallet
+					// core's engines (core_local, and core_remote on
+					// siros-wallet-core) from their own stash, with no context but a
+					// PKCE verifier. Either way the state is saved for the check below.
+					if (result.authorizationUrl && (result.authorizationContext || result.codeVerifier)) {
 						// Persist the flow's client-held key (+ its WIA) so the
 						// post-redirect token leg reuses it: the issuer binds the
 						// WIA to the issuance session, so PAR and token must carry

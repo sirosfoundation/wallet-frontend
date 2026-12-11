@@ -166,6 +166,27 @@ describe('useOID4VCIFlow: resuming after a same-tab redirect', () => {
 		expect(params.authorizationResponseIssuer).toBeUndefined();
 	});
 
+	it("saves the state when the authorization result has no context, as the wallet core's engines return", async () => {
+		await saveAuthorizationResult({
+			...AUTHORIZATION_RESULT,
+			authorizationContext: undefined,
+		});
+		transport.startOID4VCIFlow.mockResolvedValueOnce({ success: true });
+		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper });
+
+		const outcome = await result.current.handleAuthorizationResponse(
+			'auth-code',
+			'saved-state',
+			undefined,
+		);
+
+		expect(outcome.success).toBe(true);
+		const [params] = transport.startOID4VCIFlow.mock.lastCall!;
+		expect(params.state).toBe('saved-state');
+		expect(params.codeVerifier).toBe('saved-verifier');
+		expect(params.authorizationContext).toBeUndefined();
+	});
+
 	it('still resumes at exactly five minutes', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		await saveAuthorizationResult(AUTHORIZATION_RESULT);
