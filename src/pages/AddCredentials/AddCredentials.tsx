@@ -16,6 +16,7 @@ import useFilterItemByLang from '@/hooks/useFilterItemByLang';
 import { buildCredentialConfiguration } from '@/components/QueryableList/CredentialsDisplayUtils';
 import { useOpenID4VCIHelper } from '@/lib/services/OpenID4VCIHelper';
 import type { OpenidCredentialIssuerMetadata } from 'wallet-common';
+import MobileAddCredentials from './MobileAddCredentials';
 
 type CredentialConfiguration = ReturnType<typeof buildCredentialConfiguration>;
 
@@ -200,7 +201,14 @@ const AddCredentials = () => {
 
 	return (
 		<>
-			<div className="px-6 sm:px-12 w-full">
+			{window.nativeWrapper ? (
+				<MobileAddCredentials
+					isScanAvailable={isScanAvailable}
+					onScanQr={() => {}}
+					onScanPhotoId={() => {}}
+				/>
+			) : (
+				<div className="px-6 sm:px-12 w-full">
 				<H1 heading={t('common.navItemAddCredentials')} />
 				<PageDescription description={t('pageAddCredentials.description')} />
 
@@ -228,6 +236,7 @@ const AddCredentials = () => {
 					onClick={handleCredentialConfigurationClick}
 				/>
 			</div>
+			)}
 
 			{showRedirectPopup && selectedCredentialConfiguration && (
 				<RedirectPopup
