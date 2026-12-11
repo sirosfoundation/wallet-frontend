@@ -204,14 +204,21 @@ describe('RemoteEngine', () => {
 			expect(JSON.parse(storage.getItem(REMOTE_ENGINE_SESSION_KEY)!).sessionId).toBe('ses-2');
 		});
 
-		it('answers the authorization ask before handing the URL to the page, which may leave at once', async () => {
-			const order: string[] = [];
-			host.openAuthorization = vi.fn(async () => { order.push(`host after ${server.answers().length} answer(s)`); });
+		it('hands the URL to the page before answering, and answers before the page is done with it', async () => {
+			// A presentation keeps the verifier's redirect for the completion, which
+			// may follow the answer at once; an issuance leaves for the login after.
+			let answersAtCall = -1;
+			let finish!: () => void;
+			host.openAuthorization = vi.fn(() => {
+				answersAtCall = server.answers().length;
+				return new Promise<void>((resolve) => { finish = resolve; });
+			});
 			await engineWith().request('wmp.session.create', {});
-			server.push(ask('vci-1::authorization::0', 'authorization', { flow_id: 'vci-1', url: 'https://as.test/authorize' }));
+			server.push(ask('vp-1::authorization::0', 'authorization', { flow_id: 'vp-1', url: 'https://verifier.test/done' }));
 			await tick();
-			expect(order).toEqual(['host after 1 answer(s)']);
-			expect(server.answers()[0]).toMatchObject({ method: 'wmp.flow.complete', params: { flow_id: 'vci-1::authorization::0', result: {} } });
+			expect(answersAtCall).toBe(0);
+			expect(server.answers()).toEqual([expect.objectContaining({ method: 'wmp.flow.complete', params: expect.objectContaining({ flow_id: 'vp-1::authorization::0', result: {} }) })]);
+			finish();
 		});
 
 		it('forgets the session when it is closed', async () => {

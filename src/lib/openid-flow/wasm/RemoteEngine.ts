@@ -74,8 +74,7 @@ const ASKS: Record<string, AskAnswer> = {
 	dpop_proof: (host, p) => host.dpopProof?.(p as never),
 	attestation: (host, p) => host.attestation?.(p as never),
 	tx_code: (host, p) => host.txCode?.(p as never),
-	// Answered before the host is called (see answerAsk): the page may leave
-	// for the issuer's login as soon as the host has the URL.
+	// See answerAsk: handed to the host first, answered before the host is done.
 	authorization: (host, p) => host.openAuthorization?.(p as never)?.then(() => ({})),
 	match: (host, p) => host.match?.(p as never),
 	consent: (host, p) => host.consent?.(p as never),
@@ -140,13 +139,15 @@ export function createRemoteEngine(options: RemoteEngineOptions, config: WasmEng
 	const answerAsk = async (childId: string, askType: string, params: Record<string, unknown>): Promise<void> => {
 		const ask = ASKS[askType];
 		if (askType === 'authorization' && ask) {
-			// The engine only needs to know the wallet took the URL; the page may
-			// leave for the issuer's login right after the host call, and the
-			// answer must not be lost with it.
+			// The host takes the URL as soon as it is called: a presentation keeps
+			// the verifier's redirect for the completion, which may follow this
+			// answer at once. The answer then goes out before the host is done:
+			// for an issuance, the page leaves for the issuer's login right after.
+			const opened = Promise.resolve().then(() => ask(config.host, params));
 			await wmp.notify('wmp.flow.complete', { wmp: wmp.meta(), flow_id: childId, result: {} });
 			saveSession();
 			try {
-				await ask(config.host, params);
+				await opened;
 			} catch (err) {
 				logger.warn('[remote-engine] the authorization could not be opened', err instanceof Error ? err.message : String(err));
 			}
