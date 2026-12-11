@@ -25,6 +25,7 @@ import ViewSelect from '@/components/Credentials/ViewSelect';
 
 import VerticalSlider from '@/components/Shared/VerticalSlider';
 import PendingTransactionsBanner from '@/components/Credentials/PendingTransactionsBanner';
+import NativeHome from './NativeHome';
 
 const Home = () => {
 	const { vcEntityList, latestCredentials, currentSlide, setCurrentSlide, pendingTransactions } = useContext(CredentialsContext);
@@ -48,6 +49,10 @@ const Home = () => {
 	const setView = (v) => {
 		setMobileVcHomeView(v);
 	};
+
+	if (window.nativeWrapper) {
+		return <NativeHome />;
+	}
 
 	return (
 		<>

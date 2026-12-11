@@ -10,7 +10,7 @@ interface GetStartedCardProps {
 
 const GetStartedCard = ({ icon: Icon, title, description, onClick, onDismiss }: GetStartedCardProps) => {
 	return (
-		<div className="flex items-center gap-3 w-full p-3 rounded-lg shadow-sm bg-lm-gray-50 dark:bg-dm-gray-800 text-lm-gray-900 dark:text-white">
+		<div className="flex items-center gap-3 w-full p-3 rounded-lg shadow-sm bg-lm-gray-200 dark:bg-dm-gray-800 border border-lm-gray-700 dark:border-dm-gray-400 text-lm-gray-900 dark:text-white">
 			<button
 				type="button"
 				onClick={onClick}
