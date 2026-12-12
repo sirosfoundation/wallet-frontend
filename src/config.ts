@@ -218,8 +218,6 @@ export const WMP_URL = config.wmp_url || (ENGINE_URL
 export const HTTP_PROXY_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('http_proxy');
 export const WEBSOCKET_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('websocket');
 export const DIRECT_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('direct');
-export const CORE_LOCAL_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('core_local');
-export const CORE_REMOTE_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('core_remote');
 
 export type EngineTransportType = 'core_local' | 'core_remote' | 'websocket';
 
@@ -291,9 +289,11 @@ export function secondsSettingToMs(value: string | undefined): number | undefine
  *   matching a presentation request and declines it, how long the page waits
  *   for the engine to end the flow before giving up on it. Default: 10.
  * - WMP_REQUEST_TIMEOUT_IN_SECONDS (WMP): how long one request to the WMP
- *   endpoint may take before the wallet gives up on it. The flow's own steps
- *   arrive on the event stream, so a request only waits for its
- *   acknowledgement. Default: 30.
+ *   endpoint may take before the wallet gives up on it. On go-wallet-backend
+ *   the flow's own steps arrive on the event stream, so a request only waits
+ *   for its acknowledgement. siros-wallet-core's engine server answers a flow
+ *   start or action only once the flow waits, so those calls get a longer
+ *   bound of their own (RemoteEngine). Default: 30.
  */
 export const ENGINE_STEP_TIMEOUT_MS = secondsSettingToMs(config.engine_step_timeout_in_seconds);
 export const ENGINE_PENDING_FLOW_MAX_AGE_MS = secondsSettingToMs(config.engine_pending_flow_max_age_in_seconds);
