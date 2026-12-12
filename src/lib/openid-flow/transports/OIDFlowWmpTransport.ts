@@ -239,7 +239,7 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 		} else {
 			return;
 		}
-		this.cancelRemoteFlow(flowId, 'released');	
+		this.cancelRemoteFlow(flowId, 'released');
 	}
 
 	/** Best effort: the backend drops the flow now instead of at its own timeout. */

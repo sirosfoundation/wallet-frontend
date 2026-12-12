@@ -36,7 +36,7 @@ export const WscdManagerClientContextProvider: FC<PropsWithChildren> = ({
 			await commit();
 		});
 	}, [client, keystore, api]);
-	
+
 	// The client lives as long as the app; the keys it holds belong to one
 	// wallet. When the wallet closes, nothing of it may sign afterwards.
 	useEffect(() => {

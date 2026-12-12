@@ -168,5 +168,5 @@ describe('OIDFlowWmpTransport (step timeout)', () => {
 		});
 	});
 
-	
+
 });
