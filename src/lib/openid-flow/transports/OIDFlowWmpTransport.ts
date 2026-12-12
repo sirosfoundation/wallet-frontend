@@ -3,7 +3,7 @@
  *
  * Runs OID4VCI and OID4VP over the Wallet Messaging Protocol (sirosfoundation/wmp:
  * Core, HTTPS binding, OpenID4x profile Sections 3.1 and 3.2) against the engine's
- * WMP bridge (go-wallet-backend #163: POST /api/v2/wallet/rpc, SSE at /rpc/events).
+ * WMP endpoint on go-wallet-backend (POST /api/v2/wallet/rpc, SSE at /rpc/events).
  *
  * It extends the WebSocket transport so it can stand in for it everywhere the
  * app expects one, but it does not open the WebSocket: the engine keeps one
