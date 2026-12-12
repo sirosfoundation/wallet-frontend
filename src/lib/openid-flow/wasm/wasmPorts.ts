@@ -22,7 +22,7 @@ import type {
 	WasmEngineConfig,
 } from './WasmEngine';
 import { parseClientIdScheme, type ClientIdScheme } from 'wallet-common';
-
+import { REMOTE_ENGINE_SESSION_KEY } from './RemoteEngine';
 
 /** The host of a URL, for logs; never the path or query. */
 function hostOf(url: string): string {
@@ -283,6 +283,9 @@ export function clearWasmEngineStorage(storage: Storage = window.sessionStorage)
 	}
 	keys.forEach((key) => storage.removeItem(key));
 	storage.removeItem(PENDING_AUTHORIZATION_KEY);
+	// The remote engine's session (core_remote on siros-wallet-core), which
+	// its own close also forgets: cleared here too, should that close not run.
+	storage.removeItem(REMOTE_ENGINE_SESSION_KEY);
 }
 
 export interface ClientIdLookupOptions {

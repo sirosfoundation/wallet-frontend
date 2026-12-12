@@ -239,6 +239,7 @@ describe('OIDFlowWasmTransport: authorization-code issuance', () => {
 		await vi.advanceTimersByTimeAsync(2_001);
 		await expect(result).resolves.toMatchObject({ success: false });
 		expect(storage.getItem(PENDING_AUTHORIZATION_KEY)).toBeNull();
+		expect(storage.getItem('wmp-remote-engine-session')).toBeNull();
 		vi.useRealTimers();
 	});
 
@@ -276,6 +277,7 @@ describe('OIDFlowWasmTransport: authorization-code issuance', () => {
 		});
 		expect(wscd.signOpenid4vciProofJwt).toHaveBeenCalledWith('kid-1', 'h.p');
 		expect(storage.getItem(PENDING_AUTHORIZATION_KEY)).toBeNull();
+		expect(storage.getItem('wmp-remote-engine-session')).toBeNull();
 	});
 
 	it('leaves the format to the app when the issuer metadata cannot be read', async () => {
@@ -989,6 +991,7 @@ describe('wasmPorts', () => {
 		await kv.put('flow-1', 'state');
 		await kv.put('flow-2', 'state');
 		storage.setItem(PENDING_AUTHORIZATION_KEY, '{"flowId":"vci-1"}');
+		storage.setItem('wmp-remote-engine-session', '{"sessionId":"ses-1"}');
 		storage.setItem('unrelated', 'keep');
 
 		clearWasmEngineStorage(storage);
@@ -996,6 +999,7 @@ describe('wasmPorts', () => {
 		await expect(kv.get('flow-1')).resolves.toBeNull();
 		await expect(kv.get('flow-2')).resolves.toBeNull();
 		expect(storage.getItem(PENDING_AUTHORIZATION_KEY)).toBeNull();
+		expect(storage.getItem('wmp-remote-engine-session')).toBeNull();
 		expect(storage.getItem('unrelated')).toBe('keep');
 	});
 
