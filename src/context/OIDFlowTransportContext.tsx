@@ -9,10 +9,14 @@
  * before enabling WebSocket transport.
  */
 
-import React, { createContext, useContext, useMemo, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useMemo, useEffect, useState, useCallback, useRef } from 'react';
 import type { IOIDFlowTransport } from '@/lib/openid-flow/types/IOIDFlowTransport';
 import { nullOIDFlowTransport } from '@/lib/openid-flow/types/IOIDFlowTransport';
 import { OIDFlowWebSocketTransport } from '@/lib/openid-flow/transports/OIDFlowWebSocketTransport';
+import { OIDFlowWmpTransport } from '@/lib/openid-flow/transports/OIDFlowWmpTransport';
+import { OIDFlowWasmTransport } from '@/lib/openid-flow/transports/OIDFlowWasmTransport';
+import { createRegisteredClientIdLookup } from '@/lib/openid-flow/wasm/wasmPorts';
+import { createRemoteEngineFactory } from '@/lib/openid-flow/wasm/RemoteEngine';
 import type { SignRequestHandler, MatchRequestHandler } from '@/lib/openid-flow/transports/OIDFlowWebSocketTransport';
 import {
 	Capabilities,
@@ -20,13 +24,17 @@ import {
 } from '@/lib/services/CapabilitiesService';
 import {
 	WS_URL,
+	WMP_URL,
 	HTTP_PROXY_TRANSPORT_ALLOWED,
 	WEBSOCKET_TRANSPORT_ALLOWED,
 	DIRECT_TRANSPORT_ALLOWED,
 	TRANSPORT_PREFERENCE,
 	BACKEND_URL,
+	ENGINE_TRANSPORT,
+	WMP_ENGINE,
+	WMP_REQUEST_TIMEOUT_MS,
 } from '@/config';
-import type { OIDFlowActiveTransportType, OIDFlowTransportType } from '@/lib/openid-flow/types/OIDFlowTypes';
+import { isEngineTransport, type OIDFlowActiveTransportType, type OIDFlowTransportType } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { logger } from '@/logger';
 import { createIssuerTrustEvaluator, createVerifierTrustEvaluator } from '@/lib/services/TrustEvaluator';
 import { TrustEvaluators } from '@/lib/openid-flow';
@@ -34,6 +42,7 @@ import { useHttpClient } from '@/hooks/useHttpClient';
 import SessionContext from './SessionContext';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
+import { useWscdManagerClient } from '@/hooks/useWscdManagerClient';
 
 // Re-export sign and match types with WS prefix for clarity
 export type {
@@ -145,13 +154,17 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		//    authenticates it. Without this, a page load (e.g. the credential
 		//    offer callback) reports ready before the token resolves, and the
 		//    flow starts with no transport at all.
-		const wsPossible = WEBSOCKET_TRANSPORT_ALLOWED && wsCapabilityAvailable && !!WS_URL;
+		//    The wallet core (core_local, core_remote) does not wait for it: it
+		//    asks for a fresh token on every request it makes.
+		const wsPossible = ENGINE_TRANSPORT === 'websocket' && wsCapabilityAvailable;
 		if (wsPossible && !authTokenSettled) return false;
-		// 4. If WebSocket is expected, wait for it to connect or fail
-		const wsExpected = wsPossible && !!authToken;
-		if (wsExpected && !isConnected && !lastError) return false;
+		// 4. If the engine transport is expected, wait for it to connect or fail.
+		//    The wallet core is expected whenever the user is logged in.
+		const coreExpected = (ENGINE_TRANSPORT === 'core_local' || ENGINE_TRANSPORT === 'core_remote') && isLoggedIn;
+		const engineExpected = coreExpected || (wsPossible && !!authToken);
+		if (engineExpected && !isConnected && !lastError) return false;
 		return true;
-	}, [capabilitiesLoaded, pendingTransports, wsCapabilityAvailable, authToken, authTokenSettled, isConnected, lastError]);
+		}, [capabilitiesLoaded, pendingTransports, wsCapabilityAvailable, authToken, authTokenSettled, isConnected, lastError, isLoggedIn]);
 
 	const trustEvaluators = useMemo((): TrustEvaluators => {
 		const evaluateIssuerTrust = createIssuerTrustEvaluator({
@@ -176,6 +189,12 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 	// Fetch engine capabilities on mount
 	useEffect(() => {
+		// The wallet core in the browser has no remote engine to ask.
+		if (ENGINE_TRANSPORT === 'core_local') {
+			setCapabilitiesLoaded(true);
+			return;
+		}
+
 		let cancelled = false;
 
 		async function fetchCapabilities() {
@@ -213,11 +232,13 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 			});
 		}
 
-		// Only add websocket if config allows AND engine has capability
-		if (WEBSOCKET_TRANSPORT_ALLOWED && WS_URL && wsCapabilityAvailable) {
+		// The engine transport TRANSPORT_PREFERENCE picked (see ENGINE_TRANSPORT);
+		// websocket also needs the engine's capability.
+		if (ENGINE_TRANSPORT === 'core_local' || ENGINE_TRANSPORT === 'core_remote') {
+			available.push(ENGINE_TRANSPORT);
+		} else if (ENGINE_TRANSPORT === 'websocket' && wsCapabilityAvailable) {
 			available.push('websocket');
 		}
-
 		if (DIRECT_TRANSPORT_ALLOWED) available.push('direct');
 
 		return available;
@@ -233,8 +254,179 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		});
 	}, []);
 
+	// The wallet core in the browser (core_local): issuance and presentation: issuance and presentation
+	// run in the page. Created once per login and tenant, and torn down on
+	// logout, so no engine session, flow or key outlives the user's session.
+	// Not gated on the token lookup above: it asks for a fresh token on every
+	// request, so a token request that fails once (a 401 while the session is
+	// still being restored, on a page opened from an offer link) does not leave
+	// the wallet without a transport, and a token refresh does not rebuild it
+	// (and fail a flow in progress).
+	const wscd = useWscdManagerClient();
+	const wscdRef = useRef(wscd);
+	wscdRef.current = wscd;
+
+	// siros-wallet-core's engine server (core_remote with WMP_ENGINE
+	// siros-wallet-core) runs the same engine core on the backend: the same
+	// transport drives it, with the engine reached over WMP instead of loaded
+	// into the page.
+	useEffect(() => {
+		const remoteCore = ENGINE_TRANSPORT === 'core_remote' && WMP_ENGINE === 'siros-wallet-core' && !!WMP_URL;
+		if (ENGINE_TRANSPORT !== 'core_local' && !remoteCore) return;
+		const transportType = remoteCore ? 'core_remote' : 'core_local';
+		if (!isLoggedIn) {
+			setWsTransport(null);
+			setIsConnected(false);
+			return;
+		}
+
+		let cancelled = false;
+		const getAuthToken = async () => (await authTokens.ensureBackendToken()).raw;
+		const remote = remoteCore
+			? {
+				remoteEngine: true,
+				engineFactory: createRemoteEngineFactory({
+					rpcUrl: WMP_URL!,
+					getToken: getAuthToken,
+					onUnauthorized: () => authTokens.registerBackendTokenRejection(),
+					requestTimeoutMs: WMP_REQUEST_TIMEOUT_MS,
+				}),
+			}
+			: {};
+		const transport = new OIDFlowWasmTransport({
+			backendUrl: BACKEND_URL,
+			tenantId,
+			getAuthToken,
+			trustEvaluators: {
+				evaluateIssuerTrust: createIssuerTrustEvaluator({ httpClient, backendUrl: BACKEND_URL, getAuthToken, tenantId }),
+				evaluateVerifierTrust: createVerifierTrustEvaluator({ httpClient, backendUrl: BACKEND_URL, getAuthToken, tenantId }),
+			},
+			getWscd: () => wscdRef.current,
+			getRegisteredClientId: createRegisteredClientIdLookup({ backendUrl: BACKEND_URL, tenantId, getAuthToken }),
+			...remote,
+		});
+		setWsTransport(transport);
+		setPendingTransports(prev => new Set(prev).add(transportType));
+
+		(async () => {
+			try {
+				await transport.connect();
+				if (cancelled) return;
+				setIsConnected(true);
+				setLastError(null);
+			} catch (error) {
+				if (cancelled) return;
+				logger.error(remoteCore ? 'Wallet core on the backend failed to start:' : 'In-browser engine failed to start:', error);
+				setIsConnected(false);
+				setLastError(error instanceof Error ? error : new Error('In-browser engine failed to start'));
+			} finally {
+				if (!cancelled) {
+					setPendingTransports(prev => {
+						const next = new Set(prev);
+						next.delete(transportType);
+						return next;
+					});
+				}
+			}
+		})();
+
+		return () => {
+			cancelled = true;
+			transport.disconnect();
+			setPendingTransports(prev => {
+				const next = new Set(prev);
+				next.delete(transportType);
+				return next;
+			});
+		};
+	}, [tenantId, authTokens, httpClient, isLoggedIn]);
+
+	// The wallet core on the backend (core_remote): the flows run on its WMP
+	// bridge (HTTP+SSE at WMP_URL), in the same transport slot. It needs
+	// neither the WebSocket URL nor the WebSocket capability.
+	// Created once per login and tenant, like the in-browser engine: its client
+	// asks for a fresh token on every request and refreshes it after a 401, so
+	// a token refresh neither rebuilds the transport nor ends a flow in progress.
+	useEffect(() => {
+		if (ENGINE_TRANSPORT !== 'core_remote' || WMP_ENGINE !== 'go-wallet-backend' || !WMP_URL) return;
+		if (!isLoggedIn) {
+			setWsTransport(null);
+			setIsConnected(false);
+			return;
+		}
+
+		let cancelled = false;
+		const getAuthToken = async () => (await authTokens.ensureBackendToken()).raw;
+		// The WebSocket URL is only the base class's; its socket is never opened.
+		const wmp = new OIDFlowWmpTransport(WMP_URL, WS_URL ?? '', '', tenantId, {
+			evaluateIssuerTrust: createIssuerTrustEvaluator({ httpClient, backendUrl: BACKEND_URL, getAuthToken, tenantId }),
+			evaluateVerifierTrust: createVerifierTrustEvaluator({ httpClient, backendUrl: BACKEND_URL, getAuthToken, tenantId }),
+		}, {
+			getAuthToken,
+			onAuthRejected: () => authTokens.registerBackendTokenRejection(),
+		});
+		setWsTransport(wmp);
+		setPendingTransports(prev => new Set(prev).add('core_remote'));
+
+		const connectTimeout = setTimeout(() => {
+			if (cancelled) return;
+			cancelled = true;
+			logger.warn('WMP connection timed out');
+			wmp.disconnect();
+			setIsConnected(false);
+			setLastError(new Error('WMP connection timed out'));
+			setPendingTransports(prev => {
+				const next = new Set(prev);
+				next.delete('core_remote');
+				return next;
+			});
+		}, TRANSPORT_CONNECT_TIMEOUT);
+
+		(async () => {
+			try {
+				await wmp.connect();
+				if (cancelled) return;
+				setIsConnected(true);
+				setLastError(null);
+			} catch (error) {
+				if (cancelled) return;
+				logger.error('WMP connection failed:', error);
+				setIsConnected(false);
+				setLastError(error instanceof Error ? error : new Error('WMP connection failed'));
+			} finally {
+				if (!cancelled) {
+					clearTimeout(connectTimeout);
+					setPendingTransports(prev => {
+						const next = new Set(prev);
+						next.delete('core_remote');
+						return next;
+					});
+				}
+			}
+		})();
+
+		const unsubscribeError = wmp.onError((error) => {
+			logger.error('WMP error:', error);
+			setIsConnected(false);
+			setLastError(error);
+		});
+
+		return () => {
+			cancelled = true;
+			clearTimeout(connectTimeout);
+			unsubscribeError();
+			wmp.disconnect();
+			setPendingTransports(prev => {
+				const next = new Set(prev);
+				next.delete('core_remote');
+				return next;
+			});
+		};
+	}, [isLoggedIn, tenantId, authTokens, httpClient]);
+
 	// Create and manage WebSocket transport (only if capability is available)
 	useEffect(() => {
+		if (ENGINE_TRANSPORT !== 'websocket') return;
 		if (!capabilitiesLoaded) return;
 		if (!WEBSOCKET_TRANSPORT_ALLOWED || !wsCapabilityAvailable || !WS_URL || !authToken) {
 			setWsTransport(null);
@@ -332,7 +524,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	// Mobile WebViews can background the app during external redirects, causing
 	// WebSocket disconnects. Reconnect when page becomes visible or network returns.
 	useEffect(() => {
-		if (!wsTransport || !WEBSOCKET_TRANSPORT_ALLOWED || !authToken) return;
+		if (!wsTransport || !authToken) return;
 
 		let cancelled = false;
 
@@ -398,8 +590,11 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 			switch (pref) {
 				case 'websocket':
-					if (wsTransport && isConnected) {
-						return { transport: wsTransport, transportType: 'websocket' as const };
+				case 'core_local':
+				case 'core_remote':
+					// The engine slot holds the one transport ENGINE_TRANSPORT names.
+					if (pref === ENGINE_TRANSPORT && wsTransport && isConnected) {
+						return { transport: wsTransport, transportType: pref };
 					}
 					break;
 				case 'http_proxy':
@@ -420,7 +615,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 	// Reconnect function for WebSocket
 	const reconnect = useCallback(async () => {
-		if (wsTransport && WEBSOCKET_TRANSPORT_ALLOWED) {
+		if (wsTransport) {
 			try {
 				await wsTransport.connect();
 				setIsConnected(true);
@@ -457,7 +652,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const value = useMemo(() => ({
 		transport,
 		transportType,
-		isConnected: transportType === 'websocket' ? isConnected : transportType === 'http_proxy',
+		isConnected: isEngineTransport(transportType) ? isConnected : transportType === 'http_proxy',
 		reconnect,
 		availableTransports,
 		lastError,

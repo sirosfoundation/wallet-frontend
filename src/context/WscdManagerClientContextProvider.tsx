@@ -13,7 +13,7 @@ import SessionContext from './SessionContext';
 export const WscdManagerClientContextProvider: FC<PropsWithChildren> = ({
 	children,
 }) => {
-	const { api, keystore } = useContext(SessionContext);
+	const { api, keystore, isLoggedIn } = useContext(SessionContext);
 	const [client, setClient] = useState<WscdManagerClient | null>(null);
 
 	useEffect(() => {
@@ -36,6 +36,13 @@ export const WscdManagerClientContextProvider: FC<PropsWithChildren> = ({
 			await commit();
 		});
 	}, [client, keystore, api]);
+
+	// The client lives as long as the app; the keys it holds belong to one
+	// wallet. When the wallet closes, nothing of it may sign afterwards.
+	useEffect(() => {
+		if (!client || isLoggedIn) return;
+		void client.resetWalletSession();
+	}, [client, isLoggedIn]);
 
 	const value = useMemo(() => ({ wscdManagerClient: client }), [client]);
 

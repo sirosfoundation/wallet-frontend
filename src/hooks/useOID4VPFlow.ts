@@ -17,7 +17,7 @@ import type {
 	OID4VPSelectedCredential,
 	OID4VPVerifierInfo,
 } from '@/lib/openid-flow/types/OID4VPTypes';
-import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
+import { isEngineTransport, type OIDFlowActiveTransportType, type OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DcqlQuery } from 'dcql';
 import { getLeastUsedCredentialInstance } from '@/lib/services/CredentialBatchHelper';
 import { applySelectiveDisclosure } from '@/lib/verifiable-credentials';
@@ -181,7 +181,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		}
 		noMatchPendingRef.current = false;
 
-		if (transportType !== 'websocket' || !transport?.reportNoMatchingCredentials) {
+		if (!isEngineTransport(transportType) || !transport?.reportNoMatchingCredentials) {
 			return undefined;
 		}
 
@@ -209,7 +209,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 
 		try {
 			// WebSocket transport: delegate to backend
-			if (transportType === 'websocket' && transport) {
+			if (isEngineTransport(transportType) && transport) {
 				const unsubscribeProgress = onProgress
 					? transport.onProgress(onProgress)
 					: () => {};
@@ -393,7 +393,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 
 		try {
 			// WebSocket transport: continue flow on backend
-			if (transportType === 'websocket' && transport) {
+			if (isEngineTransport(transportType) && transport) {
 				const unsubscribeProgress = onProgress
 					? transport.onProgress(onProgress)
 					: () => {};
@@ -460,6 +460,35 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	): Promise<OID4VPFlowResult> => {
 		setIsLoading(true);
 		try {
+			// The in-browser engine checks the request, asks about trust and
+			// builds the response; the wallet still matches and selects.
+			const engine = isEngineTransport(transportType) ? dcApiEngine(transport) : null;
+			if (engine) {
+				const result = await engine.startDCAPIPresentation({
+					request: request.engineParams(),
+					origin: verifiedOrigin,
+				});
+				if (!result.success) {
+					throw new OIDFlowError({
+						code: result.error?.code ?? 'FLOW_ERROR',
+						message: result.error?.message ?? 'The presentation request was refused',
+						...(result.error?.details ? { details: result.error.details } : {}),
+					});
+				}
+				const dcqlQuery = result.dcqlQuery as DcqlQuery;
+				const credentials = (await waitForCredentials())
+					.filter(vc => selectedCredentialIDs.length === 0 || selectedCredentialIDs.includes(String(vc.batchId)));
+				const matchResult = matchCredentials(credentials, dcqlQuery);
+				if (matchResult.matches.length === 0) {
+					// Ends the engine's flow; the page answers the channel itself.
+					await engine.reportNoMatchingCredentials();
+					throw noMatchError(matchResult);
+				}
+				return {
+					...result,
+					conformantCredentials: buildConformantCredentialsMap(matchResult.matches, dcqlQuery),
+				};
+			}
 			const clientIdForTrust = request.clientId ?? verifiedOrigin;
 			const clientIdScheme = parseClientIdScheme(clientIdForTrust);
 
@@ -530,7 +559,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [waitForCredentials, reportError, transportContext?.trustEvaluators]);
+	}, [waitForCredentials, reportError, transportContext?.trustEvaluators, transportType, transport]);
 
 	/**
 	 * Send DC API response - sign, record history, send via session
@@ -545,6 +574,27 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		try {
 			// DC API audience format per OpenID4VP spec
 			const audience = `origin:${session.verifiedOrigin}`;
+			// The in-browser engine signs through the same handler and builds the
+			// response (encrypted for dc_api.jwt); the wallet returns it.
+			const engine = isEngineTransport(transportType) ? dcApiEngine(transport) : null;
+			if (engine) {
+				const result = await engine.startOID4VPFlow({ selectedCredentials });
+				if (result.success && keystore) {
+					await recordPresentationHistory(keystore, api, selectedCredentials, audience);
+				}
+				if (result.dcApiResponse) {
+					session.sendEngineResponse(result.dcApiResponse);
+				} else if (!result.success) {
+					session.sendErrorAndClose('access_denied');
+				}
+				if (!result.success) {
+					throw new OIDFlowError({
+						code: result.error?.code ?? 'RESPONSE_ERROR',
+						message: result.error?.message ?? 'The presentation failed',
+					});
+				}
+				return { success: true };
+			}
 
 			const signResponse = await signPresentation({
 				audience,
@@ -582,7 +632,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [signPresentation, keystore, api, reportError]);
+		}, [signPresentation, keystore, api, reportError, transportType, transport]);
 
 	return {
 		handleAuthorizationRequest,
@@ -598,6 +648,19 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 }
 
 export default useOID4VPFlow;
+
+/** The in-browser engine's transport, which also runs DC API presentations. */
+interface DCAPIEngineTransport {
+	startDCAPIPresentation(params: { request: Record<string, unknown>; origin: string }): Promise<OID4VPFlowResult>;
+	startOID4VPFlow(params: { selectedCredentials: OID4VPSelectedCredential[] }): Promise<OID4VPFlowResult>;
+	reportNoMatchingCredentials(): Promise<OID4VPFlowResult | null>;
+}
+
+function dcApiEngine(transport: unknown): DCAPIEngineTransport | null {
+	return transport && typeof (transport as Partial<DCAPIEngineTransport>).startDCAPIPresentation === 'function'
+		? transport as DCAPIEngineTransport
+		: null;
+}
 
 function noMatchError({ code, no_match_reason, missing_types }: CredentialsMatchedResult): OIDFlowError {
 	return new OIDFlowError({

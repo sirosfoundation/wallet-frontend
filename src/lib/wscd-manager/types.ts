@@ -125,6 +125,18 @@ export interface IWscdSignOperations {
 	 * Generate a device response for mDoc with proximity-based authentication.
 	 */
 	generateDeviceResponseWithProximity(request: GenerateDeviceResponseWithProximityRequest): Promise<Uint8Array>;
+	/**
+	 * Signs an OpenID4VCI key proof (a JWT of type openid4vci-proof+jwt) that
+	 * was assembled elsewhere, e.g. by the in-browser engine, with the key
+	 * identified by its canonical thumbprint (kid). `signingInput` is the JWS
+	 * signing input, base64url(header) "." base64url(payload).
+	 *
+	 * Only a key proof is signed: ES256, typ openid4vci-proof+jwt, an audience
+	 * and an issue time, and the header's jwk must be the public half of the
+	 * signing key. Anything else is refused, so this cannot be used to sign
+	 * arbitrary data with a wallet key. Returns the raw JOSE signature (r || s).
+	 */
+	signOpenid4vciProofJwt(kid: string, signingInput: string): Promise<Uint8Array>;
 }
 
 /**
@@ -208,7 +220,8 @@ export type SignSdJwtPresentationRequest = {
 	verifiableCredential: string,
 	transactionDataResponseParams?: {
 		transaction_data_hashes: string[],
-		transaction_data_hashes_alg: string[]
+		/** A string per OID4VP 1.0; omitted for the sha-256 default. */
+		transaction_data_hashes_alg?: string | string[]
 	}
 };
 
@@ -221,7 +234,8 @@ export type SignVcdm2PresentationRequest = {
 	verifiableCredentials: unknown[],
 	transactionDataResponseParams?: {
 		transaction_data_hashes: string[],
-		transaction_data_hashes_alg: string[]
+		/** A string per OID4VP 1.0; omitted for the sha-256 default. */
+		transaction_data_hashes_alg?: string | string[]
 	}
 };
 

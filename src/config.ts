@@ -165,33 +165,139 @@ export const WIA_ENABLED: boolean = config.wia_enabled === 'true';
 // ===== Transport Configuration =====
 
 /**
- * Transport allow-list
- * Controls which transports are permitted
- * Default: websocket enabled for backwards compatibility
- * 'direct' disabled by default (requires ecosystem CORS support)
+ * The transports a deployment can allow:
+ * - websocket:   the remote engine over its WebSocket wire
+ * - core_local:  the wallet core (siros-wallet-core) in the browser; issuers
+ *                and verifiers are fetched straight from the page, so ones
+ *                without CORS headers cannot be reached
+ * - core_remote: the wallet core on the backend, over WMP (HTTP+SSE) at WMP_URL
+ * - direct:      not yet implemented
  */
-export const ALLOWED_TRANSPORTS: OIDFlowTransportType[] =
-	(config.allowed_transports || 'websocket')
+const KNOWN_TRANSPORTS: OIDFlowTransportType[] = ['websocket', 'core_local', 'core_remote', 'direct'];
+
+function transportList(value: string): OIDFlowTransportType[] {
+	return value
 		.split(',')
 		.map((t: string) => t.trim())
-		.filter((t: string) => ['websocket', 'direct'].includes(t)) as OIDFlowTransportType[];
+		.filter((t: string): t is OIDFlowTransportType => (KNOWN_TRANSPORTS as string[]).includes(t));
+}
+
+/**
+ * Transport allow-list
+ * Controls which transports are permitted
+ * Default: websocket enabled for backwards compatibility; core_local and
+ * core_remote are opt-in
+ * 'direct' disabled by default (requires ecosystem CORS support)
+ */
+export const ALLOWED_TRANSPORTS: OIDFlowTransportType[] = transportList(config.allowed_transports || 'websocket');
 
 /**
  * Transport preference order (first available wins)
- * Default prefers WebSocket over HTTP proxy over Direct
+ * Default prefers WebSocket over Direct
  */
-export const TRANSPORT_PREFERENCE: OIDFlowTransportType[] =
-	(config.transport_preference || 'websocket,direct')
-		.split(',')
-		.map((t: string) => t.trim())
-		.filter((t: string) => ['websocket', 'direct'].includes(t)) as OIDFlowTransportType[];
+export const TRANSPORT_PREFERENCE: OIDFlowTransportType[] = transportList(config.transport_preference || 'websocket,direct');
 
+/**
+ * The WMP endpoint of the core_remote transport (the engine's WMP bridge).
+ * Defaults to the engine's rpc endpoint: ENGINE_URL + /api/v2/wallet/rpc.
+ */
+export const WMP_URL = config.wmp_url || (ENGINE_URL
+	? (() => {
+		try {
+			const url = new URL('/api/v2/wallet/rpc', ENGINE_URL);
+			if (url.protocol === 'ws:') url.protocol = 'http:';
+			if (url.protocol === 'wss:') url.protocol = 'https:';
+			return url.toString();
+		} catch {
+			return undefined;
+		}
+	})()
+	: undefined);
 /** Derived convenience checks */
 
 export const HTTP_PROXY_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('http_proxy');
 export const WEBSOCKET_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('websocket');
 export const DIRECT_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('direct');
+export const CORE_LOCAL_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('core_local');
+export const CORE_REMOTE_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('core_remote');
+
+export type EngineTransportType = 'core_local' | 'core_remote' | 'websocket';
+
+/**
+ * The engine the flows run on: the first of core_local, core_remote and
+ * websocket in the preference order that is allowed and has its endpoint, or
+ * null when none is.
+ */
+export function pickEngineTransport(
+	preference: OIDFlowTransportType[],
+	allowed: OIDFlowTransportType[],
+	endpoints: { wmpUrl?: string; wsUrl?: string },
+): EngineTransportType | null {
+	const usable = (t: OIDFlowTransportType): t is EngineTransportType =>
+		allowed.includes(t) && (
+			t === 'core_local'
+			|| (t === 'core_remote' && !!endpoints.wmpUrl)
+			|| (t === 'websocket' && !!endpoints.wsUrl)
+		);
+	return preference.find(usable) ?? null;
+}
+
+/**
+ * The engine behind WMP_URL, for core_remote:
+ * - go-wallet-backend (default): go-wallet-backend's engine, at its WMP
+ *   endpoint (ENGINE_URL + /api/v2/wallet/rpc)
+ * - siros-wallet-core: siros-wallet-core's engine server, at its /wmp
+ *   endpoint; the page answers its asks (keys, signatures, consent) as it
+ *   answers the in-browser engine's
+ */
+export type WmpEngine = 'go-wallet-backend' | 'siros-wallet-core';
+export const WMP_ENGINE: WmpEngine = config.wmp_engine?.trim() === 'siros-wallet-core' ? 'siros-wallet-core' : 'go-wallet-backend';
+
+/** The engine transport this deployment runs; only this one is started. */
+export const ENGINE_TRANSPORT = pickEngineTransport(TRANSPORT_PREFERENCE, ALLOWED_TRANSPORTS, { wmpUrl: WMP_URL, wsUrl: WS_URL });
 export const BRANDING = {
 	LOGO_LIGHT: config.branding?.logo_light || '/logo_light.svg',
 	LOGO_DARK: config.branding?.logo_dark || '/logo_dark.svg',
 }
+
+
+/**
+ * A whole number of seconds from the runtime config, in milliseconds; or
+ * undefined when unset, not a number, or not positive (the caller's default
+ * then applies).
+ */
+export function secondsSettingToMs(value: string | undefined): number | undefined {
+	if (!value || !/^\d+$/.test(value.trim())) return undefined;
+	const seconds = parseInt(value, 10);
+	return seconds > 0 ? seconds * 1000 : undefined;
+}
+
+/**
+ * Timing settings of the engine transports (in-browser and WMP). Unset, each
+ * transport keeps its own default.
+ * - ENGINE_STEP_TIMEOUT_IN_SECONDS: how long one step of a flow may take
+ *   (waiting for the PIN, the user's consent, or a slow issuer or verifier).
+ *   Defaults: 180 (in-browser engine), 120 (WMP).
+ * - ENGINE_PENDING_FLOW_MAX_AGE_IN_SECONDS: how long an issuance waiting on the
+ *   issuer's login can still be resumed after the redirect. Default: 3600.
+ * - OPENID4VCI_DEFERRED_MAX_WAIT_IN_SECONDS: the longest the wallet waits for a
+ *   deferred credential. Default: 900.
+ * - ENGINE_AUTHORIZATION_ANNOUNCE_TIMEOUT_IN_SECONDS (in-browser engine): when
+ *   the engine asks the page to open the issuer's login, how long the page
+ *   waits for the engine's authorization_required notification, which the
+ *   engine sends asynchronously and may deliver just after the ask. An
+ *   in-page delay, normally milliseconds. Default: 2.
+ * - ENGINE_NO_MATCH_TIMEOUT_IN_SECONDS: when the wallet holds no credential
+ *   matching a presentation request and declines it, how long the page waits
+ *   for the engine to end the flow before giving up on it. Default: 10.
+ * - WMP_REQUEST_TIMEOUT_IN_SECONDS (WMP): how long one request to the WMP
+ *   endpoint may take before the wallet gives up on it. The flow's own steps
+ *   arrive on the event stream, so a request only waits for its
+ *   acknowledgement. Default: 30.
+ */
+export const ENGINE_STEP_TIMEOUT_MS = secondsSettingToMs(config.engine_step_timeout_in_seconds);
+export const ENGINE_PENDING_FLOW_MAX_AGE_MS = secondsSettingToMs(config.engine_pending_flow_max_age_in_seconds);
+export const OPENID4VCI_DEFERRED_MAX_WAIT_MS = secondsSettingToMs(config.openid4vci_deferred_max_wait_in_seconds);
+export const ENGINE_AUTHORIZATION_ANNOUNCE_TIMEOUT_MS = secondsSettingToMs(config.engine_authorization_announce_timeout_in_seconds);
+export const ENGINE_NO_MATCH_TIMEOUT_MS = secondsSettingToMs(config.engine_no_match_timeout_in_seconds);
+export const WMP_REQUEST_TIMEOUT_MS = secondsSettingToMs(config.wmp_request_timeout_in_seconds);

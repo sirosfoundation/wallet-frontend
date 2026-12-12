@@ -48,6 +48,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@/lib/tenant', () => ({ getTenantFromUrlPath: () => 'default' }));
 vi.mock('@/lib/utils/ohttpHelpers', () => ({ fetchKeyConfig: vi.fn() }));
 vi.mock('@/config', () => ({ OHTTP_KEY_CONFIG: '' }));
+vi.mock('@/lib/openid-flow/wasm/wasmPorts', () => ({ clearWasmEngineStorage: vi.fn() }));
 vi.mock('../logger', () => ({ logger: { debug: vi.fn() } }));
 vi.mock('@/components/Popups/SessionRecoveryPopup', () => ({
 	SessionRecoveryPopup: () => null,
