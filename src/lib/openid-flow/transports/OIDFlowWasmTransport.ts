@@ -114,15 +114,16 @@ import {
 	transactionDataForQuery,
 } from '../utils/transactionData';
 
+/** How long one step (start to redirect, or resume to credential) may take. */
 const STEP_TIMEOUT_MS = ENGINE_STEP_TIMEOUT_MS ?? 3 * 60_000;
+/** A pending authorization older than this is not resumed. */
 const PENDING_MAX_AGE_MS = ENGINE_PENDING_FLOW_MAX_AGE_MS ?? 60 * 60 * 1000;
+/** The longest the wait for a deferred credential may grow to. */
 const DEFERRED_MAX_WAIT_MS = OPENID4VCI_DEFERRED_MAX_WAIT_MS ?? 15 * 60_000;
 
-/** How long one step (start to redirect, or resume to credential) may take. */
 // The flow id across the redirect (same tab, so sessionStorage). Defined with
 // the storage ports, so logout can clear it without loading this module.
 export { PENDING_AUTHORIZATION_KEY };
-
 
 /**
  * The error code of a flow that failed because the browser could not reach an
@@ -133,7 +134,6 @@ export const UNREACHABLE_FROM_BROWSER = 'UNREACHABLE_FROM_BROWSER';
 
 /** The engine's authorization stash in its kv (engine-core oid4vci stash_key). */
 const ENGINE_STASH_KEY = (flowId: string) => `oid4vci:auth-code:${flowId}`;
-/** A pending authorization older than this is not resumed. */
 /** How long reportNoMatchingCredentials waits for the engine to end the flow (ENGINE_NO_MATCH_TIMEOUT_IN_SECONDS). */
 const NO_MATCH_TIMEOUT_MS = ENGINE_NO_MATCH_TIMEOUT_MS ?? 10_000;
 /**
@@ -142,8 +142,6 @@ const NO_MATCH_TIMEOUT_MS = ENGINE_NO_MATCH_TIMEOUT_MS ?? 10_000;
  * ENGINE_AUTHORIZATION_ANNOUNCE_TIMEOUT_IN_SECONDS).
  */
 const AUTHORIZATION_ANNOUNCE_TIMEOUT_MS = ENGINE_AUTHORIZATION_ANNOUNCE_TIMEOUT_MS ?? 2_000;
-
-/** The longest the wait for a deferred credential may grow to. */
 
 export interface OIDFlowWasmTransportOptions {
 	backendUrl: string;
