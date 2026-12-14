@@ -22,6 +22,7 @@ export class OpenIdReissuer {
 	#timer?: ReturnType<typeof setTimeout>;
 	#failed: Set<number> = new Set();
 	#canRun = false;
+	#online = true;
 	#running = false;
 	#disposed = false;
 
@@ -38,6 +39,11 @@ export class OpenIdReissuer {
 
 	setCanRun(canRun: boolean): void {
 		this.#canRun = canRun;
+		this.#update();
+	}
+
+	setOnline(online: boolean): void {
+		this.#online = online;
 		this.#update();
 	}
 
@@ -98,6 +104,11 @@ export class OpenIdReissuer {
 					continue;
 				}
 
+				if (!this.#online) {
+					notices.set(credential.batchId, ReissueNotice.OFFLINE);
+					continue;
+				}
+
 				queue.push(credential.batchId);
 			}
 		}
@@ -122,6 +133,7 @@ export class OpenIdReissuer {
 			queue,
 			notices: Object.fromEntries(notices),
 			canRun: this.#canRun,
+			online: this.#online,
 			running: this.#running,
 			nextUpdateInSeconds:
 				delay === undefined ? undefined : Math.round(delay / 1000),

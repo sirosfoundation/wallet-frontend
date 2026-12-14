@@ -484,6 +484,12 @@
 				"short": "Não foi possível atualizar automaticamente.",
 				"title": "Atualize esta credencial"
 			},
+			"reissueOffline": {
+				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira precisa de uma ligação à internet para a atualizar. Ligue-se à internet para continuar a utilizá-la.",
+				"label": "Ligue-se para atualizar",
+				"short": "Ligue-se à internet para a atualizar.",
+				"title": "Ligue-se à internet"
+			},
 			"reissueSoon": {
 				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira não consegue atualizá-la sozinha. Atualize-a para continuar a utilizá-la.",
 				"label": "Atualize em breve",

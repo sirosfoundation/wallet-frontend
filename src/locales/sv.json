@@ -484,6 +484,12 @@
 				"short": "Kunde inte förnyas automatiskt.",
 				"title": "Förnya intyget"
 			},
+			"reissueOffline": {
+				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken behöver en internetanslutning för att förnya det. Anslut till internet för att kunna fortsätta använda det.",
+				"label": "Anslut för att förnya",
+				"short": "Anslut till internet för att förnya det.",
+				"title": "Anslut till internet"
+			},
 			"reissueSoon": {
 				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken kan inte förnya det på egen hand. Förnya det för att kunna fortsätta använda det.",
 				"label": "Förnya snart",

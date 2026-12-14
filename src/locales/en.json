@@ -484,6 +484,12 @@
 				"short": "Couldn't refresh automatically.",
 				"title": "Refresh this credential"
 			},
+			"reissueOffline": {
+				"description": "This credential is running low or expiring soon, and the wallet needs an internet connection to refresh it. Connect to the internet to keep using it.",
+				"label": "Connect to refresh",
+				"short": "Connect to the internet to refresh it.",
+				"title": "Connect to the internet"
+			},
 			"reissueSoon": {
 				"description": "This credential is running low or expiring soon, and the wallet can't refresh it on its own. Refresh it to keep using it.",
 				"label": "Refresh soon",

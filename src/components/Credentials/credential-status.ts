@@ -86,6 +86,15 @@ export const CREDENTIAL_STATUSES = {
 		titleKey: 'pageCredentials.status.reissueSoon.title',
 		descriptionKey: 'pageCredentials.status.reissueSoon.description',
 		isReissuable: true,
+	},
+	reissueOffline: {
+		...THEME_WARN,
+		severity: 'low',
+		labelKey: 'pageCredentials.status.reissueOffline.label',
+		shortKey: 'pageCredentials.status.reissueOffline.short',
+		titleKey: 'pageCredentials.status.reissueOffline.title',
+		descriptionKey: 'pageCredentials.status.reissueOffline.description',
+		isReissuable: false,
 	}
 } satisfies Record<string, CredentialStatus>;
 
@@ -113,6 +122,9 @@ export function getCredentialStatuses(
 			case ReissueNotice.HARDWARE_BOUND:
 			case ReissueNotice.NO_REFRESH_TOKEN:
 				statuses.push(CREDENTIAL_STATUSES.reissueSoon);
+				break;
+			case ReissueNotice.OFFLINE:
+				statuses.push(CREDENTIAL_STATUSES.reissueOffline);
 				break;
 		}
 	}

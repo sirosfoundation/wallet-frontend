@@ -484,6 +484,12 @@
 				"short": "Automaattinen päivitys epäonnistui.",
 				"title": "Päivitä tämä todistus"
 			},
+			"reissueOffline": {
+				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, ja lompakko tarvitsee internetyhteyden päivittääkseen sen. Yhdistä internetiin, jotta voit jatkaa sen käyttöä.",
+				"label": "Yhdistä päivittääksesi",
+				"short": "Yhdistä internetiin päivittääksesi sen.",
+				"title": "Yhdistä internetiin"
+			},
 			"reissueSoon": {
 				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, eikä lompakko voi päivittää sitä itse. Päivitä se, jotta voit jatkaa sen käyttöä.",
 				"label": "Päivitä pian",
