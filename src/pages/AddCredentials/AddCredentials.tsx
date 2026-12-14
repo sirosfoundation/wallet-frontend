@@ -204,7 +204,7 @@ const AddCredentials = () => {
 			{window.nativeWrapper ? (
 				<MobileAddCredentials
 					isScanAvailable={isScanAvailable}
-					onScanQr={() => {}}
+					onScanQr={() => void navigate(buildPath('add/scan-qr'))}
 					onScanPhotoId={() => {}}
 				/>
 			) : (

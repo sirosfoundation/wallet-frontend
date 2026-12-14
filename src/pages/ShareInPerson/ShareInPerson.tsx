@@ -1,19 +1,23 @@
 import React from 'react';
+import { useTenant } from '@/context/TenantContext';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { QrCode, SmartphoneNfc } from 'lucide-react';
 import { ScanQrIcon } from '@/components/Shared/CustomIcons';
-import { logger } from '@/logger';
 import { H1 } from '@/components/Shared/Heading';
 import OptionCard from '@/components/Shared/OptionCard';
+import { logger } from '@/logger';
 
 type ShareMethod = 'tap' | 'showQr' | 'scanQr';
 
 const ShareInPerson = () => {
 	const { t } = useTranslation();
+	const { buildPath } = useTenant();
+	const navigate = useNavigate();
 
-	const handleTap = () => logger.debug('[ShareInPerson] tap selected');
-	const handleShowQr = () => logger.debug('[ShareInPerson] show QR selected');
-	const handleScanQr = () => logger.debug('[ShareInPerson] scan QR selected');
+	const handleTap = () => void navigate(buildPath('share/in-person/tap'));
+	const handleShowQr = () => logger.debug('[ShareInPerson] Show QR clicked');
+	const handleScanQr = () => void navigate(buildPath('add/scan-qr'));
 
 	const options: Array<{ key: ShareMethod; icon: React.ComponentType<{ size?: number; className?: string }>; onClick: () => void }> = [
 		{ key: 'tap', icon: SmartphoneNfc, onClick: handleTap },

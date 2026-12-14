@@ -14,7 +14,8 @@ const Layout = ({ children }) => {
 	const location = useLocation();
 	const { buildPath } = useTenant();
 	const isHome = location.pathname === buildPath();
-	const isScanQr = location.pathname === buildPath('add/scan-qr');
+	const pagesWithBackButton = ['add/scan-qr', 'share/in-person/tap'];
+	const hideBottomNav = pagesWithBackButton.some((path) => location.pathname === buildPath(path));
 
 	if (window.nativeWrapper) {
 		return (
@@ -24,7 +25,7 @@ const Layout = ({ children }) => {
 				<main className={`${isOpen ? "hidden" : "flex"} flex-col grow pb-20 ${isHome ? '' : 'pt-4'}`}>
 					{children}
 				</main>
-				{!isScanQr && <NativeBottomNav menuOpen={isOpen} onMenuClick={toggleSidebar} />}
+				{!hideBottomNav && <NativeBottomNav menuOpen={isOpen} onMenuClick={toggleSidebar} />}
 			</div>
 		);
 	}
