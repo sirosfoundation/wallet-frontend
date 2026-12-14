@@ -192,6 +192,10 @@ export class OpenIdReissuer {
 		if (ran) this.#update();
 	}
 
+	/**
+	 * @todo stop retrying on invalid_grant once the backend passes it through
+	 * instead of TOKEN_ERROR, a dead refresh token is retried every hour.
+	 */
 	#markFailed(batchId: number): void {
 		const attempts = (this.#failures.get(batchId)?.attempts ?? 0) + 1;
 		const delay = Math.min(
