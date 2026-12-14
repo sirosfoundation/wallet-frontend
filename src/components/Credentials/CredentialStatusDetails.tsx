@@ -47,7 +47,7 @@ export const CredentialStatusDetails: FC<CredentialStatusDetailsProps> = ({
 					<p>{t(descriptionKey)}</p>
 					{isReissuable && (
 						<div className="mt-2">
-							<Button variant="outline" onClick={handleReissue}>Reissue</Button>
+							<Button variant="outline" onClick={handleReissue}>{t('pageCredentials.refresh')}</Button>
 						</div>
 					)}
 				</section>

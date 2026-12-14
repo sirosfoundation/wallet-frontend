@@ -452,6 +452,7 @@
 			"expired": "Esta credencial expirou"
 		},
 		"presentationsTitle": "Apresentações",
+		"refresh": "Atualizar",
 		"slideButtonAriaLabelDisable": "Sem credencial {{direction}}",
 		"slideButtonAriaLabelEnable": "Ir para credencial {{direction}}",
 		"slideButtonTitleDisable": "Sem credencial {{direction}} disponível",
@@ -476,6 +477,18 @@
 				"label": "Revogada",
 				"short": "Revogada pelo emissor.",
 				"title": "Credencial revogada"
+			},
+			"reissueFailed": {
+				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira não conseguiu atualizá-la automaticamente. Atualize-a para continuar a utilizá-la.",
+				"label": "Atualização necessária",
+				"short": "Não foi possível atualizar automaticamente.",
+				"title": "Atualize esta credencial"
+			},
+			"reissueSoon": {
+				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira não consegue atualizá-la sozinha. Atualize-a para continuar a utilizá-la.",
+				"label": "Atualize em breve",
+				"short": "A esgotar-se ou expira em breve.",
+				"title": "Atualize esta credencial em breve"
 			},
 			"suspended": {
 				"description": "O emissor suspendeu temporariamente esta credencial. Não pode ser utilizada por agora, mas poderá voltar a estar disponível. Contacte o emissor para mais informações.",

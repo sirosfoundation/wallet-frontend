@@ -452,6 +452,7 @@
 			"expired": "Tämä todistus on vanhentunut"
 		},
 		"presentationsTitle": "Esitykset",
+		"refresh": "Päivitä",
 		"slideButtonAriaLabelDisable": "Ei {{direction}} todistusta",
 		"slideButtonAriaLabelEnable": "Siirry {{direction}} todistukseen",
 		"slideButtonTitleDisable": "Ei {{direction}} todistusta saatavilla",
@@ -476,6 +477,18 @@
 				"label": "Peruutettu",
 				"short": "Myöntäjä on peruuttanut.",
 				"title": "Todistus peruutettu"
+			},
+			"reissueFailed": {
+				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, eikä lompakko pystynyt päivittämään sitä automaattisesti. Päivitä se, jotta voit jatkaa sen käyttöä.",
+				"label": "Päivitys tarvitaan",
+				"short": "Automaattinen päivitys epäonnistui.",
+				"title": "Päivitä tämä todistus"
+			},
+			"reissueSoon": {
+				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, eikä lompakko voi päivittää sitä itse. Päivitä se, jotta voit jatkaa sen käyttöä.",
+				"label": "Päivitä pian",
+				"short": "Loppumassa tai vanhenee pian.",
+				"title": "Päivitä tämä todistus pian"
 			},
 			"suspended": {
 				"description": "Myöntäjä on keskeyttänyt tämän todistuksen väliaikaisesti. Sitä ei voi käyttää juuri nyt, mutta se voi tulla taas käyttöön. Ota yhteyttä myöntäjään saadaksesi lisätietoja.",

@@ -72,19 +72,19 @@ export const CREDENTIAL_STATUSES = {
 	reissueFailed: {
 		...THEME_WARN,
 		severity: 'low',
-		labelKey: 'Reissue soon',
-		shortKey: 'Keep your credential usable',
-		titleKey: 'Action needed to keep using this credential',
-		descriptionKey: 'This credential is running low or expiring soon, and the wallet couldn\'t reissue it automatically. Reissue it by pressing the button below.',
+		labelKey: 'pageCredentials.status.reissueFailed.label',
+		shortKey: 'pageCredentials.status.reissueFailed.short',
+		titleKey: 'pageCredentials.status.reissueFailed.title',
+		descriptionKey: 'pageCredentials.status.reissueFailed.description',
 		isReissuable: true,
 	},
 	reissueSoon: {
 		...THEME_WARN,
 		severity: 'low',
-		labelKey: 'Reissue soon',
-		shortKey: 'Keep your credential usable',
-		titleKey: 'Action needed to keep using this credential',
-		descriptionKey: 'This credential is running low or expiring soon. Reissue it by pressing the button below.',
+		labelKey: 'pageCredentials.status.reissueSoon.label',
+		shortKey: 'pageCredentials.status.reissueSoon.short',
+		titleKey: 'pageCredentials.status.reissueSoon.title',
+		descriptionKey: 'pageCredentials.status.reissueSoon.description',
 		isReissuable: true,
 	}
 } satisfies Record<string, CredentialStatus>;

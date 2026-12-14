@@ -452,6 +452,7 @@
 			"expired": "Detta intyg har gått ut"
 		},
 		"presentationsTitle": "Presentationer",
+		"refresh": "Förnya",
 		"slideButtonAriaLabelDisable": "Inget {{direction}} intyg",
 		"slideButtonAriaLabelEnable": "Gå till {{direction}} intyg",
 		"slideButtonTitleDisable": "Inget {{direction}} intyg tillgängligt",
@@ -476,6 +477,18 @@
 				"label": "Återkallat",
 				"short": "Återkallat av utfärdaren.",
 				"title": "Intyget har återkallats"
+			},
+			"reissueFailed": {
+				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken kunde inte förnya det automatiskt. Förnya det för att kunna fortsätta använda det.",
+				"label": "Behöver förnyas",
+				"short": "Kunde inte förnyas automatiskt.",
+				"title": "Förnya intyget"
+			},
+			"reissueSoon": {
+				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken kan inte förnya det på egen hand. Förnya det för att kunna fortsätta använda det.",
+				"label": "Förnya snart",
+				"short": "Tar snart slut eller går snart ut.",
+				"title": "Förnya intyget snart"
 			},
 			"suspended": {
 				"description": "Utfärdaren har tillfälligt spärrat detta intyg. Det kan inte användas just nu, men det kan bli användbart igen. Kontakta utfärdaren för mer information.",

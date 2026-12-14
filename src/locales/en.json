@@ -452,6 +452,7 @@
 			"expired": "This Credential has been expired"
 		},
 		"presentationsTitle": "Presentations",
+		"refresh": "Refresh",
 		"slideButtonAriaLabelDisable": "No {{direction}} credential",
 		"slideButtonAriaLabelEnable": "Go to {{direction}} credential",
 		"slideButtonTitleDisable": "No {{direction}} credential available",
@@ -476,6 +477,18 @@
 				"label": "Revoked",
 				"short": "Revoked by the issuer.",
 				"title": "Credential revoked"
+			},
+			"reissueFailed": {
+				"description": "This credential is running low or expiring soon, and the wallet couldn't refresh it automatically. Refresh it to keep using it.",
+				"label": "Refresh needed",
+				"short": "Couldn't refresh automatically.",
+				"title": "Refresh this credential"
+			},
+			"reissueSoon": {
+				"description": "This credential is running low or expiring soon, and the wallet can't refresh it on its own. Refresh it to keep using it.",
+				"label": "Refresh soon",
+				"short": "Running low or expiring soon.",
+				"title": "Refresh this credential soon"
 			},
 			"suspended": {
 				"description": "The issuer has temporarily suspended this credential. It can't be used for now, but it may become usable again. Contact the issuer for more information.",
