@@ -450,6 +450,7 @@
 			"format": "Format",
 			"instances": "Instances",
 			"instancesCount": "{{total}} ({{signed}} signed)",
+			"title": "Debug",
 			"usableInstances": "Usable instances"
 		},
 		"delete": "Delete Credential",

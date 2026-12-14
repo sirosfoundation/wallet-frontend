@@ -450,6 +450,7 @@
 			"format": "Formato",
 			"instances": "Instâncias",
 			"instancesCount": "{{total}} ({{signed}} assinadas)",
+			"title": "Depuração",
 			"usableInstances": "Instâncias utilizáveis"
 		},
 		"delete": "Eliminar credencial",

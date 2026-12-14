@@ -450,6 +450,7 @@
 			"format": "Μορφή",
 			"instances": "Στιγμιότυπα",
 			"instancesCount": "{{total}} ({{signed}} υπογεγραμμένα)",
+			"title": "Αποσφαλμάτωση",
 			"usableInstances": "Διαθέσιμα στιγμιότυπα"
 		},
 		"delete": "Διαγραφή Πιστοποιητικού",

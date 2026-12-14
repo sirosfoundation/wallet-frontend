@@ -450,6 +450,7 @@
 			"format": "Muoto",
 			"instances": "Instanssit",
 			"instancesCount": "{{total}} ({{signed}} allekirjoitettu)",
+			"title": "Vianetsintä",
 			"usableInstances": "Käytettävät instanssit"
 		},
 		"delete": "Poista todistus",

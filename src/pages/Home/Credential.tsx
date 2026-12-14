@@ -186,7 +186,7 @@ const Credential = () => {
 			),
 		},
 		...(LOG_LEVEL === 'debug' && vcEntity
-			? [{ label: 'Debug', component: <CredentialDebugInfo vcEntity={vcEntity} /> }]
+			? [{ label: t('pageCredentials.debug.title'), component: <CredentialDebugInfo vcEntity={vcEntity} /> }]
 			: []),
 	];
 
@@ -223,6 +223,18 @@ const Credential = () => {
 						>
 							{t('pageCredentials.presentationsTitle')}
 						</Button>
+						{LOG_LEVEL === 'debug' && (
+							<Button
+								id="navigate-credential-debug"
+								variant="primary"
+								onClick={() =>
+									navigate(buildPath(`credential/${batchId}/debug`))
+								}
+								additionalClassName="w-full my-2"
+							>
+								{t('pageCredentials.debug.title')}
+							</Button>
+						)}
 					</>
 				)}
 			</div>

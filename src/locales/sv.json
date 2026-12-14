@@ -450,6 +450,7 @@
 			"format": "Format",
 			"instances": "Instanser",
 			"instancesCount": "{{total}} ({{signed}} signerade)",
+			"title": "Felsökning",
 			"usableInstances": "Användbara instanser"
 		},
 		"delete": "Ta bort intyg",

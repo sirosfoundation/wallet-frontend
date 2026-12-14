@@ -42,6 +42,7 @@ const SPA_ROUTE_ALLOWLIST = [
 	/^\/cb(\/.*)?$/,                     // Callback routes
 	/^\/credential\/[^/]+$/,             // Credential
 	/^\/credential\/[^/]+\/history$/,    // Credential history
+	/^\/credential\/[^/]+\/debug$/,      // Credential debug
 	/^\/history\/[^/]+$/,                // History detail
 ];
 
