@@ -27,7 +27,7 @@ const NativeBottomNav = ({ menuOpen = false, onMenuClick }: NativeBottomNavProps
 			className="fixed bottom-0 z-40 flex justify-around items-center inset-x-0 px-4 pt-2 pb-3 bg-lm-gray-50 dark:bg-dm-gray-900 border-t border-lm-gray-400 dark:border-dm-gray-600"
 		>
 			<NativeBottomNavItem icon={House} label="Home" active={isHome} onClick={goHome} />
-			<NativeBottomNavItem icon={ScanQrCode} label="Scan" />
+			<NativeBottomNavItem icon={ScanQrCode} label="Scan" onClick={() => void navigate(buildPath('add/scan-qr'))} />
 			<NativeBottomNavItem icon={Menu} label="Menu" active={menuOpen} onClick={onMenuClick} />
 		</nav>
 	);

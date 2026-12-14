@@ -33,7 +33,10 @@ const HistoryDetail = React.lazy(() => import('./pages/History/HistoryDetail'));
 const Home = React.lazy(() => import('./pages/Home/Home'));
 const ShareCredentials = React.lazy(() => import('./pages/ShareCredentials/ShareCredentials'));
 const ShareInPerson = React.lazy(() => import('./pages/ShareInPerson/ShareInPerson'));
+const ManageCredentials = React.lazy(() => import('./pages/ManageCredentials/ManageCredentials'));
 const Settings = React.lazy(() => import('./pages/Settings/Settings'));
+const ScanQr = React.lazy(() => import('./pages/AddCredentials/ScanQr'));
+const TapDevice = React.lazy(() => import('./pages/ShareInPerson/TapDevice'));
 const VerificationResult = React.lazy(() => import('./pages/VerificationResult/VerificationResult'));
 const OpenIDFlowCallback = React.lazy(() => import('./pages/OpenIDFlowCallback/OpenIDFlowCallback'));
 
@@ -118,6 +121,9 @@ function App() {
 							<Route path="add/digital-id" element={<ScanPhysicalID />} />
 							<Route path="share" element={<ShareCredentials />} />
 							<Route path="share/in-person" element={<ShareInPerson />} />
+							<Route path="manage-credentials" element={<ManageCredentials />} />
+							<Route path="add/scan-qr" element={<ScanQr />} />
+							<Route path="share/in-person/tap" element={<TapDevice />} />
 							<Route path="verification/result" element={<VerificationResult />} />
 						</Route>
 						{/**
