@@ -97,6 +97,18 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 		reissuer?.setCanRun(isOnline && isSafeToUpdate);
 	}, [reissuer, isOnline, isSafeToUpdate]);
 
+	// Timers are throttled in hidden tabs and paused while the device sleeps.
+	useEffect(() => {
+		if (!reissuer) return;
+
+		const onVisibilityChange = () => {
+			if (document.visibilityState === 'visible') reissuer.recheck();
+		};
+
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+	}, [reissuer]);
+
 	return (
 		<OpenIdReissuanceContext.Provider value={reissuer}>
 			{children}
