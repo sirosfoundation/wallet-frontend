@@ -441,7 +441,17 @@
 		"credentialDetailsTitle": "Click to view details for {{friendlyName}}",
 		"credentialFullScreenTitle": "Click to view fullscreen the {{friendlyName}}",
 		"credentialTitle": "Credential",
-		"datasetTitle": "Dataset",
+		"debug": {
+			"batch": "Batch",
+			"batchStatus": "Batch status",
+			"dataset": "Dataset",
+			"exhausted": "Exhausted",
+			"expired": "Expired",
+			"format": "Format",
+			"instances": "Instances",
+			"instancesCount": "{{total}} ({{signed}} signed)",
+			"usableInstances": "Usable instances"
+		},
 		"delete": "Delete Credential",
 		"deletePopupMessage": "Are you sure you want to delete the <strong>{{credentialName}}</strong> credential?<br/> If you delete it, <strong>all the presentations that include this VC will be removed from your history.</strong>",
 		"deletePopupMessagePreserveHistory": "Are you sure you want to delete the <strong>{{credentialName}}</strong> credential?",

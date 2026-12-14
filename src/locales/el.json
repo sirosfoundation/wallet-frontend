@@ -441,7 +441,17 @@
 		"credentialDetailsTitle": "Κάντε κλικ για να δείτε λεπτομέρειες για το {{friendlyName}}",
 		"credentialFullScreenTitle": "Κάντε κλικ για πλήρη οθόνη στο {{friendlyName}}",
 		"credentialTitle": "Πιστοποιητικό",
-		"datasetTitle": "Σύνολο Δεδομένων",
+		"debug": {
+			"batch": "Παρτίδα",
+			"batchStatus": "Κατάσταση παρτίδας",
+			"dataset": "Σύνολο Δεδομένων",
+			"exhausted": "Εξαντλημένο",
+			"expired": "Ληγμένο",
+			"format": "Μορφή",
+			"instances": "Στιγμιότυπα",
+			"instancesCount": "{{total}} ({{signed}} υπογεγραμμένα)",
+			"usableInstances": "Διαθέσιμα στιγμιότυπα"
+		},
 		"delete": "Διαγραφή Πιστοποιητικού",
 		"deletePopupMessage": "Είστε σίγουροι ότι θέλετε να διαγράψετε το πιστοποιητικό <strong>{{credentialName}}</strong>;<br/> Αν το διαγράψετε, <strong>όλες οι κοινοποιήσεις που περιλαμβάνουν αυτό το VC θα αφαιρεθούν από το ιστορικό σας.</strong>",
 		"deletePopupMessagePreserveHistory": "Είστε σίγουροι ότι θέλετε να διαγράψετε το πιστοποιητικό <strong>{{credentialName}}</strong>;",

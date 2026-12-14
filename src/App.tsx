@@ -7,7 +7,6 @@ import Snowfalling from './components/ChristmasAnimation/Snowfalling';
 import Spinner from './components/Shared/Spinner';
 
 import UpdateNotification from './components/Notifications/UpdateNotification';
-import CredentialDetails from './pages/Home/CredentialDetails';
 import { TenantProvider } from './context/TenantContext';
 import { isMultiTenant } from './lib/tenant';
 import { HocProvider } from './HocProvider';
@@ -109,7 +108,6 @@ function App() {
 							<Route path="settings" element={<Settings />} />
 							<Route path="credential/:batchId" element={<Credential />} />
 							<Route path="credential/:batchId/history" element={<CredentialHistory />} />
-							<Route path="credential/:batchId/details" element={<CredentialDetails />} />
 							<Route path="history" element={<History />} />
 							<Route path="pending" element={<Pending />} />
 							<Route path="history/:transactionId" element={<HistoryDetail />} />

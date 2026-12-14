@@ -441,7 +441,17 @@
 		"credentialDetailsTitle": "Napsauta nähdäksesi tiedot: {{friendlyName}}",
 		"credentialFullScreenTitle": "Napsauta nähdäksesi {{friendlyName}} koko näytöllä",
 		"credentialTitle": "Todistus",
-		"datasetTitle": "Tietojoukko",
+		"debug": {
+			"batch": "Erä",
+			"batchStatus": "Erän tila",
+			"dataset": "Tietojoukko",
+			"exhausted": "Käytetty loppuun",
+			"expired": "Vanhentunut",
+			"format": "Muoto",
+			"instances": "Instanssit",
+			"instancesCount": "{{total}} ({{signed}} allekirjoitettu)",
+			"usableInstances": "Käytettävät instanssit"
+		},
 		"delete": "Poista todistus",
 		"deletePopupMessage": "Haluatko varmasti poistaa todistuksen <strong>{{credentialName}}</strong>?<br/> Jos poistat sen, <strong>kaikki tämän VC:n sisältävät esitykset poistetaan historiastasi.</strong>",
 		"deletePopupMessagePreserveHistory": "Haluatko varmasti poistaa todistuksen <strong>{{credentialName}}</strong>?",

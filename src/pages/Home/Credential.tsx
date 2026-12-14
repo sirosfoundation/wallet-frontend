@@ -19,7 +19,6 @@ import { useVcEntity } from '../../hooks/useVcEntity';
 
 // Components
 import CredentialInfo from '../../components/Credentials/CredentialInfo';
-import CredentialJson from '../../components/Credentials/CredentialJson';
 import HistoryList from '../../components/History/HistoryList';
 import CredentialDeleteButton from '../../components/Credentials/CredentialDeleteButton';
 import DeletePopup from '../../components/Popups/DeletePopup';
@@ -186,12 +185,6 @@ const Credential = () => {
 				</>
 			),
 		},
-		{
-			label: t('pageCredentials.datasetTitle'),
-			component: (
-				<CredentialJson parsedCredential={vcEntity?.parsedCredential} />
-			),
-		},
 		...(LOG_LEVEL === 'debug' && vcEntity
 			? [{ label: 'Debug', component: <CredentialDebugInfo vcEntity={vcEntity} /> }]
 			: []),
@@ -229,16 +222,6 @@ const Credential = () => {
 							additionalClassName="w-full my-2"
 						>
 							{t('pageCredentials.presentationsTitle')}
-						</Button>
-						<Button
-							id="navigate-credential-details"
-							variant="primary"
-							onClick={() =>
-								navigate(buildPath(`credential/${batchId}/details`))
-							}
-							additionalClassName="w-full my-2"
-						>
-							{t('pageCredentials.datasetTitle')}
 						</Button>
 					</>
 				)}

@@ -1,22 +1,38 @@
 import { FC } from 'react';
+import { useTranslation } from 'react-i18next';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
+import CredentialJson from './CredentialJson';
 
 const statusLabel = (status?: TokenStatus) =>
 	status === undefined ? 'unchecked' : TokenStatus.label(status);
 
-export const CredentialDebugInfo: FC<{ vcEntity: ExtendedVcEntity }> = ({ vcEntity }) => {
-	const { batchId, format, instances, status, isExpired, isBatchExhausted, usableInstanceCount } = vcEntity;
+export const CredentialDebugInfo: FC<{ vcEntity: ExtendedVcEntity }> = ({
+	vcEntity,
+}) => {
+	const { t } = useTranslation();
+	const {
+		batchId,
+		format,
+		instances,
+		status,
+		isExpired,
+		isBatchExhausted,
+		usableInstanceCount,
+	} = vcEntity;
 	const usedCount = instances.filter((i) => i.sigCount > 0).length;
 
 	const summary: [string, string][] = [
-		['Batch', String(batchId)],
-		['Format', format || '-'],
-		['Instances', `${instances.length} (${usedCount} signed)`],
-		['Usable instances', String(usableInstanceCount)],
-		['Batch status', statusLabel(status)],
-		['Expired', String(isExpired)],
-		['Exhausted', String(isBatchExhausted)],
+		[t('pageCredentials.debug.batch'), String(batchId)],
+		[t('pageCredentials.debug.format'), format || '-'],
+		[
+			t('pageCredentials.debug.instances'),
+			t('pageCredentials.debug.instancesCount', { total: instances.length, signed: usedCount }),
+		],
+		[t('pageCredentials.debug.usableInstances'), String(usableInstanceCount)],
+		[t('pageCredentials.debug.batchStatus'), statusLabel(status)],
+		[t('pageCredentials.debug.expired'), String(isExpired)],
+		[t('pageCredentials.debug.exhausted'), String(isBatchExhausted)],
 	];
 
 	return (
@@ -45,7 +61,10 @@ export const CredentialDebugInfo: FC<{ vcEntity: ExtendedVcEntity }> = ({ vcEnti
 						{[...instances]
 							.sort((a, b) => a.instanceId - b.instanceId)
 							.map((instance) => (
-								<tr key={instance.credentialId} className="border-b last:border-b-0 border-lm-gray-400 dark:border-dm-gray-600">
+								<tr
+									key={instance.credentialId}
+									className="border-b last:border-b-0 border-lm-gray-400 dark:border-dm-gray-600"
+								>
 									<td className="px-2 py-1">{instance.instanceId}</td>
 									<td className="px-2 py-1">{instance.credentialId}</td>
 									<td className="px-2 py-1">{statusLabel(instance.status)}</td>
@@ -59,6 +78,11 @@ export const CredentialDebugInfo: FC<{ vcEntity: ExtendedVcEntity }> = ({ vcEnti
 							))}
 					</tbody>
 				</table>
+			</div>
+
+			<div>
+				<h3 className="font-semibold">{t('pageCredentials.debug.dataset')}</h3>
+				<CredentialJson parsedCredential={vcEntity.parsedCredential} />
 			</div>
 		</div>
 	);

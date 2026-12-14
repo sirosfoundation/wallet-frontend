@@ -441,7 +441,17 @@
 		"credentialDetailsTitle": "Klicka för att visa detaljer för {{friendlyName}}",
 		"credentialFullScreenTitle": "Klicka för att visa {{friendlyName}} i helskärm",
 		"credentialTitle": "Intyg",
-		"datasetTitle": "Dataset",
+		"debug": {
+			"batch": "Batch",
+			"batchStatus": "Batchstatus",
+			"dataset": "Dataset",
+			"exhausted": "Förbrukat",
+			"expired": "Utgånget",
+			"format": "Format",
+			"instances": "Instanser",
+			"instancesCount": "{{total}} ({{signed}} signerade)",
+			"usableInstances": "Användbara instanser"
+		},
 		"delete": "Ta bort intyg",
 		"deletePopupMessage": "Är du säker på att du vill ta bort intyget <strong>{{credentialName}}</strong>?<br/> Om du tar bort det, <strong>kommer alla presentationer som inkluderar detta VC att tas bort från din historik.</strong>",
 		"deletePopupMessagePreserveHistory": "Är du säker på att du vill ta bort intyget <strong>{{credentialName}}</strong>?",
