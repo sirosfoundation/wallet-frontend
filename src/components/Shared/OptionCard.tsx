@@ -17,7 +17,7 @@ const OptionCard = ({ id, icon: Icon, title, description, onClick, disabled = fa
 		type="button"
 		onClick={onClick}
 		disabled={disabled}
-		className={`w-full flex items-center gap-4 p-3 rounded-lg border border-lm-gray-700 dark:border-dm-gray-400 bg-lm-gray-200 dark:bg-dm-gray-800 text-left transition-all ${disabled ? 'grayscale opacity-75 cursor-not-allowed' : 'cursor-pointer hover:brightness-[0.97] dark:hover:brightness-[1.15]'}`}
+		className={`w-full flex items-center gap-4 p-3 rounded-lg border border-lm-gray-600 dark:border-dm-gray-400 bg-lm-gray-100 dark:bg-dm-gray-800 text-left transition-all shadow-sm ${disabled ? 'grayscale opacity-75 cursor-not-allowed' : 'cursor-pointer hover:bg-lm-gray-200 dark:hover:bg-dm-gray-700'}`}
 	>
 		<div className="shrink-0 flex items-center justify-center w-14 h-14 rounded-md bg-primary text-white">
 			<Icon size={32} aria-hidden="true" />

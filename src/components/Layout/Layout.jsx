@@ -1,12 +1,33 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router';
+import { useTenant } from '@/context/TenantContext';
 import Sidebar from '../Layout/Navigation/Sidebar';
 import WelcomeTourGuide from '../WelcomeTourGuide/WelcomeTourGuide';
 import BottomNav from './Navigation/BottomNav';
 import Header from './Header';
+import NativeBottomNav from './Navigation/NativeBottomNav';
+import MobileHeader from './MobileHeader';
 
 const Layout = ({ children }) => {
 	const [isOpen, setIsOpen] = useState(false);
 	const toggleSidebar = () => setIsOpen(!isOpen);
+	const location = useLocation();
+	const { buildPath } = useTenant();
+	const isHome = location.pathname === buildPath();
+	const isScanQr = location.pathname === buildPath('add/scan-qr');
+
+	if (window.nativeWrapper) {
+		return (
+			<div className="flex flex-col min-h-dvh bg-lm-gray-100 dark:bg-dm-gray-900">
+				<MobileHeader menuOpen={isOpen} />
+				<Sidebar isOpen={isOpen} toggle={toggleSidebar} />
+				<main className={`${isOpen ? "hidden" : "flex"} flex-col grow pb-20 ${isHome ? '' : 'pt-4'}`}>
+					{children}
+				</main>
+				{!isScanQr && <NativeBottomNav menuOpen={isOpen} onMenuClick={toggleSidebar} />}
+			</div>
+		);
+	}
 
 	return (
 		<div className="flex justify-end min-h-dvh flex-col md:flex-row bg-lm-gray-100 dark:bg-dm-gray-900">
