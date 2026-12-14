@@ -11,6 +11,9 @@ import { ReissueNotice } from './resources';
 import { sameNotices } from './utils';
 import { logger } from '@/logger';
 
+const RETRY_MIN_DELAY_MS = 60 * 1000;
+const RETRY_MAX_DELAY_MS = 60 * 60 * 1000;
+
 export class OpenIdReissuer {
 	readonly #reissue: OpenIdReissue;
 	readonly #getRefreshEntry: OpenIdGetRefreshEntry;
@@ -20,7 +23,7 @@ export class OpenIdReissuer {
 	#listeners: Set<() => void> = new Set();
 	#snapshot: OpenIdSnapshot = { notices: new Map() };
 	#timer?: ReturnType<typeof setTimeout>;
-	#failed: Set<number> = new Set();
+	#failures: Map<number, { attempts: number; retryAt: Date }> = new Map();
 	#canRun = false;
 	#online = true;
 	#running = false;
@@ -67,7 +70,7 @@ export class OpenIdReissuer {
 		this.#listeners.clear();
 		this.#snapshot = { notices: new Map() };
 		this.#credentials = [];
-		this.#failed.clear();
+		this.#failures.clear();
 	}
 
 	#update() {
@@ -99,14 +102,23 @@ export class OpenIdReissuer {
 					continue;
 				}
 
-				if (this.#failed.has(credential.batchId)) {
+				const failure = this.#failures.get(credential.batchId);
+
+				if (failure && failure.retryAt > now) {
 					notices.set(credential.batchId, ReissueNotice.REISSUE_FAILED);
+					if (!earliest || failure.retryAt < earliest) {
+						earliest = failure.retryAt;
+					}
 					continue;
 				}
 
 				if (!this.#online) {
 					notices.set(credential.batchId, ReissueNotice.OFFLINE);
 					continue;
+				}
+
+				if (failure) {
+					notices.set(credential.batchId, ReissueNotice.REISSUE_FAILED);
 				}
 
 				queue.push(credential.batchId);
@@ -158,11 +170,12 @@ export class OpenIdReissuer {
 					batchId,
 					success ? 'reissued' : 'failed',
 				);
-				if (!success) this.#failed.add(batchId);
+				if (success) this.#failures.delete(batchId);
+				else this.#markFailed(batchId);
 			});
 		} catch (error) {
 			logger.debug('[OpenId reissue] reissue threw for batch', batchId, error);
-			this.#failed.add(batchId);
+			this.#markFailed(batchId);
 		} finally {
 			this.#running = false;
 		}
@@ -177,5 +190,20 @@ export class OpenIdReissuer {
 		// Lock busy: a page flow is running,
 		// its end flips canRun and triggers an update.
 		if (ran) this.#update();
+	}
+
+	#markFailed(batchId: number): void {
+		const attempts = (this.#failures.get(batchId)?.attempts ?? 0) + 1;
+		const delay = Math.min(
+			RETRY_MIN_DELAY_MS * 2 ** (attempts - 1),
+			RETRY_MAX_DELAY_MS,
+		);
+
+		this.#failures.set(batchId, {
+			attempts,
+			retryAt: new Date(Date.now() + delay),
+		});
+
+		logger.debug('[OpenId reissue] retrying batch', batchId, 'in', delay / 1000, 's');
 	}
 }
