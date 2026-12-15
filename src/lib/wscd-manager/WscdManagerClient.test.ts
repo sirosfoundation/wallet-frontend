@@ -65,6 +65,7 @@ function fakeHost(overrides: Partial<IWscdManagerHost> = {}): IWscdManagerHost {
 		isEligible: vi.fn().mockResolvedValue(true),
 		sign: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
 		generateKey: vi.fn().mockResolvedValue(publicKeyKid),
+		keyAlgorithm: vi.fn().mockResolvedValue('ES256'),
 		exportPublicKey: vi.fn().mockResolvedValue(publicKeyJwk),
 		importContainer: vi.fn().mockResolvedValue(undefined),
 		exportContainer: vi.fn().mockResolvedValue(makeContainer()),
@@ -102,6 +103,7 @@ describe('generateKeypairs', () => {
 			{ kid: expectedKid, publicKey: publicKeyJwk },
 		]);
 		expect(host.generateKey).toHaveBeenCalledTimes(2);
+		expect(host.generateKey).toHaveBeenCalledWith('ES256');
 		expect(importer).toHaveBeenCalledTimes(1);
 		expect(exporter).toHaveBeenCalledTimes(1);
 	});
@@ -131,6 +133,19 @@ describe('generateOpenid4vciProofs', () => {
 
 		expect(proof.split('.')[2]).toBe(base64url.encode(signature));
 		expect(exporter).toHaveBeenCalledTimes(1);
+		expect(host.generateKey).toHaveBeenCalledWith('ES256');
+	});
+
+	it('names the key\'s own algorithm in the proof header', async () => {
+		const host = fakeHost({ keyAlgorithm: vi.fn().mockResolvedValue('ES384') });
+		const { client } = makeClient([host]);
+
+		const [proof] = await client.generateOpenid4vciProofs([
+			{ nonce: 'the-nonce', audience: 'the-aud', issuer: 'the-iss' },
+		]);
+
+		expect(decodeProtectedHeader(proof).alg).toBe('ES384');
+		expect(host.keyAlgorithm).toHaveBeenCalledWith(publicKeyKid);
 	});
 });
 
@@ -170,7 +185,7 @@ describe('generateDeviceResponse', () => {
 			{} as GenerateDeviceResponseRequest['sessionTranscript'];
 		const result = await client.generateDeviceResponse({
 			credential: 'cred',
-			disclosedClaims: ['ns.field'],
+			disclosedClaims: [['ns', 'field']],
 			sessionTranscript,
 		});
 
@@ -180,7 +195,7 @@ describe('generateDeviceResponse', () => {
 		);
 		expect(generateMdocDeviceResponse).toHaveBeenCalledWith(
 			'cred',
-			['ns.field'],
+			[['ns', 'field']],
 			'transcript',
 			expect.any(Function),
 		);
@@ -198,7 +213,7 @@ describe('generateDeviceResponseForDCAPI', () => {
 
 		const result = await client.generateDeviceResponseForDCAPI({
 			credential: 'cred',
-			disclosedClaims: ['ns.field'],
+			disclosedClaims: [['ns', 'field']],
 			sessionTranscript: {} as never,
 		});
 

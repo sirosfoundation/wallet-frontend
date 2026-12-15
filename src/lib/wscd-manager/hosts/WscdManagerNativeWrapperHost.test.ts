@@ -156,6 +156,31 @@ describe('WscdManagerNativeWrapperHost', () => {
 		});
 	});
 
+	describe('generateKey', () => {
+		it('forwards the algorithm to the bridge and returns the kid', async () => {
+			callWscd.mockResolvedValue('sw-1234');
+
+			await expect(host.generateKey('ES384')).resolves.toBe('sw-1234');
+			expect(callWscd).toHaveBeenCalledWith('generateKey', 'ES384');
+		});
+	});
+
+	describe('keyAlgorithm', () => {
+		it('forwards the kid to the bridge and returns the algorithm', async () => {
+			callWscd.mockResolvedValue('ES384');
+
+			await expect(host.keyAlgorithm('sw-1234')).resolves.toBe('ES384');
+			expect(callWscd).toHaveBeenCalledWith('keyAlgorithm', 'sw-1234');
+		});
+
+		it('throws when the bridge returns a non-string algorithm', async () => {
+			callWscd.mockResolvedValue(null);
+			await expect(host.keyAlgorithm('sw-1234')).rejects.toThrow(
+				'Invalid key algorithm returned from native wrapper',
+			);
+		});
+	});
+
 	describe('importContainer', () => {
 		it('forwards the encoded container to the bridge', async () => {
 			callWscd.mockResolvedValue(undefined);

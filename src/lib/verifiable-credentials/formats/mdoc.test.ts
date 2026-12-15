@@ -415,7 +415,7 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 	it('returns a non-empty device response without throwing', async () => {
 		const bytes = await generateMdocDeviceResponse(
 			credential,
-			[`${NAMESPACE}.family_name`],
+			[[NAMESPACE, 'family_name']],
 			await oid4vpTranscript(),
 			async () => new Uint8Array(64),
 		);
@@ -428,7 +428,7 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 		const seen: { kid?: string; toBeSigned?: Uint8Array } = {};
 		await generateMdocDeviceResponse(
 			credential,
-			[`${NAMESPACE}.family_name`],
+			[[NAMESPACE, 'family_name']],
 			await oid4vpTranscript(),
 			async (kid, toBeSigned) => {
 				seen.kid = kid;
@@ -450,7 +450,7 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 
 		const bytes = await generateMdocDeviceResponse(
 			credential,
-			[`${NAMESPACE}.family_name`],
+			[[NAMESPACE, 'family_name']],
 			await oid4vpTranscript(),
 			async () => new Uint8Array(64),
 		);
@@ -525,9 +525,10 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 });
 
 describe('claimsToNamespaces', () => {
-	it('maps "ns.element" onto { ns: { element: false } }', () => {
-		// Splits on the last dot, so a dotted namespace stays intact.
-		expect(claimsToNamespaces(['org.iso.18013.5.1.family_name'])).toEqual({
+	it('maps [namespace, element] onto { ns: { element: false } }', () => {
+		expect(
+			claimsToNamespaces([['org.iso.18013.5.1', 'family_name']]),
+		).toEqual({
 			'org.iso.18013.5.1': { family_name: false },
 		});
 	});
@@ -535,12 +536,47 @@ describe('claimsToNamespaces', () => {
 	it('merges multiple elements in the same namespace', () => {
 		expect(
 			claimsToNamespaces([
-				'org.iso.18013.5.1.family_name',
-				'org.iso.18013.5.1.given_name',
+				['org.iso.18013.5.1', 'family_name'],
+				['org.iso.18013.5.1', 'given_name'],
 			]),
 		).toEqual({
 			'org.iso.18013.5.1': { family_name: false, given_name: false },
 		});
+	});
+
+	// The namespace carries dots of its own, so a flattened path could only be
+	// split back apart by guessing where the boundary was.
+	it('keeps a dot inside the element identifier', () => {
+		expect(claimsToNamespaces([['org.example.ns', 'odd.element']])).toEqual({
+			'org.example.ns': { 'odd.element': false },
+		});
+	});
+
+	// The claim path comes from the verifier's DCQL query.
+	it('does not reach Object.prototype through a __proto__ segment', () => {
+		const namespaces = claimsToNamespaces([['__proto__', 'polluted']]);
+
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+		expect(Object.hasOwn(namespaces, '__proto__')).toBe(true);
+		expect(namespaces['__proto__']).toEqual({ polluted: false });
+	});
+
+	it('rejects a path with no namespace', () => {
+		expect(() => claimsToNamespaces([['family_name']])).toThrow(
+			'must be [namespace, element]',
+		);
+	});
+
+	it('rejects a path with more than two segments', () => {
+		expect(() =>
+			claimsToNamespaces([['org.iso.18013.5.1', 'driving_privileges', 0]]),
+		).toThrow('must be [namespace, element]');
+	});
+
+	it('rejects an "all items" wildcard, which an mdoc has no shape for', () => {
+		expect(() =>
+			claimsToNamespaces([['org.iso.18013.5.1', null]]),
+		).toThrow('must be [namespace, element]');
 	});
 });
 

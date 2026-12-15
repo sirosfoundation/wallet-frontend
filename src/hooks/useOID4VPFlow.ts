@@ -27,7 +27,8 @@ import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
 import { DCAPIRequest, DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
 import { LocalStorageKeystore } from '@/services/LocalStorageKeystore';
 import { BackendApi } from '@/api';
-import { parseClientIdScheme, KeyMaterial } from 'wallet-common';
+import { parseClientIdScheme } from 'wallet-common';
+import type { KeyMaterial } from '@sirosfoundation/authzen-client';
 import { logger } from '@/logger';
 import { ConformantCredentials } from '@/components/flows/PresentCredentialsFlow';
 
@@ -333,8 +334,8 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					credentialRaw: instance.data,
 					holderKeyKid: instance.kid,
 					disclosedClaims: dcqlQuery
-						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.map(c => c.path?.join('.')) ?? []
-						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.map(f => f.path?.join('.')) ?? [],
+						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.flatMap(c => c.path ? [c.path] : []) ?? []
+						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.flatMap(f => f.path ? [f.path] : []) ?? [],
 				});
 			}
 

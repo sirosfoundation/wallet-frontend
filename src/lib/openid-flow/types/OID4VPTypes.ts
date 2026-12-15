@@ -3,8 +3,9 @@
  */
 
 import type { DcqlQuery } from 'dcql';
+import { TrustStatus } from '@sirosfoundation/authzen-client';
 import type { TrustEvaluation } from './TrustTypes';
-import { TrustStatus } from 'wallet-common';
+import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 
 // Note: These types are defined locally to avoid coupling to wallet-common exports
 // which may vary between versions. The transport layer handles conversion.
@@ -40,7 +41,7 @@ export interface OID4VPSelectedCredential {
 	/** kid for holder binding */
 	holderKeyKid: string;
 	/** claims to disclose (was: disclosureSelection) */
-	disclosedClaims?: string[];
+	disclosedClaims?: ClaimPath[];
 }
 
 /**

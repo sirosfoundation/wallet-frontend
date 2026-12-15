@@ -8,6 +8,7 @@ import {
 	WorkerResponse,
 	WorkerResult,
 	WscdEligibilityRequirements,
+	WscdKeyAlgorithm,
 } from '../types';
 import { logger } from '@/logger';
 import { ensureDecodedWscdContainer, ensureEncodedWscdContainer } from '../utils';
@@ -90,9 +91,17 @@ export class WscdManagerWorkerHost implements IWscdManagerHost {
 		});
 	}
 
-	public async generateKey(): Promise<string> {
+	public async generateKey(algorithm: WscdKeyAlgorithm): Promise<string> {
 		return this.#messageWorker({
 			action: 'generate_key',
+			algorithm,
+		});
+	}
+
+	public async keyAlgorithm(kid: string): Promise<string> {
+		return this.#messageWorker({
+			action: 'key_algorithm',
+			kid,
 		});
 	}
 

@@ -5,6 +5,7 @@ import { OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/co
 import { base64url } from 'jose';
 import {
 	applySelectiveDisclosure,
+	type ClaimPath,
 } from '@/lib/verifiable-credentials';
 import { detectCredentialFormat, VerifiableCredentialFormat } from 'wallet-common';
 import { attestFlowIfEnabled, buildClientAttestationPop } from '@/lib/services/WIA';
@@ -36,7 +37,7 @@ export type OIDFlowSignOptions = {
 	credentialsToInclude?: Array<{
 		credentialId: string;
 		credentialQueryId?: string;
-		disclosedClaims?: string[];
+		disclosedClaims?: ClaimPath[];
 		credentialRaw?: string;
 	}>;
 	verifierJwkThumbprint?: string;
@@ -156,27 +157,39 @@ export function useOIDFlowSignHandler() {
 
 		// Select proof type
 		logger.debug(`[WS Sign Handler] Selecting proof type from precedence: ${OPENID4VCI_PROOF_TYPE_PRECEDENCE}`);
-		const proofType = OPENID4VCI_PROOF_TYPE_PRECEDENCE
+		let proofType = OPENID4VCI_PROOF_TYPE_PRECEDENCE
 			.split(',')
 			.find(type => proofTypesSupported[type]) as 'jwt' | 'attestation' | undefined;
 
 		if (proofType === 'attestation') {
-			const keypairs = await wscd.generateKeypairs(count);
+			try {
+				const keypairs = await wscd.generateKeypairs(count);
 
-			const response = await api.post('/wallet-provider/key-attestation/generate', {
-				jwks: keypairs.map(kp => kp.publicKey),
-				openid4vci: { nonce },
-			});
+				const response = await api.post('/wallet-provider/key-attestation/generate', {
+					jwks: keypairs.map(kp => kp.publicKey),
+					openid4vci: { nonce },
+				});
 
-			const keyAttestation = response.data?.key_attestation;
-			if (!keyAttestation || typeof keyAttestation !== 'string') {
-				throw new Error('Failed to get key attestation from wallet backend');
+				const keyAttestation = response.data?.key_attestation;
+				if (!keyAttestation || typeof keyAttestation !== 'string') {
+					throw new Error('Failed to get key attestation from wallet backend');
+				}
+
+				const proofs: ProofObject[] = [{ proof_type: 'attestation', attestation: keyAttestation }];
+
+				logger.debug(`[WS Sign Handler] Generated attestation proof for ${count} key(s)`);
+				return { proofs };
+			} catch (err) {
+				// An attestation proof is Tier 3 (best-effort) per config.ts's
+				// WIA_ENABLED docs: it should never block issuance. Fall back to a
+				// jwt proof when the issuer accepts one, instead of failing the
+				// whole sign request.
+				if (!proofTypesSupported['jwt']) {
+					throw err;
+				}
+				logger.warn('[WS Sign Handler] attestation proof failed; falling back to a jwt proof', err);
+				proofType = 'jwt';
 			}
-
-			const proofs: ProofObject[] = [{ proof_type: 'attestation', attestation: keyAttestation }];
-
-			logger.debug(`[WS Sign Handler] Generated attestation proof for ${count} key(s)`);
-			return { proofs };
 		}
 
 		if (proofType === 'jwt') {
@@ -287,7 +300,7 @@ async function createVpToken(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims?: string[];
+		disclosedClaims?: ClaimPath[];
 	},
 	params: {
 		nonce: string;
@@ -355,7 +368,7 @@ async function createVpTokenFromSdJwt(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims: string[];
+		disclosedClaims: ClaimPath[];
 	},
 	params: {
 		nonce: string;
@@ -416,7 +429,7 @@ async function createVpTokenFromMdoc(
 	wscd: IWscdManagerClient,
 	credentialData: {
 		credentialRaw: string;
-		disclosedClaims: string[];
+		disclosedClaims: ClaimPath[];
 	},
 	params: {
 		nonce: string;
@@ -468,5 +481,7 @@ async function createVpTokenFromMdoc(
 		throw new Error('Unexpected error: neither responseUri nor origin provided for mdoc presentation');
 	}
 
-	return base64url.encode(new Uint8Array(deviceResponseMDoc instanceof Uint8Array ? deviceResponseMDoc : deviceResponseMDoc.encode()));
+	// Both WSCD calls above are typed `Promise<Uint8Array>`, so there is no
+	// encodable-object case to narrow for here.
+	return base64url.encode(deviceResponseMDoc);
 }

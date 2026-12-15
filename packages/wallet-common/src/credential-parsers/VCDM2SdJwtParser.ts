@@ -1,4 +1,4 @@
-import { SDJwt } from "@sd-jwt/core";
+import { SdJwt } from "@sd-jwt/core";
 import type { HasherAndAlg } from "@sd-jwt/types";
 import { CredentialParsingError } from "../error";
 import { Context, CredentialParser, HttpClient } from "../interfaces";
@@ -18,7 +18,7 @@ import {
 	validatedIssuerDisplayName,
 	validatedIssuerIdentifier,
 } from "../utils/vcdm2";
-import type { IAuthZENClient } from "../authzen/AuthZENClient";
+import type { IAuthZENClient } from "@sirosfoundation/authzen-client";
 
 /**
  * Parser for a W3C VCDM 2.0 credential carried inside an SD-JWT, which is how
@@ -64,7 +64,7 @@ export function VCDM2SdJwtParser(args: { context: Context, httpClient: HttpClien
 			// yields its full claim set rather than the digests.
 			let claims: Record<string, unknown>;
 			try {
-				const parsed = await SDJwt.fromEncode(rawCredential as string, hasherAndAlgorithm.hasher);
+				const parsed = await SdJwt.fromEncode(rawCredential as string, hasherAndAlgorithm.hasher);
 				claims = await parsed.getClaims(hasherAndAlgorithm.hasher) as Record<string, unknown>;
 			} catch {
 				return {
