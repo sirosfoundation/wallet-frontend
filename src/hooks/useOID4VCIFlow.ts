@@ -7,7 +7,7 @@ import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
-import { notify } from '@/context/notifier';
+import { toast } from '@/context/toaster';
 import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
 import CredentialsContext from '@/context/CredentialsContext';
 import { logger } from '@/logger';
@@ -544,7 +544,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			await commit();
 
 			if (!replacesBatchId) {
-				notify('newCredential');
+				toast('newCredential');
 			}
 
 			// OID4VCI §11: once credentials are stored, send credential_accepted.

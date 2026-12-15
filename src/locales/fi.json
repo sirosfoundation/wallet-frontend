@@ -202,7 +202,7 @@
 		"message": "Valitettavasti etsimääsi sivua ei voida avata",
 		"title": "Hups, sivua ei löytynyt!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "Uusi todistus on saapunut.",
 			"title": "Uusi todistus"

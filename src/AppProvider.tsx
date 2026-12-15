@@ -11,7 +11,7 @@ import { SessionContextProvider } from './context/SessionContextProvider';
 import { CredentialsContextProvider } from './context/CredentialsContextProvider';
 import { OpenID4VPContextProvider } from './context/OpenID4VPContextProvider';
 import { AppSettingsProvider } from './context/AppSettingsProvider';
-import { NotificationProvider } from './context/NotificationProvider';
+import { ToastProvider } from './context/ToastProvider';
 import { OIDFlowTransportProvider } from './context/OIDFlowTransportContext';
 import { WebSocketSignHandlerProvider } from './context/WebSocketSignHandlerProvider';
 import { ErrorDialogContextProvider } from './context/ErrorDialogContextProvider';
@@ -41,13 +41,13 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 												<WebSocketSignHandlerProvider>
 													<OpenID4VPContextProvider>
 														<TxCodeInputProvider>
-															<NotificationProvider>
+															<ToastProvider>
 																<OpenIdReissuanceContextProvider>
 																	<WalletCompanionProvider>
 																		{children}
 																	</WalletCompanionProvider>
 																</OpenIdReissuanceContextProvider>
-															</NotificationProvider>
+															</ToastProvider>
 														</TxCodeInputProvider>
 													</OpenID4VPContextProvider>
 												</WebSocketSignHandlerProvider>

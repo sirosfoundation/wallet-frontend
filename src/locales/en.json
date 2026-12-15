@@ -202,7 +202,7 @@
 		"message": "Sorry, the page you're looking for cannot be accessed",
 		"title": "Oops, page not found!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "A new credential has arrived.",
 			"title": "New credential"

@@ -202,7 +202,7 @@
 		"message": "Lamentamos, mas a página que procura não pode ser acedida",
 		"title": "Oops, página não encontrada!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "Uma nova credencial chegou.",
 			"title": "Nova credencial"

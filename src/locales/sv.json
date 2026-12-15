@@ -202,7 +202,7 @@
 		"message": "Sidan du letar efter kan tyvärr inte nås",
 		"title": "Hoppsan, sidan hittades inte!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "Ett nytt intyg har anlänt.",
 			"title": "Nytt intyg"
