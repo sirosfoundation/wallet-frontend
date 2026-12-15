@@ -14,6 +14,7 @@ import { createDeferred } from '@/lib/utils/createDeferred';
 import { useTokenStatusLists } from '@/hooks/useTokenStatusLists';
 import { deriveTokenBatchStatus, TokenEntity, TokenId } from '@sirosfoundation/token-status-list';
 import { getTokenStatusListEntity } from '@/lib/verifiable-credentials';
+import { isUsableInstance } from '@/lib/services/CredentialBatchHelper';
 
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
 
@@ -94,6 +95,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 				return {
 					...vc,
 					instances,
+					usableInstanceCount: instances.filter(isUsableInstance).length,
 					status: deriveTokenBatchStatus(instances.map(i => ({
 						status: i.status,
 						spent: i.sigCount > 0,
@@ -237,7 +239,17 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 					}
 					const result = await credentialVerifyingEngine.verify({ rawCredential: credential.data, opts: {} });
 
-					const instances: Instance[] = instancesMap[credential.batchId];
+					// History moved over from a renewed batch predates this one and is not usage.
+					const signed = parsedCredential.validityInfo?.signed;
+					const issuedAtSeconds = signed ? Math.floor(signed.getTime() / 1000) : 0;
+					const instances: Instance[] = instancesMap[credential.batchId].map(({ credentialId, ...instance }) => ({
+						...instance,
+						credentialId,
+						sigCount: presentations.filter((p) =>
+							p.usedCredentialIds.includes(credentialId) &&
+							p.presentationTimestampSeconds >= issuedAtSeconds
+						).length,
+					}));
 
 					// Attach the instances array from the map and add parsedCredential
 					return {
@@ -247,6 +259,8 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 						isExpired: result.success === false && result.error === CredentialVerificationError.ExpiredCredential,
 						isBatchExhausted: instances.length > 1 && instances.every((i) => i.sigCount > 0),
 						sigCount: instances.reduce((acc, curr) => acc + curr.sigCount, 0),
+						// Statuses aren't known yet; vcEntityListWithDeps recounts with them.
+						usableInstanceCount: instances.filter(isUsableInstance).length,
 					};
 				})
 		);
@@ -271,7 +285,13 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 				if (
 					!prev ||
 					prev.length !== storedCredentials.length ||
-					prev.some((vc, i) => vc.batchId !== storedCredentials[i].batchId)
+					prev.some((vc, i) => {
+						const next = storedCredentials[i];
+						return vc.batchId !== next.batchId
+							|| vc.sigCount !== next.sigCount
+							|| vc.isExpired !== next.isExpired
+							|| vc.isBatchExhausted !== next.isBatchExhausted;
+					})
 				) {
 					return storedCredentials;
 				}

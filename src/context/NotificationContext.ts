@@ -1,20 +1,12 @@
-import { createContext } from "react";
+import { createContext } from 'react';
+import type { NotificationInbox } from '@/lib/notifications';
+import type { Notification } from '@/lib/notifications/resources';
 
-export type NotificationType = "success" | "newCredential" | "unsupportedVersion";
+export const NO_NOTIFICATIONS: readonly Notification[] = [];
 
-export type NotifyPayload = {
-	title?: string;
-	message?: string;
-	duration?: number;
+export type NotificationContextValue = {
+	inbox: NotificationInbox | null;
+	notifications: readonly Notification[];
 };
 
-export type NotifyFn = (type: NotificationType, payload?: NotifyPayload) => string;
-
-export type NotificationAPI = {
-	notify: NotifyFn;   // single entry point
-	remove: (id: string) => void;
-};
-
-const NotificationContext = createContext<NotificationAPI | null>(null);
-
-export default NotificationContext;
+export const NotificationContext = createContext<NotificationContextValue | null>(null);

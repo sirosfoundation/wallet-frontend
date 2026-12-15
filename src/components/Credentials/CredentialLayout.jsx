@@ -1,4 +1,3 @@
-import { TokenStatus } from '@sirosfoundation/token-status-list';
 import React, { useState, useEffect, useContext } from 'react';
 import { Link, useParams, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +22,8 @@ import { CredentialStatusDetails } from './CredentialStatusDetails';
 
 const UsageStats = ({ zeroSigCount, sigTotal, screenType, t }) => {
 	if (zeroSigCount === null || sigTotal === null) return null;
+	// A single instance is meant to be reused.
+	if (sigTotal < 2) return null;
 
 	const usageClass =
 		zeroSigCount === 0
@@ -58,7 +59,7 @@ const CredentialLayout = ({ children, title = null, displayCredentialInfo = null
 
 	useEffect(() => {
 		if (vcEntity) {
-			setZeroSigCount(vcEntity.instances.filter(instance => instance.sigCount === 0).length || 0);
+			setZeroSigCount(vcEntity.usableInstanceCount ?? 0);
 			setSigTotal(vcEntity.instances.length);
 		}
 	}, [vcEntity]);
@@ -106,16 +107,7 @@ const CredentialLayout = ({ children, title = null, displayCredentialInfo = null
 					<UsageStats zeroSigCount={zeroSigCount} sigTotal={sigTotal} screenType={screenType} t={t} />
 				)}
 
-				{(
-					vcEntity &&
-					(
-						vcEntity.isExpired ||
-						vcEntity.isBatchExhausted ||
-						TokenStatus.isBlocked(vcEntity.status)
-					)
-				) && (
-					<CredentialStatusDetails vcEntity={vcEntity} />
-				)}
+				<CredentialStatusDetails vcEntity={vcEntity} />
 
 				{/* Show displayCredentialInfo inline when stacked */}
 				<div className="block lg:hidden">

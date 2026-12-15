@@ -1,12 +1,12 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { Navigate, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { jsonToLog, logger } from '@/logger';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { translateOIDFlowError } from '@/lib/openid-flow/utils/translateOIDFlowError';
 import { OIDFlowCallbackURL, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import useErrorDialog from '@/hooks/useErrorDialog';
-import useOID4VCIFlow from '@/hooks/useOID4VCIFlow';
+import useOID4VCIFlow, { OID4VCI_FLOW_LOCK } from '@/hooks/useOID4VCIFlow';
 import OpenID4VPContext from '@/context/OpenID4VPContext';
 import useOID4VPFlow, { type OID4VPErrorActions } from '@/hooks/useOID4VPFlow';
 import { useTxCodeInput } from '@/context/TxCodeInputContext';
@@ -18,6 +18,7 @@ import { parseOIDFlowCallbackUrl } from '@/lib/openid-flow/utils/oidFlowCallback
 import IssuanceWarningPopup from '@/components/Popups/IssuanceWarningPopup';
 import { DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
 import { sanitizeRedirectUrl } from '@/lib/utils/sanitizeRedirectUrl';
+import { withLockOrSteal } from '@/lib/utils/lock';
 import { ConformantCredentials, PresentCredentialsFlow, usePresentCredentialsFlow } from '@/components/flows/PresentCredentialsFlow';
 import { DcqlQuery } from 'dcql';
 import { OID4VPVerifierInfo } from '@/lib/openid-flow/types/OID4VPTypes';
@@ -28,6 +29,9 @@ type OpenIDFlowCallbackProps = {
 }
 
 type OpenIDFlowCallbackHandler = React.FC<OpenIDFlowCallbackProps>;
+
+// The user is waiting, so a background refresh only gets this long to finish.
+const FLOW_LOCK_TIMEOUT = 5_000;
 
 /**
  * OpenIDFlowCallback - Transient page that processes OID4VCI/OID4VP callback URLs.
@@ -47,6 +51,7 @@ type OpenIDFlowCallbackHandler = React.FC<OpenIDFlowCallbackProps>;
  *   extract synced state from UriHandlerProvider into a shared context.
  */
 const OpenIDFlowCallback: React.FC = () => {
+	const location = useLocation();
 	const { transportReady } = useOIDFlowTransport();
 	/**
 	 * Parse the callback URL on initial load to determine the flow type and relevant parameters.
@@ -54,8 +59,8 @@ const OpenIDFlowCallback: React.FC = () => {
 	const callbackUrl: OIDFlowCallbackURL = useMemo(() => {
 		const url = new URL(window.location.href);
 
-		return parseOIDFlowCallbackUrl(url);
-	}, []);
+		return parseOIDFlowCallbackUrl(url, location.state);
+	}, [location.state]);
 
 	if (!transportReady) return <Spinner />;
 
@@ -146,6 +151,8 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 		requestWithPreAuthorization,
 		handleAuthorizationResponse,
 		handleReceivedCredentials,
+		refreshCredential,
+		reissueCredential,
 	} = useOID4VCIFlow({
 		onError: handleError,
 		onProgress: handleProgress,
@@ -173,6 +180,11 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 				offer.credentialIssuerIdentifier,
 				offer.selectedCredentialConfigurationId,
 				offer.flowId,
+				{
+					dpopJwk: offer.dpopJwk,
+					dpopKeyId: offer.dpopKeyId,
+					refreshToken: offer.refreshToken,
+				},
 			);
 		}
 
@@ -209,6 +221,11 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 				preAuthResult.credentialIssuerIdentifier,
 				preAuthResult.selectedCredentialConfigurationId,
 				preAuthResult.flowId,
+				{
+					dpopJwk: preAuthResult.dpopJwk,
+					dpopKeyId: preAuthResult.dpopKeyId,
+					refreshToken: preAuthResult.refreshToken,
+				},
 			);
 		}
 	};
@@ -236,7 +253,47 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 				result.credentialIssuerIdentifier,
 				result.selectedCredentialConfigurationId,
 				result.flowId,
+				{
+					dpopJwk: result.dpopJwk,
+					dpopKeyId: result.dpopKeyId,
+					refreshToken: result.refreshToken,
+				},
+				result.replacesBatchId,
 			);
+		}
+	};
+
+	const processReissue = async (batchId: number) => {
+		// Also clears the router state, so a reload does not renew again.
+		cleanupUrl();
+
+		const refreshed = await refreshCredential(batchId);
+
+		if (refreshed.success && refreshed.credentials?.length) {
+			await handleReceivedCredentials(
+				refreshed.credentials,
+				refreshed.credentialIssuerIdentifier,
+				refreshed.selectedCredentialConfigurationId,
+				refreshed.flowId,
+				{
+					dpopJwk: refreshed.dpopJwk,
+					dpopKeyId: refreshed.dpopKeyId,
+					refreshToken: refreshed.refreshToken,
+				},
+				batchId,
+			);
+			return;
+		}
+
+		const code = refreshed.error?.code;
+		if (code !== 'REFRESH_NOT_POSSIBLE' && code !== 'TOKEN_ERROR') {
+			return;
+		}
+
+		const reissued = await reissueCredential(batchId);
+
+		if (reissued.authorizationUrl) {
+			window.location.href = sanitizeRedirectUrl(reissued.authorizationUrl);
 		}
 	};
 
@@ -262,19 +319,24 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 
 		(async () => {
 			try {
-				switch (callbackUrl.type) {
-					case 'credential_offer':
-						await processCredentialOffer(callbackUrl.url);
-						break;
-					case 'authorization_code':
-						await processAuthorizationCode(callbackUrl.url);
-						break;
-					default:
-						throw new OIDFlowError({
-							code: 'UNSUPPORTED_CALLBACK',
-							message: 'Unsupported callback type',
-						});
-				}
+				await withLockOrSteal(OID4VCI_FLOW_LOCK, async () => {
+					switch (callbackUrl.type) {
+						case 'credential_offer':
+							await processCredentialOffer(callbackUrl.url);
+							break;
+						case 'authorization_code':
+							await processAuthorizationCode(callbackUrl.url);
+							break;
+						case 'reissue':
+							await processReissue(callbackUrl.batchId);
+							break;
+						default:
+							throw new OIDFlowError({
+								code: 'UNSUPPORTED_CALLBACK',
+								message: 'Unsupported callback type',
+							});
+					}
+				}, { timeout: FLOW_LOCK_TIMEOUT });
 
 				navigateHome();
 			} catch (error) {

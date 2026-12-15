@@ -202,7 +202,7 @@
 		"message": "Lamentamos, mas a página que procura não pode ser acedida",
 		"title": "Oops, página não encontrada!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "Uma nova credencial chegou.",
 			"title": "Nova credencial"
@@ -441,7 +441,18 @@
 		"credentialDetailsTitle": "Clique para ver detalhes sobre {{friendlyName}}",
 		"credentialFullScreenTitle": "Clique para ver em tela cheia o {{friendlyName}}",
 		"credentialTitle": "Credencial",
-		"datasetTitle": "Dataset",
+		"debug": {
+			"batch": "Lote",
+			"batchStatus": "Estado do lote",
+			"dataset": "Dataset",
+			"exhausted": "Esgotado",
+			"expired": "Expirado",
+			"format": "Formato",
+			"instances": "Instâncias",
+			"instancesCount": "{{total}} ({{signed}} assinadas)",
+			"title": "Depuração",
+			"usableInstances": "Instâncias utilizáveis"
+		},
 		"delete": "Eliminar credencial",
 		"deletePopupMessage": "Tem a certeza que deseja eliminar a credencial <strong>{{credentialName}}</strong>? Se continuar, <strong>todas as apresentações que incluem esta VC serão removidas do seu histórico.</strong>",
 		"deletePopupMessagePreserveHistory": "Tem a certeza que deseja eliminar a credencial <strong>{{credentialName}}</strong>?",
@@ -452,6 +463,7 @@
 			"expired": "Esta credencial expirou"
 		},
 		"presentationsTitle": "Apresentações",
+		"refresh": "Atualizar",
 		"slideButtonAriaLabelDisable": "Sem credencial {{direction}}",
 		"slideButtonAriaLabelEnable": "Ir para credencial {{direction}}",
 		"slideButtonTitleDisable": "Sem credencial {{direction}} disponível",
@@ -460,10 +472,10 @@
 		"slidePrevious": "Anterior",
 		"status": {
 			"batchExhausted": {
-				"description": "Esta credencial esgotou-se e tem de ser atualizada antes de poder ser utilizada novamente.",
-				"label": "Esgotada",
-				"short": "Sem utilizações restantes.",
-				"title": "Credencial esgotada"
+				"description": "Esta credencial ainda funciona, mas cada nova utilização reutiliza uma anterior, o que pode permitir que os verificadores associem as suas partilhas. Atualize-a para obter novas.",
+				"label": "Todas as utilizações gastas",
+				"short": "Ainda funciona, mas atualize-a em breve.",
+				"title": "Todas as novas utilizações gastas"
 			},
 			"expired": {
 				"description": "Esta credencial expirou. Para continuar a utilizá-la, é necessário atualizá-la.",
@@ -476,6 +488,24 @@
 				"label": "Revogada",
 				"short": "Revogada pelo emissor.",
 				"title": "Credencial revogada"
+			},
+			"reissueFailed": {
+				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira não conseguiu atualizá-la automaticamente. Atualize-a para continuar a utilizá-la.",
+				"label": "Atualização necessária",
+				"short": "Não foi possível atualizar automaticamente.",
+				"title": "Atualize esta credencial"
+			},
+			"reissueOffline": {
+				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira precisa de uma ligação à internet para a atualizar. Ligue-se à internet para continuar a utilizá-la.",
+				"label": "Ligue-se para atualizar",
+				"short": "Ligue-se à internet para a atualizar.",
+				"title": "Ligue-se à internet"
+			},
+			"reissueSoon": {
+				"description": "Esta credencial está a esgotar-se ou expira em breve, e a carteira não consegue atualizá-la sozinha. Atualize-a para continuar a utilizá-la.",
+				"label": "Atualize em breve",
+				"short": "A esgotar-se ou expira em breve.",
+				"title": "Atualize esta credencial em breve"
 			},
 			"suspended": {
 				"description": "O emissor suspendeu temporariamente esta credencial. Não pode ser utilizada por agora, mas poderá voltar a estar disponível. Contacte o emissor para mais informações.",
