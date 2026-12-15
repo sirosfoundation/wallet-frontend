@@ -4,6 +4,7 @@ import {
 	AuthFactor,
 	IWscdManagerHost,
 	WscdEligibilityRequirements,
+	WscdKeyAlgorithm,
 } from '../types';
 import { ensureDecodedWscdContainer, ensureEncodedWscdContainer } from '../utils';
 import { JWK } from 'jose';
@@ -67,10 +68,18 @@ export class WscdManagerNativeWrapperHost implements IWscdManagerHost {
 		return result;
 	}
 
-	public async generateKey(): Promise<string> {
-		const result = await window.nativeWrapper.callWscd('generateKey');
+	public async generateKey(algorithm: WscdKeyAlgorithm): Promise<string> {
+		const result = await window.nativeWrapper.callWscd('generateKey', algorithm);
 		if (typeof result !== 'string') {
 			throw new WscdManagerError('Invalid key returned from native wrapper');
+		}
+		return result;
+	}
+
+	public async keyAlgorithm(kid: string): Promise<string> {
+		const result = await window.nativeWrapper.callWscd('keyAlgorithm', kid);
+		if (typeof result !== 'string') {
+			throw new WscdManagerError('Invalid key algorithm returned from native wrapper');
 		}
 		return result;
 	}
