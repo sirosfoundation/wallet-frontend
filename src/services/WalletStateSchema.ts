@@ -1,5 +1,6 @@
 import { FOLD_EVENT_HISTORY_AFTER_SECONDS, PRESERVE_PRESENTATION_HISTORY } from "@/config";
 import { compareBy, last, splitWhen } from '@/lib/utils';
+import { NotificationSubjectKind } from '@/lib/notifications/resources';
 
 import * as SchemaV1 from "./WalletStateSchemaVersion1";
 import * as SchemaV2 from "./WalletStateSchemaVersion2";
@@ -314,8 +315,8 @@ export async function addSetExtensionEvent(
 
 /**
  * Add the events that delete a batch: its credentials, their keypairs, its
- * refresh entry, and its presentations unless the batch is being replaced or
- * history is preserved.
+ * refresh entry, its notifications, and its presentations unless the batch is
+ * being replaced or history is preserved.
  */
 export async function addDeleteBatchEvents(
 	container: WalletStateContainer,
@@ -356,6 +357,18 @@ export async function addDeleteBatchEvents(
 		);
 	}
 
+	const notificationEntries = state.extensions?.[WalletStateExtension.NOTIFICATIONS] ?? {};
+	for (const [id, value] of Object.entries(notificationEntries)) {
+		if (isNotificationForBatch(value, batchId)) {
+			container = await addSetExtensionEvent(
+				container,
+				WalletStateExtension.NOTIFICATIONS,
+				id,
+				null,
+			);
+		}
+	}
+
 	// A replaced batch keeps its history, which stays in the main History page.
 	if (options?.replacedBy === undefined && !PRESERVE_PRESENTATION_HISTORY) {
 		const affectedPresentations = state.presentations.filter((presentation) =>
@@ -367,6 +380,17 @@ export async function addDeleteBatchEvents(
 	}
 
 	return container;
+}
+
+function isNotificationForBatch(value: string, batchId: number): boolean {
+	try {
+		const { subject } = JSON.parse(value) ?? {};
+
+		return subject?.kind === NotificationSubjectKind.CREDENTIAL
+			&& subject?.id === String(batchId);
+	} catch {
+		return false;
+	}
 }
 
 
