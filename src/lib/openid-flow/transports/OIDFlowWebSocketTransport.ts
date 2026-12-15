@@ -12,7 +12,6 @@
  * - Better error handling with flow state
  */
 
-import { TrustStatus as TrustStatusEnum } from 'wallet-common';
 import { ClientHeldEncryptionKeys, buildJarmResponse, carriesLegacySecretMember, verifierJwkThumbprint } from '../encryption';
 import type {
 	CredentialResponseEncryptionRequest,
@@ -21,6 +20,7 @@ import type {
 	VerifierResponseEncryption,
 } from '../encryption';
 import type { JWK } from 'jose';
+import { TrustStatus as TrustStatusEnum } from '@sirosfoundation/authzen-client';
 import type { IOIDFlowTransport } from '../types/IOIDFlowTransport';
 import type {
 	OIDFlowRequest,

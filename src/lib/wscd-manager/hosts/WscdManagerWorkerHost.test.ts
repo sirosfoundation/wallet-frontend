@@ -69,12 +69,27 @@ describe('WscdManagerWorkerHost.generateKey', () => {
 	it('posts a generate_key message and resolves with the returned handle', async () => {
 		const { host, worker } = await makeHost();
 
-		const promise = host.generateKey();
-		expect(lastPosted(worker)).toMatchObject({ action: 'generate_key' });
+		const promise = host.generateKey('ES256');
+		expect(lastPosted(worker)).toMatchObject({ action: 'generate_key', algorithm: 'ES256' });
 		expect(typeof lastPosted(worker).id).toBe('number');
 
 		respondToLast(worker, { result: publicKeyKid });
 		await expect(promise).resolves.toBe(publicKeyKid);
+	});
+});
+
+describe('WscdManagerWorkerHost.keyAlgorithm', () => {
+	it('posts a key_algorithm message with the kid and resolves with the algorithm', async () => {
+		const { host, worker } = await makeHost();
+
+		const promise = host.keyAlgorithm(publicKeyKid);
+		expect(lastPosted(worker)).toMatchObject({
+			action: 'key_algorithm',
+			kid: publicKeyKid,
+		});
+
+		respondToLast(worker, { result: 'ES384' });
+		await expect(promise).resolves.toBe('ES384');
 	});
 });
 
@@ -212,9 +227,9 @@ describe('WscdManagerWorkerHost message correlation', () => {
 	it('routes each response to its own request by id, even out of order', async () => {
 		const { host, worker } = await makeHost();
 
-		const first = host.generateKey();
+		const first = host.generateKey('ES256');
 		const firstId = lastPosted(worker).id;
-		const second = host.generateKey();
+		const second = host.generateKey('ES256');
 		const secondId = lastPosted(worker).id;
 		expect(firstId).not.toBe(secondId);
 
@@ -228,7 +243,7 @@ describe('WscdManagerWorkerHost message correlation', () => {
 	it('rejects with a WscdManagerError when the worker reports an error', async () => {
 		const { host, worker } = await makeHost();
 
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 		respondToLast(worker, { error: 'boom' });
 
 		await expect(promise).rejects.toBeInstanceOf(WscdManagerError);
@@ -238,7 +253,7 @@ describe('WscdManagerWorkerHost message correlation', () => {
 	it('ignores responses whose id has no pending request', async () => {
 		const { host, worker } = await makeHost();
 
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 		const { id } = lastPosted(worker);
 
 		worker.onmessage?.({ data: { id: id + 999, result: 'stray' } });
@@ -252,7 +267,7 @@ describe('WscdManagerWorkerHost failure handling', () => {
 	it('rejects all pending requests when the worker errors', async () => {
 		const { host, worker } = await makeHost();
 
-		const first = host.generateKey();
+		const first = host.generateKey('ES256');
 		const second = host.sign(publicKeyKid, new Uint8Array([1]));
 
 		worker.onerror?.({ message: 'worker exploded' });
@@ -264,7 +279,7 @@ describe('WscdManagerWorkerHost failure handling', () => {
 
 	it('rejects all pending requests on a message deserialization error', async () => {
 		const { host, worker } = await makeHost();
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 
 		worker.onmessageerror?.({});
 
@@ -275,7 +290,7 @@ describe('WscdManagerWorkerHost failure handling', () => {
 
 	it('falls back to a generic message when the error carries none', async () => {
 		const { host, worker } = await makeHost();
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 
 		worker.onerror?.({});
 
@@ -284,7 +299,7 @@ describe('WscdManagerWorkerHost failure handling', () => {
 
 	it('a late response after failAllPending is ignored (no unhandled resolution)', async () => {
 		const { host, worker } = await makeHost();
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 		const { id } = lastPosted(worker);
 
 		worker.onerror?.({ message: 'boom' });
@@ -303,7 +318,7 @@ describe('WscdManagerWorkerHost request timeout', () => {
 
 	it('rejects a request that never gets a response', async () => {
 		const { host } = await makeHost();
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 
 		// Subscribe to the rejection before it fires, so the timeout isn't briefly unhandled.
 		const expectation = expect(promise).rejects.toThrow(/timed out/);
@@ -313,7 +328,7 @@ describe('WscdManagerWorkerHost request timeout', () => {
 
 	it('does not reject a request that responds before the timeout', async () => {
 		const { host, worker } = await makeHost();
-		const promise = host.generateKey();
+		const promise = host.generateKey('ES256');
 
 		respondToLast(worker, { result: publicKeyKid });
 		await vi.advanceTimersByTimeAsync(WSCD_WORKER_TIMEOUT_MS * 2);

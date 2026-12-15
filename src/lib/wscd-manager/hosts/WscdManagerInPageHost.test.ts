@@ -4,6 +4,23 @@ import type { AuthFactor, WscdEligibilityRequirements } from '../types';
 import { WscdManagerInPageHost } from './WscdManagerInPageHost';
 
 // Controls the RP id the host compares webauthn factors against.
+const wasm = vi.hoisted(() => ({
+	generateKey: vi.fn(),
+	keyAlgorithm: vi.fn(),
+}));
+
+// The WASM module itself stays out of the test; the host drives this stand-in.
+vi.mock('@sirosfoundation/wscd-manager-wasm', () => ({
+	default: vi.fn().mockResolvedValue(undefined),
+	WscdManagerJs: class {
+		generateKey = wasm.generateKey;
+		keyAlgorithm = wasm.keyAlgorithm;
+	},
+}));
+vi.mock('@sirosfoundation/wscd-manager-wasm/siros_wscd_manager_bg.wasm?url', () => ({
+	default: 'wasm-url',
+}));
+
 vi.mock('@/config', () => ({
 	WEBAUTHN_RPID: 'wallet.example.com',
 	LOG_LEVEL: 'debug',
@@ -86,6 +103,26 @@ describe('WscdManagerInPageHost', () => {
 					factors: [{ kind: 'webauthn', rpId: RPID }, { kind: 'opaque-pin' }],
 				}),
 			).resolves.toBe(true);
+		});
+	});
+
+	describe('generateKey', () => {
+		it('generates the key for the given algorithm', async () => {
+			wasm.generateKey.mockResolvedValue('kid-1');
+			await host.initialize();
+
+			await expect(host.generateKey('ES384')).resolves.toBe('kid-1');
+			expect(wasm.generateKey).toHaveBeenCalledWith('ES384');
+		});
+	});
+
+	describe('keyAlgorithm', () => {
+		it('answers the algorithm the WASM manager records for the key', async () => {
+			wasm.keyAlgorithm.mockResolvedValue('ES384');
+			await host.initialize();
+
+			await expect(host.keyAlgorithm('kid-1')).resolves.toBe('ES384');
+			expect(wasm.keyAlgorithm).toHaveBeenCalledWith('kid-1');
 		});
 	});
 });
