@@ -21,6 +21,7 @@ import { WscdManagerClientContextProvider } from './context/WscdManagerClientCon
 import { TokenStatusListsContextProvider } from './context/TokenStatusListsContextProvider';
 import { ActiveTabProvider } from './hocs/ActiveTabProvider';
 import { OpenIdReissuanceContextProvider } from './context/OpenIdReissuanceContextProvider';
+import { NotificationContextProvider } from './context/NotificationContextProvider';
 
 type RootProviderProps = {
 	children: ReactNode;
@@ -34,27 +35,29 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 					<AppSettingsProvider>
 						<ActiveTabProvider>
 							<SessionContextProvider>
-								<TokenStatusListsContextProvider>
-									<CredentialsContextProvider>
-										<WscdManagerClientContextProvider>
-											<OIDFlowTransportProvider>
-												<WebSocketSignHandlerProvider>
-													<OpenID4VPContextProvider>
-														<TxCodeInputProvider>
-															<ToastProvider>
-																<OpenIdReissuanceContextProvider>
-																	<WalletCompanionProvider>
-																		{children}
-																	</WalletCompanionProvider>
-																</OpenIdReissuanceContextProvider>
-															</ToastProvider>
-														</TxCodeInputProvider>
-													</OpenID4VPContextProvider>
-												</WebSocketSignHandlerProvider>
-											</OIDFlowTransportProvider>
-										</WscdManagerClientContextProvider>
-									</CredentialsContextProvider>
-								</TokenStatusListsContextProvider>
+								<NotificationContextProvider>
+									<TokenStatusListsContextProvider>
+										<CredentialsContextProvider>
+											<WscdManagerClientContextProvider>
+												<OIDFlowTransportProvider>
+													<WebSocketSignHandlerProvider>
+														<OpenID4VPContextProvider>
+															<TxCodeInputProvider>
+																<ToastProvider>
+																	<OpenIdReissuanceContextProvider>
+																		<WalletCompanionProvider>
+																			{children}
+																		</WalletCompanionProvider>
+																	</OpenIdReissuanceContextProvider>
+																</ToastProvider>
+															</TxCodeInputProvider>
+														</OpenID4VPContextProvider>
+													</WebSocketSignHandlerProvider>
+												</OIDFlowTransportProvider>
+											</WscdManagerClientContextProvider>
+										</CredentialsContextProvider>
+									</TokenStatusListsContextProvider>
+								</NotificationContextProvider>
 							</SessionContextProvider>
 						</ActiveTabProvider>
 					</AppSettingsProvider>

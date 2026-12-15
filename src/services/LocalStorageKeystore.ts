@@ -176,6 +176,14 @@ export interface LocalStorageKeystore {
 		CommitCallback,
 	]>,
 	/**
+	 * A `null` value deletes the entry.
+	 */
+	setExtensions(entries: { namespace: string, key: string, value: string | null }[]): Promise<[
+		{},
+		AsymmetricEncryptedContainer,
+		CommitCallback,
+	]>,
+	/**
 	 * Sync with remote private data without requiring re-authentication.
 	 * Uses the existing mainKey to decrypt remote data and merges it with local data.
 	 * @param remotePrivateDataRaw - Raw private data bytes from the server
@@ -972,6 +980,25 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		});
 	}, [editPrivateData, openPrivateData]);
 
+	const setExtensions = useCallback(async (
+		entries: { namespace: string, key: string, value: string | null }[],
+	): Promise<[
+		{},
+		AsymmetricEncryptedContainer,
+		CommitCallback,
+	]> => {
+		let [walletStateContainer, ,] = await openPrivateData();
+		walletStateContainer = await foldOldEventsIntoBaseState(walletStateContainer);
+		for (const { namespace, key, value } of entries) {
+			walletStateContainer = await addSetExtensionEvent(walletStateContainer, namespace, key, value);
+		}
+
+		return editPrivateData(async (originalContainer) => {
+			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			return [{}, newContainer];
+		});
+	}, [editPrivateData, openPrivateData]);
+
 	const syncWithRemoteData = useCallback(async (remotePrivateDataRaw: Uint8Array): Promise<Result<keystore.AsymmetricEncryptedContainer, 'keystoreNotOpen' | 'mergeFailed' | 'unsupportedVersion'> > => {
 		if (!privateData || !mainKey) {
 			return err('keystoreNotOpen');
@@ -1088,6 +1115,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		saveCredentialIssuanceSessions,
 		getCredentialIssuanceSessionByState,
 		alterSettings,
+		setExtensions,
 		syncWithRemoteData,
 		exportToWscdContainer,
 		importFromWscdContainer,
@@ -1121,6 +1149,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		saveCredentialIssuanceSessions,
 		getCredentialIssuanceSessionByState,
 		alterSettings,
+		setExtensions,
 		syncWithRemoteData,
 		exportToWscdContainer,
 		importFromWscdContainer,

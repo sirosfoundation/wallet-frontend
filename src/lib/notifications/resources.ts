@@ -55,6 +55,7 @@ function notificationSchema<
 	P extends z.ZodType,
 >(type: T, subjectKind: K, payload: P) {
 	return z.object({
+		id: z.string(),
 		type: z.literal(type),
 		createdAt: z.number().int(),
 		subject: NotificationSubjectKind.schema(subjectKind),
