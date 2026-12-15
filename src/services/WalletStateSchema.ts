@@ -47,6 +47,7 @@ export function getSchema(schemaVersion: number): WalletStateOperations<WalletSt
 
 export enum WalletStateExtension {
 	OID4VCI_REFRESH = 'org.siros.oid4vci.refresh',
+	NOTIFICATIONS = 'org.siros.notifications',
 }
 
 export async function createWalletSessionEvent(container: WalletStateContainer): Promise<{ schemaVersion: number, eventId: number, parentHash: string, timestampSeconds: number }> {
