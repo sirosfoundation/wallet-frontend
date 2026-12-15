@@ -68,8 +68,6 @@ export const NotificationContextProvider: FC<PropsWithChildren> = ({
 		return () => {
 			instance?.dispose();
 			setInbox(null);
-			storageListenersRef.current.clear();
-			storageRef.current = null;
 		};
 	}, [isLoggedIn]);
 
