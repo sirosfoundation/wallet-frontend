@@ -352,7 +352,11 @@ export class OIDFlowWmpTransport extends OIDFlowWebSocketTransport {
 				wmp: this.wmp.meta(),
 				flow_type: 'oid4vci',
 				flow_id: flowId,
-				params: dropUndefined(start),
+				// key_algorithms: the wallet's key algorithms, most preferred first, so
+				// the engine negotiates the proof algorithm against the issuer up front
+				// rather than failing at the sign step for an ES384-only issuer. An
+				// engine that does not read it ignores it; its default is this same list.
+				params: { ...dropUndefined(start), key_algorithms: ['ES256', 'ES384'] },
 			});
 		} catch (e) {
 			// Answer the caller through the waiter (its timer cleared), so no

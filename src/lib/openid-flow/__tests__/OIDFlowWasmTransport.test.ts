@@ -180,6 +180,7 @@ describe('OIDFlowWasmTransport: authorization-code issuance', () => {
 			credential_offer: `openid-credential-offer://?credential_offer=${encodeURIComponent(OFFER_JSON)}`,
 			redirect_uri: REDIRECT,
 			client_id: 'wallet-client-1',
+			key_algorithms: ['ES256', 'ES384'],
 		});
 		const pending = JSON.parse(storage.getItem(PENDING_AUTHORIZATION_KEY)!);
 		expect(pending).toMatchObject({
@@ -1208,7 +1209,7 @@ describe('OIDFlowWasmTransport: the engine on the backend (remoteEngine)', () =>
 
 		expect(issuerCalls).toEqual([]);
 		const start = engine.calls.find((c) => c.method === 'wmp.flow.start')!;
-		expect(start.params.params).toEqual({ credential_offer_uri: OFFER_URI, redirect_uri: REDIRECT });
+		expect(start.params.params).toEqual({ credential_offer_uri: OFFER_URI, redirect_uri: REDIRECT, key_algorithms: ['ES256', 'ES384'] });
 		// The issuer comes from the engine's offer_parsed.
 		expect(r).toMatchObject({ success: true, authorizationRequired: true, credentialIssuerIdentifier: 'https://issuer.example' });
 	});
@@ -1225,6 +1226,7 @@ describe('OIDFlowWasmTransport: the engine on the backend (remoteEngine)', () =>
 			credential_offer: `openid-credential-offer://?credential_offer=${encodeURIComponent(OFFER_JSON)}`,
 			redirect_uri: REDIRECT,
 			client_id: 'e2e-test-client',
+			key_algorithms: ['ES256', 'ES384'],
 		});
 	});
 
@@ -1464,6 +1466,30 @@ describe('createTrustPdp: a trust request with no resource_type (nit)', () => {
 		const r = await pdp.evaluate({ resource_type: 'credential-issuer', subject: 'https://issuer.example' } as never);
 		expect(r.trusted).toBe(true);
 		expect(evaluateIssuerTrust).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('OIDFlowWasmTransport: advertises the wallet key algorithms at flow start (review #5b)', () => {
+	const PRE_AUTH_OFFER = JSON.stringify({
+		credential_issuer: 'https://issuer.example',
+		credential_configuration_ids: ['pid'],
+		grants: { 'urn:ietf:params:oauth:grant-type:pre-authorized_code': { 'pre-authorized_code': 'pac-1' } },
+	});
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); stubIssuer(); });
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	it('sends key_algorithms (ES256 then ES384) in the oid4vci flow start', async () => {
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p) => {
+				engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: { credential: 'eyJ.pre', deferred: false } });
+				return {};
+			},
+		});
+		const t = transport(engine, storage);
+		await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		const start = engine.calls.find((c) => c.method === 'wmp.flow.start');
+		expect(start?.params?.params?.key_algorithms).toEqual(['ES256', 'ES384']);
 	});
 });
 

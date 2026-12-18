@@ -512,6 +512,12 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 					: { credential_offer: `openid-credential-offer://?credential_offer=${encodeURIComponent(JSON.stringify(offer))}` }),
 				redirect_uri: params.redirectUri,
 				...(clientId ? { client_id: clientId } : {}),
+				// The wallet's key algorithms, most preferred first, so the engine
+				// negotiates the proof algorithm against the issuer up front instead
+				// of only discovering an ES384-only issuer at the sign step. An engine
+				// that does not read it (pre-0.19) ignores it; the default it would
+				// otherwise assume is this same list.
+				key_algorithms: [...SUPPORTED_KEY_ALGORITHMS],
 			},
 		}).catch((err) => this.failFlow(flow, err));
 
