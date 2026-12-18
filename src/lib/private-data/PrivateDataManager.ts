@@ -9,8 +9,8 @@ import Worker from './worker?worker';
 import { byteArrayEquals, SendToWorker, toBase64Url, WorkerClient } from '../utils';
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
-import { getKnownUser, updateKnownUser } from '../known-users';
-import { WorkerError } from './resources';
+import { deleteKnownUser, getKnownUser, updateKnownUser } from '../known-users';
+import { PrivateDataNetworkError, WorkerError } from './resources';
 
 export type PrivateDataManagerOptions = {
 	sessionStorage: Storage;
@@ -252,12 +252,18 @@ export class PrivateDataManager {
 		const known = getKnownUser(this.#localStorage, userId)?.passkeys ?? [];
 		if (known.length > 0) return known;
 
-		const steps = await this.#apiClient.getChainSteps();
+		const steps = await this.#fetchSteps();
 
 		return await this.#worker.send({
 			action: 'chain.unverified_passkeys',
 			steps,
+			userId,
 		});
+	}
+
+	public async forgetUser(userId: string) {
+		deleteKnownUser(this.#localStorage, userId);
+		await this.#worker.send({ action: 'chain.forget', userId });
 	}
 
 	public dispose() {
@@ -271,10 +277,11 @@ export class PrivateDataManager {
 	) {
 		const account = getKnownUser(this.#localStorage, userId);
 
-		const steps = await this.#apiClient.getChainSteps();
+		const steps = await this.#fetchSteps();
 
 		const chain = await this.#worker.send({
 			action: 'chain.load',
+			userId,
 			credentialId,
 			steps,
 			prfOutput,
@@ -307,6 +314,7 @@ export class PrivateDataManager {
 		const session = await this.#worker.send({
 			action: 'session.create',
 			credentialId,
+			userId,
 			validForSecs: 60 * 60 * 24,
 		});
 
@@ -322,6 +330,15 @@ export class PrivateDataManager {
 
 		sessionState.write(this.#sessionStorage);
 		this.#sessionState = sessionState;
+	}
+
+	async #fetchSteps(): Promise<Uint8Array[] | undefined> {
+		try {
+			return await this.#apiClient.getChainSteps();
+		} catch (err) {
+			if (err instanceof PrivateDataNetworkError) return undefined;
+			throw err;
+		}
 	}
 
 	async #encrypt(
@@ -347,11 +364,12 @@ export class PrivateDataManager {
 		const remembered = knownUser.headHash;
 		if (!remembered) throw new Error('No head hash found');
 
-		const steps = await this.#apiClient.getChainSteps();
+		const steps = await this.#fetchSteps();
 
 		await send({
 			action: 'chain.reload',
 			steps,
+			userId: saved.userId,
 			credentialId: saved.credentialId,
 			remembered,
 		});

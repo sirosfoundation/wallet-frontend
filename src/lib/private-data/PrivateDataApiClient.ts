@@ -6,6 +6,7 @@ import type {
 } from '@sirosfoundation/http-client';
 import { joinUrl } from '@/lib/utils/url';
 import { fromBase64 } from '../utils';
+import { PrivateDataNetworkError } from './resources';
 
 export type PrivateDataApiClientOptions = {
 	httpClient: HttpClient;
@@ -58,15 +59,19 @@ export class PrivateDataApiClient {
 		const options: HttpClientRequestOptions = {};
 
 		const res = await (async () => {
-			switch (method) {
-				case 'GET':
-					return await this.#httpClient.get(fullUrl, headers, options);
-				case 'POST':
-					return await this.#httpClient.post(fullUrl, body, headers, options);
-				case 'PUT':
-					return await this.#httpClient.put(fullUrl, body, headers, options);
-				case 'DELETE':
-					return await this.#httpClient.delete(fullUrl, headers, options);
+			try {
+				switch (method) {
+					case 'GET':
+						return await this.#httpClient.get(fullUrl, headers, options);
+					case 'POST':
+						return await this.#httpClient.post(fullUrl, body, headers, options);
+					case 'PUT':
+						return await this.#httpClient.put(fullUrl, body, headers, options);
+					case 'DELETE':
+						return await this.#httpClient.delete(fullUrl, headers, options);
+				}
+			} catch (err) {
+				throw new PrivateDataNetworkError(`${method} ${path} failed`, { cause: err });
 			}
 		})();
 

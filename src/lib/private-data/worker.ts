@@ -4,6 +4,7 @@ import init, {
 	SessionPermit,
 	encryptForAccountRecipients,
 } from '@sirosfoundation/wallet-private-data';
+import localforage from 'localforage';
 import {
 	ChainInfo,
 	SerializedWorkerError,
@@ -24,6 +25,7 @@ let poisoned: boolean = false;
 
 let chain: TrustedPasskeyChain | null = null;
 let currentCredentialId: Uint8Array | null = null;
+let currentUserId: string | null = null;
 let sessionKeys: SessionKeys | null = null;
 let sessionPermit: SessionPermit | null = null;
 
@@ -48,6 +50,7 @@ const HANDLER_MAP: WorkerHandlerMap = {
 	'chain.next_step_add': chainNextStepAddHandler,
 	'chain.next_step_remove': chainNextStepRemoveHandler,
 	'chain.append': chainAppendHandler,
+	'chain.forget': chainForgetHandler,
 	'session.create': sessionCreateHandler,
 	'session.restore_keys': sessionRestoreKeysHandler,
 	encrypt: encryptHandler,
@@ -112,12 +115,13 @@ async function chainCreateHandler({
 
 async function chainLoadHandler({
 	steps,
+	userId,
 	credentialId,
 	prfOutput,
 	remembered,
 }: WorkerMessageOf<'chain.load'>): Promise<WorkerResultOf<'chain.load'>> {
 	const loaded = await TrustedPasskeyChain.load(
-		steps,
+		steps ?? await readSteps(userId),
 		credentialId,
 		prfOutput,
 		remembered,
@@ -126,23 +130,28 @@ async function chainLoadHandler({
 	chain = loaded;
 
 	currentCredentialId = credentialId;
+	currentUserId = userId;
+	await writeSteps(userId, chain);
 
 	return chainInfo(chain);
 }
 
 async function chainReloadHandler({
 	steps,
+	userId,
 	credentialId,
 	remembered,
 }: WorkerMessageOf<'chain.reload'>): Promise<WorkerResultOf<'chain.reload'>> {
 	const loaded = await TrustedPasskeyChain.reload(
-		steps,
+		steps ?? await readSteps(userId),
 		credentialId,
 		remembered,
 	);
 	chain?.free();
 	chain = loaded;
 	currentCredentialId = null;
+	currentUserId = userId;
+	await writeSteps(userId, chain);
 
 	return chainInfo(chain);
 }
@@ -168,10 +177,12 @@ async function chainDeauthorizeHandler({
 
 async function chainUnverifiedPasskeysHandler({
 	steps,
+	userId,
 }: WorkerMessageOf<'chain.unverified_passkeys'>): Promise<
 	WorkerResultOf<'chain.unverified_passkeys'>
 > {
-	return TrustedPasskeyChain.unverifiedPasskeys(steps).map((up) => {
+	const source = steps ?? await readSteps(userId);
+	return TrustedPasskeyChain.unverifiedPasskeys(source).map((up) => {
 		const plain = { credentialId: up.credentialId, prfInput: up.prfInput };
 		up.free();
 		return plain;
@@ -214,11 +225,19 @@ async function chainAppendHandler({
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
 
 	await chain.append(step);
+	if (currentUserId) await writeSteps(currentUserId, chain);
 
 	return chainInfo(chain);
 }
 
+async function chainForgetHandler({
+	userId,
+}: WorkerMessageOf<'chain.forget'>): Promise<WorkerResultOf<'chain.forget'>> {
+	await deleteSteps(userId);
+}
+
 async function sessionCreateHandler({
+	userId,
 	credentialId,
 	validForSecs,
 }: WorkerMessageOf<'session.create'>): Promise<
@@ -231,6 +250,10 @@ async function sessionCreateHandler({
 	) {
 		throw new WorkerError('chain_mismatch', 'Chain belongs to another passkey');
 	}
+
+	// A chain made at signup gets its userId, and is first cached, here.
+	currentUserId = userId;
+	await writeSteps(userId, chain);
 
 	sessionKeys?.free();
 	sessionKeys = null;
@@ -383,6 +406,7 @@ async function resetHandler(
 	chain?.free();
 	chain = null;
 	currentCredentialId = null;
+	currentUserId = null;
 	sessionKeys?.free();
 	sessionKeys = null;
 	sessionPermit?.free();
@@ -421,4 +445,32 @@ function errorCode(err: unknown): WorkerErrorCode {
 	if (typeof code === 'string') return code as WorkerErrorCode;
 	if (err instanceof WebAssembly.RuntimeError) return 'wasm_panic';
 	return 'unknown';
+}
+
+// =============================================================================
+// Chain cache
+// =============================================================================
+
+/**
+ * Only steps this worker has accepted are written, and every read is
+ * checked again against the remembered head, so a tampered cache is refused
+ * like a tampered server.
+ */
+const chainCache = localforage.createInstance({
+	name: 'PrivateData',
+	storeName: 'chains',
+});
+
+async function readSteps(userId: string): Promise<Uint8Array[]> {
+	const steps = await chainCache.getItem<Uint8Array[]>(userId);
+	if (!steps) throw new WorkerError('no_cached_chain', 'No cached chain');
+	return steps;
+}
+
+async function writeSteps(userId: string, chain: TrustedPasskeyChain) {
+	await chainCache.setItem(userId, chain.steps());
+}
+
+async function deleteSteps(userId: string) {
+	await chainCache.removeItem(userId);
 }

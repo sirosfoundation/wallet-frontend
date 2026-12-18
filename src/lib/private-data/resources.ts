@@ -41,6 +41,7 @@ export class WorkerError extends Error {
 		this.code = code;
 	}
 }
+export class PrivateDataNetworkError extends Error {}
 
 
 /**

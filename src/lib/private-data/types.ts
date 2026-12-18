@@ -17,14 +17,16 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'chain.load',
-		steps: Uint8Array[],
+		steps?: Uint8Array[],
+		userId: string,
 		credentialId: Uint8Array,
 		prfOutput: Uint8Array,
 		remembered?: Uint8Array,
 	}
 	| {
 		action: 'chain.reload',
-		steps: Uint8Array[],
+		steps?: Uint8Array[],
+		userId: string,
 		credentialId: Uint8Array,
 		remembered: Uint8Array,
 	}
@@ -34,7 +36,8 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'chain.unverified_passkeys',
-		steps: Uint8Array[],
+		userId: string,
+		steps?: Uint8Array[],
 	}
 	| {
 		action: 'chain.next_step_add',
@@ -51,7 +54,12 @@ export type WorkerMessage = {
 		step: Uint8Array,
 	}
 	| {
+		action: 'chain.forget',
+		userId: string,
+	}
+	| {
 		action: 'session.create',
+		userId: string,
 		credentialId: Uint8Array,
 		validForSecs: number,
 	}
@@ -125,6 +133,10 @@ export type WorkerResponse = (
 	| {
 		action: 'chain.append',
 		result: ChainInfo,
+	}
+	| {
+		action: 'chain.forget',
+		result: undefined,
 	}
 	| {
 		action: 'session.create',
@@ -236,6 +248,7 @@ export type WorkerErrorCode =
 	| 'no_chain'
 	| 'chain_mismatch'
 	| 'chain_exists'
+	| 'no_cached_chain'
 	| 'no_session'
 	| 'cannot_decrypt'
 	| 'wasm_init_failed'
