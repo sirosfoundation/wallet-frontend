@@ -161,6 +161,18 @@ export function useApi({
 		localStorage.removeItem('privateDataEtag');
 	}, []);
 
+	const hasPendingUpload = useCallback((): boolean => {
+		return !!userHandle && localStorage.getItem(`privateDataPendingUpload:${userHandle}`) !== null;
+	}, [userHandle]);
+
+	const markPendingUpload = useCallback(() => {
+		if (userHandle) localStorage.setItem(`privateDataPendingUpload:${userHandle}`, '1');
+	}, [userHandle]);
+
+	const clearPendingUpload = useCallback(() => {
+		if (userHandle) localStorage.removeItem(`privateDataPendingUpload:${userHandle}`);
+	}, [userHandle]);
+
 	const authedRequest = useTokenRequest(authTokens, 'backend', getPrivateDataEtag);
 	const anonRequest = useTokenRequest(authTokens, 'anonymous');
 
@@ -297,7 +309,13 @@ export function useApi({
 			if (!isOnline) {
 				return ok.EMPTY;
 			}
-			const getPrivateDataResponse = await get('/user/session/private-data', { headers: { 'If-None-Match': getPrivateDataEtag() } });
+			// With a pending upload, fetch the remote copy even if it's unchanged,
+			// so the merge below uploads it.
+			const pendingUpload = hasPendingUpload();
+			const getPrivateDataResponse = await get(
+				'/user/session/private-data',
+				{ headers: pendingUpload ? {} : { 'If-None-Match': getPrivateDataEtag() } },
+			);
 			if (getPrivateDataResponse.status === 304) {
 				return ok.EMPTY; // already synced
 			}
@@ -321,6 +339,7 @@ export function useApi({
 							}),
 						);
 						if (updateResp.status === 204) {
+							clearPendingUpload();
 							console.debug('syncPrivateData: merged remote and local data successfully');
 							return ok.EMPTY;
 						}
@@ -353,7 +372,7 @@ export function useApi({
 			return err('syncFailed');
 		}
 
-	}, [getPrivateDataEtag, get, navigate, isOnline, post, updatePrivateDataEtag]);
+	}, [getPrivateDataEtag, get, navigate, isOnline, post, updatePrivateDataEtag, hasPendingUpload, clearPendingUpload]);
 
 	const updateShowWelcome = useCallback((showWelcome: boolean): void => {
 		if (sessionState) {
@@ -408,6 +427,9 @@ export function useApi({
 		newPrivateData: EncryptedContainer,
 	): Promise<void> => {
 		try {
+			// Cleared only once the upload succeeds, so offline writes, conflicts
+			// and failures all leave it set for the next sync.
+			markPendingUpload();
 			if (!isOnline) {
 				logger.debug("Cannot write to remote keystore while offline");
 				return;
@@ -416,6 +438,7 @@ export function useApi({
 				await post('/user/session/private-data', serializePrivateData(newPrivateData)),
 			);
 			if (updateResp.status === 204) {
+				clearPendingUpload();
 				return;
 			} else {
 				logger.error("Failed to update private data", updateResp.status, updateResp);
@@ -431,7 +454,7 @@ export function useApi({
 			}
 			throw e;
 		}
-	}, [post, updatePrivateDataEtag, cachedUsers, userHandle, syncPrivateData, isOnline]);
+	}, [post, updatePrivateDataEtag, cachedUsers, userHandle, syncPrivateData, isOnline, markPendingUpload, clearPendingUpload]);
 
 	const getAllVerifiers = useCallback(async (): Promise<Verifier[]> => {
 		try {
