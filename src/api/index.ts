@@ -1,4 +1,4 @@
-import axios, { AxiosResponse } from 'axios';
+import axios, { AxiosResponse, isAxiosError } from 'axios';
 import { ok, err, Result } from '@sirosfoundation/result';
 
 import * as config from '../config';
@@ -309,6 +309,13 @@ export function useApi({
 			if (!isOnline) {
 				return ok.EMPTY;
 			}
+
+			try {
+				await privateDataManager?.uploadPendingPermit();
+			} catch (e) {
+				logger.warn('syncPrivateData: failed to upload pending permit', e);
+			}
+
 			// With a pending upload, fetch the remote copy even if it's unchanged,
 			// so the merge below uploads it.
 			const pendingUpload = hasPendingUpload();
@@ -372,7 +379,7 @@ export function useApi({
 			return err('syncFailed');
 		}
 
-	}, [getPrivateDataEtag, get, navigate, isOnline, post, updatePrivateDataEtag, hasPendingUpload, clearPendingUpload]);
+	}, [getPrivateDataEtag, get, navigate, isOnline, post, updatePrivateDataEtag, hasPendingUpload, clearPendingUpload, privateDataManager]);
 
 	const updateShowWelcome = useCallback((showWelcome: boolean): void => {
 		if (sessionState) {
@@ -415,9 +422,10 @@ export function useApi({
 			showLabelSecurityKey: authenticationType === 'signup',
 		});
 
-		// The device's copy lives in the keystore's own store, encrypted for
-		// this session; this record only keeps the account details.
-		await addItem('users', userRecord.uuid, { ...userRecord, privateData: undefined });
+		// Keeps the offline copy the keystore stored here; the server's copy
+		// must not replace it.
+		const existing = await getItem('users', userRecord.uuid);
+		await addItem('users', userRecord.uuid, { ...userRecord, privateData: existing?.privateData });
 		if (isOnline) {
 			await fetchInitialData(userRecord.uuid).catch((error) => logger.error('Error in performGetRequests', error));
 		}
@@ -445,6 +453,13 @@ export function useApi({
 				return Promise.reject(updateResp);
 			}
 		} catch (e) {
+			// The app can still think it's online right after the backend
+			// goes away. Treat that like offline, so the caller still stores
+			// the change locally; the pending upload syncs it later.
+			if (isAxiosError(e) && !e.response) {
+				logger.debug("Backend unreachable, keeping the write for the next sync");
+				return;
+			}
 			logger.error("Failed to update private data", e, e?.response?.status);
 			if ((e?.response?.status === 412 && (e?.headers ?? {})['x-private-data-etag']) || (e.cause === 'x-private-data-etag')) {
 				logger.error("Private data version conflict", { cause: 'x-private-data-etag' });
@@ -554,7 +569,7 @@ export function useApi({
 			// fetched separately using a freshly-minted access token (which also
 			// validates that the new session works end-to-end).
 			let userRecord: any;
-			let serializedPrivateData: Uint8Array;
+			let privateData: EncryptedContainer;
 
 			if (isOnline) {
 				const finishResult = await authServer.loginFinish(
@@ -567,7 +582,8 @@ export function useApi({
 				const privateDataResp = updatePrivateDataEtag(
 					await authedRequest.get('/user/session/private-data'),
 				);
-				serializedPrivateData = privateDataResp.data.privateData;
+				const serializedPrivateData: Uint8Array = privateDataResp.data.privateData;
+				privateData = await parsePrivateData(serializedPrivateData);
 				userRecord = {
 					uuid: finishResult.uuid,
 					displayName: finishResult.displayName,
@@ -577,9 +593,10 @@ export function useApi({
 				};
 			} else {
 				const userId = UserId.fromUserHandle(response.userHandle);
-				const user = await getItem("users", userId.id);
-				serializedPrivateData = user.privateData;
-				userRecord = user;
+				userRecord = await getItem("users", userId.id);
+				const localCopy = await keystore.readLocalCopy(toBase64Url(response.userHandle));
+				if (!userRecord || !localCopy) throw new Error('No local copy to log in with offline');
+				privateData = localCopy;
 			}
 
 			const knownUser = getKnownUser(window.localStorage, userRecord.uuid);
@@ -596,10 +613,7 @@ export function useApi({
 				headHash: knownUser?.headHash,
 			});
 
-			const privateData = await parsePrivateData(serializedPrivateData);
-			const passkeys = isOnline
-				? await privateDataManager.passkeysForPrompt(userRecord.uuid)
-				: [];
+			const passkeys = await privateDataManager.passkeysForPrompt(userRecord.uuid);
 			const privateDataUpdate = await keystore.unlockPrf(
 				privateData,
 				passkeys,
@@ -609,13 +623,11 @@ export function useApi({
 					...userRecord,
 					userHandle: new Uint8Array(response.userHandle),
 				},
-				isOnline ?
-					async (credId, _input, output) => privateDataManager.unlock(
-						userRecord.uuid,
-						credId,
-						output,
-					)
-				: undefined
+				async (credId, _input, output) => privateDataManager.unlock(
+					userRecord.uuid,
+					credId,
+					output,
+				),
 			);
 			if (privateDataUpdate) {
 				const [newPrivateData, keystoreCommit] = privateDataUpdate;

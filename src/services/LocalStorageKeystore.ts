@@ -13,6 +13,7 @@ import type { AsymmetricEncryptedContainer, AsymmetricEncryptedContainerKeys, En
 import { WalletStateUtils } from "./WalletStateUtils";
 import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeleteCredentialIssuanceSessionEvent, addDeleteKeypairEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, CurrentSchema, foldOldEventsIntoBaseState, foldState, mergeEventHistories } from "./WalletStateSchema";
 import { UserId } from "@/api/types";
+import { addItem, getItem, removeItem } from "@/indexedDB";
 import { UnsupportedSchemaVersionError, WalletStateContainerGeneric } from "./WalletStateSchemaCommon";
 import { ExportedWscdContainer, WscdContainer } from "@/lib/wscd-manager";
 import { useErrorBoundary } from "react-error-boundary";
@@ -100,6 +101,7 @@ export interface LocalStorageKeystore {
 	 * this device.
 	 */
 	storeSessionCopy(userHandleB64u: string): Promise<void>,
+	readLocalCopy(userHandleB64u: string): Promise<EncryptedContainer | null>,
 	getCachedUsers(): CachedUser[],
 	forgetCachedUser(user: CachedUser): void,
 	updateCachedUserDisplayName(userHandleB64u: string, displayName: string): void,
@@ -254,6 +256,23 @@ export function useLocalStorageKeystore(
 	}, [writePrivateDataOnIdb, setPrivateData]);
 
 	/**
+	 * Kept in the `users` store, which survives logout (unlike this hook's own
+	 * database), so the passkey can open it for an offline login. Only
+	 * forgetting the account removes it.
+	 */
+	const writeOfflineCopy = useCallback(async (container: EncryptedContainer, userHandleB64u: string) => {
+		const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+		const record = await getItem("users", userId);
+		await addItem("users", userId, { ...record, privateData: keystore.serializePrivateData(container) });
+	}, []);
+
+	const readLocalCopy = useCallback(async (userHandleB64u: string): Promise<EncryptedContainer | null> => {
+		const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+		const record = await getItem("users", userId);
+		return record?.privateData ? await keystore.parsePrivateData(record.privateData) : null;
+	}, []);
+
+	/**
 	 * Keeps the copy on this device encrypted for this session, so a reload
 	 * can read it with the session keys. `container` is the uploaded one.
 	 */
@@ -271,8 +290,9 @@ export function useLocalStorageKeystore(
 			if (!(err instanceof WorkerError && err.code === 'no_session')) throw err;
 		}
 		await writePrivateDataOnIdb(local, userHandleB64u);
+		await writeOfflineCopy(local, userHandleB64u);
 		setPrivateData(local);
-	}, [onEncryptForSession, writePrivateDataOnIdb, setPrivateData]);
+	}, [onEncryptForSession, writePrivateDataOnIdb, writeOfflineCopy, setPrivateData]);
 
 	const closeSessionTabLocal = useCallback(
 		async (): Promise<void> => {
@@ -472,7 +492,9 @@ export function useLocalStorageKeystore(
 					if (localStorage.getItem(pendingUploadKey(userHandleB64u)) === null) {
 						return container;
 					}
-					const localPrivateData = await readPrivateDataFromIdb(userHandleB64u);
+					// Not this hook's own store: logout destroys that, and changes
+					// made offline before a logout still have to be merged.
+					const localPrivateData = await readLocalCopy(userHandleB64u);
 					if (!localPrivateData) {
 						return container;
 					}
@@ -544,7 +566,7 @@ export function useLocalStorageKeystore(
 		setGlobalTabId,
 		tabId,
 		storeLocally,
-		readPrivateDataFromIdb,
+		readLocalCopy,
 		assertKeystoreOpen,
 		isKeystoreOpen,
 		onEncrypt,
@@ -620,6 +642,7 @@ export function useLocalStorageKeystore(
 
 	const forgetCachedUser = useCallback((user: CachedUser): void => {
 		setCachedUsers((cachedUsers) => cachedUsers.filter((cu) => cu.userHandleB64u !== user.userHandleB64u));
+		void removeItem("users", UserId.fromUserHandle(fromBase64Url(user.userHandleB64u)).id);
 	}, [setCachedUsers]);
 
 	const updateCachedUserDisplayName = useCallback((userHandleB64u: string, displayName: string): void => {
@@ -941,8 +964,9 @@ export function useLocalStorageKeystore(
 		const [content] = await keystore.openPrivateData(mainKey, privateData, onDecrypt);
 		const local = await keystore.toSessionCopy(privateData, content, onEncryptForSession);
 		await writePrivateDataOnIdb(local, userHandleB64u);
+		await writeOfflineCopy(local, userHandleB64u);
 		setPrivateData(local);
-	}, [assertKeystoreOpen, onDecrypt, onEncryptForSession, writePrivateDataOnIdb, setPrivateData]);
+	}, [assertKeystoreOpen, onDecrypt, onEncryptForSession, writePrivateDataOnIdb, writeOfflineCopy, setPrivateData]);
 
 	const exportToWscdContainer = useCallback(async (): Promise<WscdContainer> => {
 		const keypairs = calculatedWalletState?.keypairs ?? [];
@@ -1010,6 +1034,7 @@ export function useLocalStorageKeystore(
 		getPrfKeyFromSession,
 		upgradePrfKey,
 		storeSessionCopy,
+		readLocalCopy,
 		getCachedUsers,
 		forgetCachedUser,
 		updateCachedUserDisplayName,
@@ -1038,6 +1063,7 @@ export function useLocalStorageKeystore(
 		getPrfKeyFromSession,
 		upgradePrfKey,
 		storeSessionCopy,
+		readLocalCopy,
 		getCachedUsers,
 		forgetCachedUser,
 		updateCachedUserDisplayName,

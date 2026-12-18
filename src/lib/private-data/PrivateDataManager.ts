@@ -10,7 +10,7 @@ import { byteArrayEquals, SendToWorker, toBase64Url, WorkerClient } from '../uti
 import { PrivateDataApiClient } from './PrivateDataApiClient';
 import { logger } from '@/logger';
 import { deleteKnownUser, getKnownUser, updateKnownUser } from '../known-users';
-import { PrivateDataNetworkError, WorkerError } from './resources';
+import { PERMIT_UPLOAD_PENDING_KEY, PrivateDataNetworkError, WorkerError } from './resources';
 
 export type PrivateDataManagerOptions = {
 	sessionStorage: Storage;
@@ -115,6 +115,7 @@ export class PrivateDataManager {
 		} finally {
 			this.#sessionState = null;
 			PrivateDataSessionState.clear(this.#sessionStorage);
+			this.#sessionStorage.removeItem(PERMIT_UPLOAD_PENDING_KEY);
 		}
 
 		if (permitHash) {
@@ -133,7 +134,7 @@ export class PrivateDataManager {
 		await this.#resumed;
 
 		const permits = this.#sessionState
-			? await this.#apiClient.getPermits()
+			? await this.#permitsForEncrypt(this.#sessionState.permit)
 			: [];
 
 		const result = await this.#encrypt(plaintext, externalAad, permits);
@@ -261,6 +262,18 @@ export class PrivateDataManager {
 		});
 	}
 
+	/**
+	 * Uploads the permit of a session started offline. Call when back online.
+	 */
+	public async uploadPendingPermit() {
+		await this.#resumed;
+		const permit = this.#sessionState?.permit;
+		if (!permit || this.#sessionStorage.getItem(PERMIT_UPLOAD_PENDING_KEY) === null) return;
+
+		await this.#apiClient.uploadPermit(permit);
+		this.#sessionStorage.removeItem(PERMIT_UPLOAD_PENDING_KEY);
+	}
+
 	public async forgetUser(userId: string) {
 		deleteKnownUser(this.#localStorage, userId);
 		await this.#worker.send({ action: 'chain.forget', userId });
@@ -326,13 +339,36 @@ export class PrivateDataManager {
 			session.permitHash,
 		);
 
-		await this.#apiClient.uploadPermit(session.permit);
+		// Offline the session still starts; other devices only encrypt for it
+		// once the permit is uploaded, see uploadPendingPermit.
+		if (navigator.onLine) {
+			try {
+				await this.#apiClient.uploadPermit(session.permit);
+			} catch (err) {
+				if (!(err instanceof PrivateDataNetworkError)) throw err;
+				this.#sessionStorage.setItem(PERMIT_UPLOAD_PENDING_KEY, '1');
+			}
+		} else {
+			this.#sessionStorage.setItem(PERMIT_UPLOAD_PENDING_KEY, '1');
+		}
 
 		sessionState.write(this.#sessionStorage);
 		this.#sessionState = sessionState;
 	}
 
+	async #permitsForEncrypt(ownPermit: Uint8Array): Promise<Uint8Array[]> {
+		if (!navigator.onLine) return [ownPermit];
+		try {
+			return await this.#apiClient.getPermits();
+		} catch (err) {
+			if (err instanceof PrivateDataNetworkError) return [ownPermit];
+			throw err;
+		}
+	}
+
 	async #fetchSteps(): Promise<Uint8Array[] | undefined> {
+		if (!navigator.onLine) return undefined;
+
 		try {
 			return await this.#apiClient.getChainSteps();
 		} catch (err) {

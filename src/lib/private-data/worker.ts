@@ -60,7 +60,13 @@ const HANDLER_MAP: WorkerHandlerMap = {
 	reset: resetHandler,
 };
 
-globalThis.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
+let queue: Promise<void> = Promise.resolve();
+
+globalThis.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+	queue = queue.then(() => handleMessage(data));
+};
+
+async function handleMessage(data: WorkerMessage) {
 	try {
 		if (poisoned) throw new WorkerError('wasm_panic', 'Worker poisoned');
 
@@ -77,7 +83,7 @@ globalThis.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
 		};
 		globalThis.postMessage({ id: data.id, error });
 	}
-};
+}
 
 // =============================================================================
 // Handlers

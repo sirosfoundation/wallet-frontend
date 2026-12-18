@@ -1,4 +1,5 @@
 import { BACKEND_URL } from '@/config';
+import { isAxiosError } from 'axios';
 import type {
 	HttpClient,
 	HttpClientRequestOptions,
@@ -50,7 +51,16 @@ export class PrivateDataApiClient {
 
 	async #request(method: HttpMethod, path: string, body?: any) {
 		const fullUrl = joinUrl(BACKEND_URL, '/user/session/private-data/', path);
-		const token = await this.#getAuthToken();
+		let token: string;
+		try {
+			token = await this.#getAuthToken();
+		} catch (err) {
+			// Axios errors without a response never reached the server.
+			if (isAxiosError(err) && !err.response) {
+				throw new PrivateDataNetworkError(`${method} ${path}: no token`, { cause: err });
+			}
+			throw err;
+		}
 		const headers = {
 			Authorization: `Bearer ${token}`,
 			// Accept: 'application/cbor',
@@ -75,6 +85,12 @@ export class PrivateDataApiClient {
 			}
 		})();
 
+		if (isNoResponse(res)) {
+			throw new PrivateDataNetworkError(`${method} ${path} failed`, {
+				cause: res.data,
+			});
+		}
+
 		if (res.status < 200 || res.status >= 300) {
 			throw new Error(`${method} ${path} failed: ${res.status}`, {
 				cause: res.data,
@@ -83,4 +99,12 @@ export class PrivateDataApiClient {
 
 		return res;
 	}
+}
+
+/**
+ * TODO: use a proper marker once http-client has one (status 0 or an error
+ * field), since this breaks if that fallback changes.
+ */
+function isNoResponse(res: { status: number, headers?: Record<string, unknown> }): boolean {
+	return res.status === 500 && Object.keys(res.headers ?? {}).length === 0;
 }

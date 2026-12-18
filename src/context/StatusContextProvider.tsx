@@ -41,7 +41,9 @@ function getNavigatorOnlineStatus(): boolean {
 }
 
 export const StatusContextProvider = ({ children }: React.PropsWithChildren) => {
-	const [isOnline, setIsOnline] = useState<boolean | null>(null);
+	// null until checked: a change from an unchecked status doesn't log the
+	// user out (see SessionContextProvider).
+	const [isOnline, setIsOnline] = useState<boolean | null>(() => navigator.onLine ? null : false);
 	const [updateAvailable, setUpdateAvailable] = useState(false);
 	const [connectivity, setConnectivity] = useState<Connectivity>({
 		navigatorOnline: null,
@@ -113,6 +115,9 @@ export const StatusContextProvider = ({ children }: React.PropsWithChildren) => 
 	}
 
 	useEffect(() => {
+		// The polling only starts later, so check once right away.
+		updateOnlineStatus();
+
 		// Add event listeners for online/offline status
 		window.addEventListener('online', () => updateOnlineStatus());
 		window.addEventListener('offline', () => updateOnlineStatus());

@@ -11,6 +11,7 @@ export const SESSION_STATE_KEY = `${KEY_PREFIX}_session_state_v1`;
 export const USER_PASSKEYS_KEY = `${KEY_PREFIX}_user_passkeys_v1`;
 export const userPasskeysKey = (userId: string) => `${USER_PASSKEYS_KEY}:${userId}`;
 export const PENDING_UPLOAD_KEY = `${KEY_PREFIX}_pending_upload_v1`;
+export const PERMIT_UPLOAD_PENDING_KEY = `${KEY_PREFIX}_permit_upload_pending_v1`;
 export const pendingUploadKey = (userHandleB64u: string) => `${PENDING_UPLOAD_KEY}:${userHandleB64u}`;
 
 /**
