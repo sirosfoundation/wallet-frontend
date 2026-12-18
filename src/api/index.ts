@@ -3,7 +3,7 @@ import { ok, err, Result } from '@sirosfoundation/result';
 
 import * as config from '../config';
 import { logger } from '../logger';
-import { fromBase64Url, jsonParseTaggedBinary, jsonStringifyTaggedBinary, toBase64Url, transformTaggedResponse } from '@/lib/utils';
+import { jsonParseTaggedBinary, jsonStringifyTaggedBinary, toBase64Url, transformTaggedResponse } from '@/lib/utils';
 import { EncryptedContainer, makeAssertionPrfExtensionInputs, parsePrivateData, serializePrivateData } from '../services/keystore';
 import { CachedUser, SESSION_USER_HANDLE_KEY, LocalStorageKeystore } from '../services/LocalStorageKeystore';
 import { UserId, Verifier } from './types';
@@ -19,7 +19,7 @@ import { AuthTokens } from '@/lib/auth';
 import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
 import { notify } from '../context/notifier';
-import { PrivateDataManager } from '@/lib/private-data';
+import { PrivateDataManager, pendingUploadKey } from '@/lib/private-data';
 import { getKnownUser, writeKnownUser } from '@/lib/known-users';
 
 const walletBackendUrl = config.BACKEND_URL;
@@ -162,15 +162,15 @@ export function useApi({
 	}, []);
 
 	const hasPendingUpload = useCallback((): boolean => {
-		return !!userHandle && localStorage.getItem(`privateDataPendingUpload:${userHandle}`) !== null;
+		return !!userHandle && localStorage.getItem(pendingUploadKey(userHandle)) !== null;
 	}, [userHandle]);
 
 	const markPendingUpload = useCallback(() => {
-		if (userHandle) localStorage.setItem(`privateDataPendingUpload:${userHandle}`, '1');
+		if (userHandle) localStorage.setItem(pendingUploadKey(userHandle), '1');
 	}, [userHandle]);
 
 	const clearPendingUpload = useCallback(() => {
-		if (userHandle) localStorage.removeItem(`privateDataPendingUpload:${userHandle}`);
+		if (userHandle) localStorage.removeItem(pendingUploadKey(userHandle));
 	}, [userHandle]);
 
 	const authedRequest = useTokenRequest(authTokens, 'backend', getPrivateDataEtag);

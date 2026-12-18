@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { ok, err, type Result } from '@sirosfoundation/result';
 import * as config from "../config";
 import { useClearStorages, useLocalStorage, useSessionStorage } from "../hooks/useStorage";
-import { fromBase64Url, jsonStringifyTaggedBinary, toBase64Url } from '@/lib/utils';
+import { fromBase64Url, toBase64Url } from '@/lib/utils';
 import { useIndexedDb } from "../hooks/useIndexedDb";
 import { useOnUserInactivity } from "../hooks/useOnUserInactivity";
 import { logger } from "../logger";
@@ -13,7 +13,6 @@ import type { AsymmetricEncryptedContainer, AsymmetricEncryptedContainerKeys, En
 import { WalletStateUtils } from "./WalletStateUtils";
 import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeleteCredentialIssuanceSessionEvent, addDeleteKeypairEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, CurrentSchema, foldOldEventsIntoBaseState, foldState, mergeEventHistories } from "./WalletStateSchema";
 import { UserId } from "@/api/types";
-import { getItem } from "@/indexedDB";
 import { UnsupportedSchemaVersionError, WalletStateContainerGeneric } from "./WalletStateSchemaCommon";
 import { ExportedWscdContainer, WscdContainer } from "@/lib/wscd-manager";
 import { useErrorBoundary } from "react-error-boundary";
@@ -21,7 +20,7 @@ import { buildTenantRoutePath, getTenantFromUrlPath } from "@/lib/tenant";
 import type { OnPrfOutput } from "./keystore";
 import type { UnverifiedPasskey } from "@/lib/private-data";
 import { getKnownUser } from "@/lib/known-users";
-import { isCannotDecrypt, WorkerError } from "@/lib/private-data";
+import { isCannotDecrypt, pendingUploadKey, WorkerError } from "@/lib/private-data";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
@@ -470,34 +469,28 @@ export function useLocalStorageKeystore(
 			}
 			else {
 				async function mergeWithLocalEncryptedPrivateData(container: [EncryptedContainer, CryptoKey, WalletStateContainerGeneric]): Promise<[EncryptedContainer, CryptoKey, WalletStateContainerGeneric]> {
-					const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u));
-					const localUser = await getItem("users", userId.id);
-					if (!localUser?.privateData) {
+					if (localStorage.getItem(pendingUploadKey(userHandleB64u)) === null) {
 						return container;
 					}
-					const localPrivateData: Uint8Array = localUser.privateData;
-					const parsedLocalEncryptedPrivateData = await keystore.parsePrivateData(localPrivateData);
-					const stringifiedLocalPrivateData = jsonStringifyTaggedBinary(localPrivateData);
-					const stringifiedSerializedNewlyUnlockedPrivateData = jsonStringifyTaggedBinary(keystore.serializePrivateData(unlockSuccess.privateData));
-					if (stringifiedLocalPrivateData !== stringifiedSerializedNewlyUnlockedPrivateData) { // local and remote are different
-						// decryption of local is required
-						const [unlockPrfResult,] = await keystore.unlockPrf(parsedLocalEncryptedPrivateData, passkeys, credential, promptForPrfRetry, undefined, onDecrypt);
-						const { privateData, mainKey } = unlockPrfResult;
-						const [localContainer, ,] = await keystore.openPrivateData(mainKey, privateData, onDecrypt);
-						const mergedContainer = await mergeEventHistories(unlockedContainer, localContainer);
-						const { newContainer } = await keystore.updateWalletState(
-							[
-								keystore.assertAsymmetricEncryptedContainer(unlockSuccess.privateData),
-								unlockSuccess.mainKey,
-							],
-							mergedContainer as CurrentSchema.WalletStateContainer,
-							onEncrypt,
-							onDecrypt,
-						);
-						const [newPrivateDataEncryptedContainer, newMainKey] = newContainer;
-						return [newPrivateDataEncryptedContainer, newMainKey, mergedContainer];
+					const localPrivateData = await readPrivateDataFromIdb(userHandleB64u);
+					if (!localPrivateData) {
+						return container;
 					}
-					return container;
+					// Locked for the trusted passkeys too, so the chain just unlocked
+					// opens it, even though it was stored for an older session.
+					const [localContainer, ,] = await keystore.openPrivateData(unlockSuccess.mainKey, localPrivateData, onDecrypt);
+					const mergedContainer = await mergeEventHistories(unlockedContainer, localContainer);
+					const { newContainer } = await keystore.updateWalletState(
+						[
+							keystore.assertAsymmetricEncryptedContainer(unlockSuccess.privateData),
+							unlockSuccess.mainKey,
+						],
+						mergedContainer as CurrentSchema.WalletStateContainer,
+						onEncrypt,
+						onDecrypt,
+					);
+					const [newPrivateDataEncryptedContainer, newMainKey] = newContainer;
+					return [newPrivateDataEncryptedContainer, newMainKey, mergedContainer];
 				}
 				const { privateData, mainKey } = unlockSuccess;
 				const [unlockedContainer, ,] = await keystore.openPrivateData(mainKey, privateData, onDecrypt);
@@ -551,6 +544,7 @@ export function useLocalStorageKeystore(
 		setGlobalTabId,
 		tabId,
 		storeLocally,
+		readPrivateDataFromIdb,
 		assertKeystoreOpen,
 		isKeystoreOpen,
 		onEncrypt,
