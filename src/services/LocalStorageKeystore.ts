@@ -10,7 +10,6 @@ import { logger } from "../logger";
 
 import * as keystore from "./keystore";
 import type { AsymmetricEncryptedContainer, AsymmetricEncryptedContainerKeys, EncryptedContainer, OpenedContainer, PrivateData, UnlockSuccess, WebauthnPrfEncryptionKeyInfo, WebauthnPrfSaltInfo } from "./keystore";
-import { MDoc } from "@auth0/mdl";
 import { WalletStateUtils } from "./WalletStateUtils";
 import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeleteCredentialIssuanceSessionEvent, addDeleteKeypairEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, CurrentSchema, foldOldEventsIntoBaseState, foldState, mergeEventHistories } from "./WalletStateSchema";
 import { UserId } from "@/api/types";
@@ -547,12 +546,10 @@ export function useLocalStorageKeystore(
 		setGlobalUserHandleB64u,
 		setCachedUsers,
 		setMainKey,
-		setPrivateData,
 		setCalculatedWalletState,
 		setTabId,
 		setGlobalTabId,
 		tabId,
-		writePrivateDataOnIdb,
 		storeLocally,
 		assertKeystoreOpen,
 		isKeystoreOpen,
@@ -587,7 +584,7 @@ export function useLocalStorageKeystore(
 				}
 			})();
 		}
-	}, [mainKey, privateData, calculatedWalletState, assertKeystoreOpen, showBoundary, userHandleB64u, closeSessionTabLocal, navigate]);
+	}, [mainKey, privateData, calculatedWalletState, assertKeystoreOpen, showBoundary, userHandleB64u, closeSessionTabLocal, navigate, onDecrypt]);
 
 	const init = useCallback(async (
 		mainKey: CryptoKey,
