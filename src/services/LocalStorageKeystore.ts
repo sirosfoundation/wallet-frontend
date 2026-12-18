@@ -489,9 +489,20 @@ export function useLocalStorageKeystore(
 					if (!localPrivateData) {
 						return container;
 					}
-					// Locked for the trusted passkeys too, so the chain just unlocked
-					// opens it, even though it was stored for an older session.
-					const [localContainer] = await keystore.openPrivateData(localPrivateData, onDecrypt);
+
+					// Locked for the passkeys trusted when it was written. A passkey
+					// added since can't open it; then the server copy is all there
+					// is, and a flag left set would block every later login.
+					let localContainer: PrivateData;
+					try {
+						[localContainer] = await keystore.openPrivateData(localPrivateData, onDecrypt);
+					} catch (err) {
+						if (!isCannotDecrypt(err)) throw err;
+						logger.warn("Offline changes can't be opened with this passkey and are dropped", err);
+						localStorage.removeItem(pendingUploadKey(userHandleB64u));
+						return container;
+					}
+
 					const mergedContainer = await mergeEventHistories(unlockedContainer, localContainer);
 					const { newContainer } = await keystore.updateWalletState(
 						unlockSuccess.privateData,
