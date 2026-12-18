@@ -237,7 +237,7 @@ export type WorkerErrorCode =
 	| 'chain_mismatch'
 	| 'chain_exists'
 	| 'no_session'
-	| 'no_matching_key'
+	| 'cannot_decrypt'
 	| 'wasm_init_failed'
 	| 'wasm_panic'
 	| 'unknown';

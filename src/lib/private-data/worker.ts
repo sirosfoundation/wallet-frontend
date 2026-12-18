@@ -309,16 +309,23 @@ async function decryptHandler({
 				sessionPermit.hash(),
 				externalAad,
 			);
-		} catch {
-			// ignore, proceed to chain decryption
+		} catch (err) {
+			if (err instanceof WebAssembly.RuntimeError) throw err;
+			// Not a recipient yet: the passkey-unlocked chain may still be.
 		}
 	}
 
 	if (chain) {
-		return await chain.decrypt(ciphertext, externalAad);
+		try {
+			return await chain.decrypt(ciphertext, externalAad);
+		} catch (err) {
+			if (err instanceof WebAssembly.RuntimeError) throw err;
+		}
 	}
 
-	throw new WorkerError('no_matching_key', 'No key to decrypt with');
+	// The lib has no distinct code for "not a recipient", so every failure
+	// to open is reported as this one.
+	throw new WorkerError('cannot_decrypt', 'No key here can decrypt this');
 }
 
 async function signDataHandler({

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from 'react-router';
-import * as jose from 'jose';
 import { ok, err, type Result } from '@sirosfoundation/result';
 import * as config from "../config";
 import { useClearStorages, useLocalStorage, useSessionStorage } from "../hooks/useStorage";
@@ -23,6 +22,7 @@ import { buildTenantRoutePath, getTenantFromUrlPath } from "@/lib/tenant";
 import type { OnPrfOutput } from "./keystore";
 import type { UnverifiedPasskey } from "@/lib/private-data";
 import { getKnownUser } from "@/lib/known-users";
+import { isCannotDecrypt } from "@/lib/private-data";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
@@ -354,11 +354,11 @@ export function useLocalStorageKeystore(
 	const openPrivateData = useCallback(async (): Promise<[PrivateData, CryptoKey, WalletState]> => {
 		const [privateData, mainKey] = await assertKeystoreOpen();
 		try {
-			return await keystore.openPrivateData(mainKey, privateData);
+			return await keystore.openPrivateData(mainKey, privateData, onDecrypt);
 		} catch (err) {
-			// Only a stale main key can be fixed by re-authenticating.
-			if (err instanceof jose.errors.JWEDecryptionFailed) {
-				logger.debug("Navigating to login-state to handle JWE decryption failure");
+			// This session isn't a recipient of the stored data: re-authenticating fixes that.
+			if (isCannotDecrypt(err)) {
+				logger.debug("Navigating to login-state to handle decryption failure");
 				const queryParams = new URLSearchParams(window.location.search);
 				queryParams.delete('user');
 				queryParams.delete('sync');
@@ -370,7 +370,7 @@ export function useLocalStorageKeystore(
 			}
 			throw err;
 		}
-	}, [assertKeystoreOpen, navigate, userHandleB64u, showBoundary]);
+	}, [assertKeystoreOpen, navigate, userHandleB64u, showBoundary, onDecrypt]);
 
 	const editPrivateData = useCallback(async <T>(
 		action: (container: OpenedContainer) => Promise<[T, OpenedContainer]>,
@@ -528,16 +528,16 @@ export function useLocalStorageKeystore(
 			(async () => {
 				try {
 					const [pd, mk] = await assertKeystoreOpen();
-					const [, , newCalculatedWalletState] = await keystore.openPrivateData(mk, pd);
+					const [, , newCalculatedWalletState] = await keystore.openPrivateData(mk, pd, onDecrypt);
 					setCalculatedWalletState(newCalculatedWalletState);
 				} catch (err) {
 					logger.error("Failed to initialize wallet state after unlock", err);
-					if (!(err instanceof jose.errors.JWEDecryptionFailed)) {
+					if (!isCannotDecrypt(err)) {
 						showBoundary(err);
 						return;
 					}
 
-					// Another tab re-keyed the stored data, so this tab's session key is stale.
+					// This session isn't a recipient of the stored data, so it has to log in again.
 					const queryParams = new URLSearchParams(window.location.search);
 					queryParams.delete('user');
 					queryParams.delete('sync');

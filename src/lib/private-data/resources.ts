@@ -1,5 +1,6 @@
 import z from 'zod';
 import { WorkerErrorCode } from './types';
+import { WorkerClientError } from '../utils/web-workers';
 
 
 const KEY_PREFIX = 'private_data';
@@ -28,3 +29,11 @@ export class WorkerError extends Error {
 	}
 }
 
+
+/**
+ * True when the data was not encrypted for this session or its passkey, which
+ * logging in again fixes. Worker crashes and timeouts are not this.
+ */
+export function isCannotDecrypt(err: unknown): boolean {
+	return err instanceof WorkerClientError && err.code === 'cannot_decrypt';
+}
