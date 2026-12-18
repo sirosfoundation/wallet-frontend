@@ -136,12 +136,7 @@ export class PrivateDataManager {
 			? await this.#apiClient.getPermits()
 			: [];
 
-		const result = await this.#worker.send({
-			action: 'encrypt',
-			plaintext,
-			externalAad,
-			permits,
-		});
+		const result = await this.#encrypt(plaintext, externalAad, permits);
 
 		return result;
 	}
@@ -157,6 +152,25 @@ export class PrivateDataManager {
 			ciphertext,
 			externalAad,
 		});
+
+		return result;
+	}
+
+	public async encryptForSession(
+		plaintext: Uint8Array,
+		externalAad: Uint8Array,
+	): Promise<Uint8Array> {
+		await this.#resumed;
+
+		const permits = this.#sessionState?.permit
+			? [this.#sessionState.permit]
+			: [];
+
+		if (!permits.length) throw new WorkerError('no_session', 'No active session');
+
+		// TODO: check the permit validity, refresh or throw.
+
+		const result = await this.#encrypt(plaintext, externalAad, permits);
 
 		return result;
 	}
@@ -311,6 +325,19 @@ export class PrivateDataManager {
 
 		sessionState.write(this.#sessionStorage);
 		this.#sessionState = sessionState;
+	}
+
+	async #encrypt(
+		plaintext: Uint8Array,
+		externalAad: Uint8Array,
+		permits: Uint8Array[],
+	): Promise<Uint8Array> {
+		return await this.#worker.send({
+			action: 'encrypt',
+			plaintext,
+			externalAad,
+			permits,
+		});
 	}
 
 	async #restoreWorker(send: SendToWorker<WorkerMessage, WorkerResponse>) {
