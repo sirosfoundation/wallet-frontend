@@ -1391,3 +1391,36 @@ describe('OIDFlowWasmTransport: DC API origin binding (review #3)', () => {
 	});
 });
 
+describe('OIDFlowWasmTransport: the remote engine event stream is lost (review #4)', () => {
+	const PRE_AUTH_OFFER = JSON.stringify({
+		credential_issuer: 'https://issuer.example',
+		credential_configuration_ids: ['pid'],
+		grants: { 'urn:ietf:params:oauth:grant-type:pre-authorized_code': { 'pre-authorized_code': 'pac-1' } },
+	});
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); stubIssuer(); });
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	// The engine accepts the flow and raises no completion; its event stream
+	// then drops while the flow is still waiting. The flow must fail at once
+	// (ENGINE_UNAVAILABLE), not sit until the step timeout.
+	const dropStreamOnStart = () => fakeEngine({
+		'wmp.flow.start': async (_p, c) => {
+			c.onStreamLost!(new Error('WMP event stream closed'));
+			return {};
+		},
+	});
+
+	it('fails a pending issuance flow instead of leaving it to time out', async () => {
+		const t = transport(dropStreamOnStart(), storage, fakeWscd(), { remoteEngine: true });
+		const r = await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(r).toMatchObject({ success: false, error: { code: 'ENGINE_UNAVAILABLE' } });
+	});
+
+	it('fails a pending presentation flow instead of leaving it to time out', async () => {
+		const t = transport(dropStreamOnStart(), storage, fakeWscd(), { remoteEngine: true });
+		const r = await t.startOID4VPFlow({ requestUriRef: VP_REQUEST_URI, clientId: VP_CLIENT_ID });
+		expect(r).toMatchObject({ success: false, error: { code: 'ENGINE_UNAVAILABLE' } });
+	});
+});
+
