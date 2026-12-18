@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRightIcon } from 'lucide-react';
 import SessionContext from '@/context/SessionContext';
 import { getKnownTenants, KnownTenant, buildTenantRoutePath } from '@/lib/tenant';
-import { fromBase64Url } from '@/lib/utils';
+import { allKnownUsers } from '@/lib/known-users';
 import PopupLayout from '../Popups/PopupLayout';
 import Button from '../Buttons/Button';
 import TenantMeta from './TenantMeta';
@@ -21,7 +21,7 @@ type TenantSelectorProps = {
  * - Unauthenticated (login page): Redirects to /id/{tenantId}/login
  * - Authenticated (sidebar): Triggers logout then redirects to /id/{tenantId}/login
  *
- * Derives tenant list from cachedUsers stored in localStorage.
+ * Derives tenant list from the users known on this device.
  */
 export default function TenantSelector({
 	currentTenantId,
@@ -29,7 +29,7 @@ export default function TenantSelector({
 	button = <Button variant="link" />,
 }: TenantSelectorProps) {
 	const { t } = useTranslation();
-	const { keystore, logout } = useContext(SessionContext);
+	const { logout } = useContext(SessionContext);
 	const [isOpen, setIsOpen] = useState<boolean>(false);
 
 	const handleOpen = () => {
@@ -40,10 +40,10 @@ export default function TenantSelector({
 		setIsOpen(false);
 	};
 
-	const knownTenants = useMemo((): KnownTenant[] => {
-		const cachedUsers = keystore.getCachedUsers();
-		return getKnownTenants(cachedUsers, fromBase64Url);
-	}, [keystore]);
+	const knownTenants = useMemo(
+		(): KnownTenant[] => getKnownTenants(allKnownUsers(window.localStorage)),
+		[],
+	);
 
 	const handleSelectTenant = async (tenantId: string) => {
 		if (tenantId === currentTenantId) {

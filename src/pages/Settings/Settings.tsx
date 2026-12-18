@@ -608,7 +608,7 @@ const WebauthnCredentialItem = ({
 
 const Settings = () => {
 	const { isOnline, updateAvailable } = useContext(StatusContext);
-	const { api, logout, keystore } = useContext(SessionContext);
+	const { api, logout, forgetUser, keystore } = useContext(SessionContext);
 	const { setColorScheme, settings } = useContext(AppSettingsContext);
 	const [userData, setUserData] = useState<UserData>(null);
 	const { webauthnCredentialCredentialId: loggedInPasskeyCredentialId } = api.getSession();
@@ -631,10 +631,8 @@ const Settings = () => {
 		try {
 			await api.del('/user/session');
 			const userHandleB64u = keystore.getUserHandleB64u();
-			const cachedUser = keystore.getCachedUsers()
-				.find((cachedUser) => cachedUser.userHandleB64u === userHandleB64u);
-			if (cachedUser) {
-				keystore.forgetCachedUser(cachedUser);
+			if (userHandleB64u) {
+				await forgetUser(userHandleB64u);
 			}
 			await logout();
 		}

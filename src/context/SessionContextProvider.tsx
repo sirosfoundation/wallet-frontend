@@ -18,6 +18,8 @@ import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
 import { PrivateDataManager, PrivateDataApiClient, PRIVATE_DATA_AAD, isPermitExpired } from '@/lib/private-data';
 import { useHttpClient } from '@/hooks/useHttpClient';
 import { OnDecrypt, OnEncrypt, OnEncryptForSession } from '@/services/keystore';
+import { UserId } from '@/api/types';
+import { fromBase64Url } from '@/lib/utils';
 
 export const SessionContextProvider = ({ children }: React.PropsWithChildren) => {
 	const { isOnline } = useContext(StatusContext);
@@ -245,11 +247,17 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		}
 	}, [getCalculatedWalletState]);
 
+	const forgetUser = useCallback(async (userHandleB64u: string) => {
+		await keystore.forgetUser(userHandleB64u);
+		await privateDataManager?.forgetUser(UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id);
+	}, [keystore, privateDataManager]);
+
 	const value: SessionContextValue = useMemo(() => ({
 		api,
 		isLoggedIn: isLoggedIn,
 		keystore,
 		logout,
+		forgetUser,
 		obliviousKeyConfig,
 		consumeSessionCleared,
 		oidFlowClientAuthMaterialManager,
@@ -258,6 +266,7 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		api,
 		keystore,
 		logout,
+		forgetUser,
 		isLoggedIn,
 		obliviousKeyConfig,
 		consumeSessionCleared,

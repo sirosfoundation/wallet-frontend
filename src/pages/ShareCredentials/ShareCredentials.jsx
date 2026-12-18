@@ -21,21 +21,12 @@ const ShareCredentials = () => {
 	const [loading, setLoading] = useState(false);
 	const { t } = useTranslation();
 
-	const getUser = () => {
+	const syncPrivateData = async () => {
 		const userHandle = keystore.getUserHandleB64u();
 		if (!userHandle) {
-			return null;
+			throw new Error("No logged in user");
 		}
-		const u = keystore.getCachedUsers().filter((user) => user.userHandleB64u === userHandle)[0];
-		return u;
-	}
-
-	const syncPrivateData = async () => {
-		const cachedUser = getUser();
-		if (!cachedUser) {
-			throw new Error("Could not get cached user");
-		}
-		const result = await api.syncPrivateData(cachedUser, keystore);
+		const result = await api.syncPrivateData(userHandle, keystore);
 		logger.debug("Result: ", result)
 		if (!result.ok) {
 			throw new Error("PrivateData needs synchronization");

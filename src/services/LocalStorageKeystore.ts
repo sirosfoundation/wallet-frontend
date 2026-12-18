@@ -35,25 +35,6 @@ type UserData = {
 	userHandle: Uint8Array;
 }
 
-export type CachedUser = {
-	displayName: string;
-
-	// Authenticator may return `userHandle: null` when authenticating with
-	// non-empty `allowCredentials` (which we do when evaluating PRF), but the
-	// backend requires the user handle during login (which we do simultaneously
-	// with PRF evaluation for cached credentials)
-	userHandleB64u: string;
-
-	prfKeys: WebauthnPrfSaltInfo[];
-
-	// Tenant metadata from backend response (populated on login/signup)
-	// Legacy users without this field derive tenant ID from userHandleB64u
-	tenant?: {
-		id: string;           // e.g., "company-a" or "default"
-		displayName?: string; // e.g., "Company A Inc." (from backend)
-	};
-}
-
 export enum KeystoreEvent {
 	/** This event should be propagated to needed tabs which must clean SessionStorage. */
 	CloseSessionTabLocal = 'keystore.closeSessionTabLocal',
@@ -95,7 +76,7 @@ export interface LocalStorageKeystore {
 		passkeys: UnverifiedPasskey[],
 		credential: PublicKeyCredential,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-		user: CachedUser | UserData,
+		user: UserData,
 		onPrfOutput?: OnPrfOutput,
 	): Promise<[EncryptedContainer, CommitCallback] | null>,
 	getPrfKeyFromSession(
@@ -107,10 +88,10 @@ export interface LocalStorageKeystore {
 	 */
 	storeSessionCopy(userHandleB64u: string): Promise<void>,
 	readLocalCopy(userHandleB64u: string): Promise<EncryptedContainer | null>,
-	getCachedUsers(): CachedUser[],
-	forgetCachedUser(user: CachedUser): void,
-	updateCachedUserDisplayName(userHandleB64u: string, displayName: string): void,
-	updateCachedUserTenant(userHandleB64u: string, tenant: { id: string; displayName?: string }): void,
+	/**
+	 * Removes this device's offline copies of the user's data.
+	 */
+	forgetUser(userHandleB64u: string): Promise<void>,
 	getUserHandleB64u(): string | null,
 	getCalculatedWalletState(): WalletState | null,
 	addCredentials(credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number }[]): Promise<[
@@ -167,7 +148,6 @@ export function useLocalStorageKeystore(
 	onEncryptForSession: keystore.OnEncryptForSession,
 ): LocalStorageKeystore {
 	const { showBoundary } = useErrorBoundary();
-	const [cachedUsers, setCachedUsers,] = useLocalStorage<CachedUser[]>("cachedUsers", []);
 	const [privateData, setPrivateDataState] = useState<EncryptedContainer | null>(null);
 	const privateDataRef = useRef<EncryptedContainer | null>(null);
 
@@ -339,30 +319,6 @@ export function useLocalStorageKeystore(
 
 	useOnUserInactivity(close, config.INACTIVE_LOGOUT_MILLIS);
 
-	useEffect(
-		() => {
-			if (privateData && userHandleB64u && (userHandleB64u === globalUserHandleB64u)) {
-				// When PRF keys are added, deleted or edited in any tab,
-				// propagate changes to cached users
-				setCachedUsers((cachedUsers) => cachedUsers.map((cu) => {
-					if (cu.userHandleB64u === userHandleB64u) {
-						return {
-							...cu,
-							prfKeys: privateData.prfKeys.map((keyInfo) => ({
-								credentialId: keyInfo.credentialId,
-								transports: keyInfo.transports,
-								prfSalt: keyInfo.prfSalt,
-							})),
-						};
-					} else {
-						return cu;
-					}
-				}));
-			}
-		},
-		[closeSessionTabLocal, privateData, userHandleB64u, globalUserHandleB64u, setCachedUsers],
-	);
-
 	/**
 	 * @deprecated Replaced by ActiveTabLock.
 	 */
@@ -440,16 +396,13 @@ export function useLocalStorageKeystore(
 
 	const finishUnlock = useCallback(async (
 		unlockSuccess: UnlockSuccess,
-		user: CachedUser | UserData | null,
+		user: UserData | null,
 		credential: PublicKeyCredential | null,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		passkeys: UnverifiedPasskey[] = [],
 	): Promise<keystore.EncryptedContainer> => {
 		if (user) {
-			const userHandleB64u = ("prfKeys" in user
-				? user.userHandleB64u
-				: toBase64Url(user.userHandle)
-			);
+			const userHandleB64u = toBase64Url(user.userHandle);
 			let newEncryptedContainer: keystore.EncryptedContainer;
 
 			if (isKeystoreOpen()) { // keystore is already opened
@@ -533,15 +486,6 @@ export function useLocalStorageKeystore(
 				setCalculatedWalletState(foldedState);
 			}
 
-			const newUser = ("prfKeys" in user
-				? user
-				: {
-					displayName: user.displayName,
-					userHandleB64u,
-					prfKeys: [], // Placeholder - will be updated by useEffect above
-				}
-			);
-
 			setUserHandleB64u(userHandleB64u);
 
 			/**
@@ -551,23 +495,13 @@ export function useLocalStorageKeystore(
 			setTabId(newTabId);
 			setGlobalTabId(newTabId);
 
-			// This must happen before setPrivateData in order to prevent the
-			// useEffect updating cachedUsers from corrupting cache entries for other
-			// users logged in in other tabs.
 			setGlobalUserHandleB64u(userHandleB64u);
-
-			setCachedUsers((cachedUsers) => {
-				// Move most recently used user to front of list
-				const otherUsers = (cachedUsers || []).filter((cu) => cu.userHandleB64u !== newUser.userHandleB64u);
-				return [newUser, ...otherUsers];
-			});
 
 			return newEncryptedContainer;
 		}
 	}, [
 		setUserHandleB64u,
 		setGlobalUserHandleB64u,
-		setCachedUsers,
 		setUnlocked,
 		setCalculatedWalletState,
 		setTabId,
@@ -634,31 +568,13 @@ export function useLocalStorageKeystore(
 		[init]
 	);
 
-
-	const getCachedUsers = useCallback((): CachedUser[] => {
-		return [...(cachedUsers || [])];
-	}, [cachedUsers]);
-
-	const forgetCachedUser = useCallback((user: CachedUser): void => {
-		setCachedUsers((cachedUsers) => cachedUsers.filter((cu) => cu.userHandleB64u !== user.userHandleB64u));
-		void removeItem("users", UserId.fromUserHandle(fromBase64Url(user.userHandleB64u)).id);
-	}, [setCachedUsers]);
-
-	const updateCachedUserDisplayName = useCallback((userHandleB64u: string, displayName: string): void => {
-		setCachedUsers((cachedUsers) => cachedUsers.map((cu) =>
-			cu.userHandleB64u === userHandleB64u
-				? { ...cu, displayName }
-				: cu
-		));
-	}, [setCachedUsers]);
-
-	const updateCachedUserTenant = useCallback((userHandleB64u: string, tenant: { id: string; displayName?: string }): void => {
-		setCachedUsers((cachedUsers) => cachedUsers.map((cu) =>
-			cu.userHandleB64u === userHandleB64u
-				? { ...cu, tenant }
-				: cu
-		));
-	}, [setCachedUsers]);
+	/**
+	 * Removes this device's offline copies of the user's data. The known user
+	 * and the chain cache are the private data manager's.
+	 */
+	const forgetUser = useCallback(async (userHandleB64u: string): Promise<void> => {
+		await removeItem("users", UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id);
+	}, []);
 
 	const getUserHandleB64u = useCallback((): string | null => {
 		return (userHandleB64u);
@@ -703,7 +619,7 @@ export function useLocalStorageKeystore(
 			passkeys: UnverifiedPasskey[],
 			credential: PublicKeyCredential,
 			promptForPrfRetry: () => Promise<boolean | AbortSignal>,
-			user: CachedUser | UserData | null,
+			user: UserData | null,
 			onPrfOutput?: OnPrfOutput,
 		): Promise<[EncryptedContainer, CommitCallback] | null> => {
 			const [unlockPrfResult,] = await keystore.unlockPrf(encryptedPrivateData, passkeys, credential, promptForPrfRetry, onPrfOutput, onDecrypt);
@@ -1019,10 +935,7 @@ export function useLocalStorageKeystore(
 		getPrfKeyFromSession,
 		storeSessionCopy,
 		readLocalCopy,
-		getCachedUsers,
-		forgetCachedUser,
-		updateCachedUserDisplayName,
-		updateCachedUserTenant,
+		forgetUser,
 		getUserHandleB64u,
 		getCalculatedWalletState,
 		getAllCredentials,
@@ -1046,10 +959,7 @@ export function useLocalStorageKeystore(
 		getPrfKeyFromSession,
 		storeSessionCopy,
 		readLocalCopy,
-		getCachedUsers,
-		forgetCachedUser,
-		updateCachedUserDisplayName,
-		updateCachedUserTenant,
+		forgetUser,
 		getUserHandleB64u,
 		getCalculatedWalletState,
 		getAllCredentials,

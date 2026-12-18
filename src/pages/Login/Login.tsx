@@ -3,11 +3,11 @@ import { Navigate, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 
-import type { CachedUser } from '@/services/LocalStorageKeystore';
 import StatusContext from '@/context/StatusContext';
 import SessionContext from '@/context/SessionContext';
 import { useTenant } from '@/context/TenantContext';
 import { filterUsersByTenantID } from '@/lib/tenant';
+import { allKnownUsers, type KnownUser } from '@/lib/known-users';
 import { useOIDCGate } from '@/hooks/useOIDCGate';
 import { usePrfRetry } from '@/hooks/usePrfRetry';
 import { useRedirectWhenLoggedIn } from '@/hooks/useRedirectWhenLoggedIn';
@@ -20,12 +20,11 @@ import PasskeyButtons from '@/components/Auth/PasskeyButtons';
 import Button from '@/components/Buttons/Button';
 import TenantSelector from '@/components/TenantSelector/TenantSelector';
 import PasskeyInfoPopup from '@/components/Popups/PasskeyInfoPopup';
-import { fromBase64Url } from '@/lib/utils';
-import { UserId } from '@/api/types';
+import { toBase64Url } from '@/lib/utils';
 
 const Login = () => {
 	const { isOnline, updateOnlineStatus, blockUpdates } = useContext(StatusContext);
-	const { api, keystore } = useContext(SessionContext);
+	const { api, keystore, forgetUser } = useContext(SessionContext);
 	const { urlTenantId, buildPath } = useTenant();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -36,22 +35,28 @@ const Login = () => {
 	const [inProgress, setInProgress] = useState(false);
 	const [error, setError] = useState<React.ReactNode>('');
 
-	const { getCachedUsers } = keystore;
-	const cachedUsers = filterUsersByTenantID(urlTenantId, getCachedUsers());
-	const [isLoginCache, setIsLoginCache] = useState(cachedUsers.length > 0);
+	const readKnownUsers = useCallback(
+		() => filterUsersByTenantID(urlTenantId, allKnownUsers(window.localStorage))
+			.filter((user) => user.passkeys.length > 0),
+		[urlTenantId],
+	);
+	const [knownUsers, setKnownUsers] = useState<KnownUser[]>(readKnownUsers);
+	const [isLoginCache, setIsLoginCache] = useState(knownUsers.length > 0);
 	useEffect(() => {
-		setIsLoginCache(filterUsersByTenantID(urlTenantId, getCachedUsers()).length > 0);
-	}, [getCachedUsers, urlTenantId]);
+		const users = readKnownUsers();
+		setKnownUsers(users);
+		setIsLoginCache(users.length > 0);
+	}, [readKnownUsers]);
 
 	useRedirectWhenLoggedIn(true, false);
 
 	const onLogin = useCallback(
-		async (hints: string[], cachedUser?: CachedUser) => {
+		async (hints: string[], knownUser?: KnownUser) => {
 			const result = await api.loginWebauthn(
 				keystore,
 				prf.promptForPrfRetry,
 				hints,
-				cachedUser && UserId.fromUserHandle(fromBase64Url(cachedUser.userHandleB64u)).id,
+				knownUser?.userId,
 				urlTenantId,
 				gate.idToken || undefined,
 			);
@@ -106,12 +111,12 @@ const Login = () => {
 		[api, keystore, urlTenantId, gate.idToken, gate.reset, prf.promptForPrfRetry, t],
 	);
 
-	const runLogin = async (tag: string, hints: string[], cachedUser?: CachedUser) => {
+	const runLogin = async (tag: string, hints: string[], knownUser?: KnownUser) => {
 		const release = blockUpdates(tag);
 		setError('');
 		setInProgress(true);
 		try {
-			await onLogin(hints, cachedUser);
+			await onLogin(hints, knownUser);
 		} finally {
 			setInProgress(false);
 			checkForUpdates();
@@ -126,8 +131,13 @@ const Login = () => {
 		runLogin('login-submit', [hint]);
 	};
 
-	const onLoginCachedUser = (cachedUser: CachedUser) => runLogin('login-cached-user', [], cachedUser);
-	const onForgetCachedUser = (cachedUser: CachedUser) => keystore.forgetCachedUser(cachedUser);
+	const onLoginKnownUser = (knownUser: KnownUser) => runLogin('login-cached-user', [], knownUser);
+	const onForgetKnownUser = async (knownUser: KnownUser) => {
+		await forgetUser(toBase64Url(knownUser.userHandle));
+		const users = readKnownUsers();
+		setKnownUsers(users);
+		setIsLoginCache(users.length > 0);
+	};
 
 	const useOtherAccount = () => {
 		setIsLoginCache(false);
@@ -189,26 +199,26 @@ const Login = () => {
 							{isLoginCache
 								? (
 							<ul className="overflow-y-auto overflow-x-hidden max-h-32 px-2 custom-scrollbar flex flex-col gap-2">
-								{cachedUsers.filter(cachedUser => cachedUser?.prfKeys?.length > 0).map((cachedUser, index) => (
+								{knownUsers.map((knownUser, index) => (
 									<li
-										key={cachedUser.userHandleB64u}
+										key={knownUser.userId}
 										className="w-full flex flex-row items-center gap-2"
 									>
 										<div className="flex flex-1 min-w-0">
 											<Button
 												id={`login-cached-user-${index}-loginsignup`}
-												onClick={() => onLoginCachedUser(cachedUser)}
+												onClick={() => onLoginKnownUser(knownUser)}
 												size="xl"
 												variant="primary"
 												disabled={inProgress}
 												additionalClassName="w-full"
-												ariaLabel={t('loginSignup.loginAsUser', { name: cachedUser.displayName })}
-												title={t('loginSignup.loginAsUser', { name: cachedUser.displayName })}
+												ariaLabel={t('loginSignup.loginAsUser', { name: knownUser.displayName })}
+												title={t('loginSignup.loginAsUser', { name: knownUser.displayName })}
 											>
 												<span className="truncate">
 													{inProgress
 														? t('loginSignup.submitting')
-														: cachedUser.displayName
+														: knownUser.displayName
 													}
 												</span>
 											</Button>
@@ -216,12 +226,12 @@ const Login = () => {
 										<div>
 											<Button
 												id={`forget-cached-user-${index}-loginsignup`}
-												onClick={() => onForgetCachedUser(cachedUser)}
+												onClick={() => onForgetKnownUser(knownUser)}
 												square={true}
 												size="xl"
 												disabled={inProgress}
-												ariaLabel={t('loginSignup.forgetCachedUser', { name: cachedUser.displayName })}
-												title={t('loginSignup.forgetCachedUser', { name: cachedUser.displayName })}
+												ariaLabel={t('loginSignup.forgetCachedUser', { name: knownUser.displayName })}
+												title={t('loginSignup.forgetCachedUser', { name: knownUser.displayName })}
 											>
 												<X size={20} className="text-xl" />
 											</Button>

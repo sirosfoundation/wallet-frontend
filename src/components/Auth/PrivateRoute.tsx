@@ -4,10 +4,10 @@ import SessionContext from '@/context/SessionContext';
 import { getStoredTenant, TENANT_PATH_PREFIX, isMultiTenant, buildTenantRoutePath } from '@/lib/tenant';
 import { logger } from '@/logger';
 import { setReturnToUrl } from '@/lib/utils/returnToUrl';
+import { getKnownUserByHandle } from '@/lib/known-users';
 
 const PrivateRoute = ({ children }: { children?: React.ReactNode }): React.ReactElement => {
-	const { isLoggedIn, consumeSessionCleared, keystore } = useContext(SessionContext);
-	const cachedUsers = keystore.getCachedUsers();
+	const { isLoggedIn, consumeSessionCleared } = useContext(SessionContext);
 	const location = useLocation();
 	const [isHardRedirecting, setIsHardRedirecting] = useState(false);
 
@@ -20,11 +20,11 @@ const PrivateRoute = ({ children }: { children?: React.ReactNode }): React.React
 	const queryParams = new URLSearchParams(window.location.search);
 	const state = queryParams.get('state');
 
-	const userExistsInCache = (state: string) => {
+	const userIsKnown = (state: string) => {
 		if (!state) return false;
 		try {
 			const decodedState = JSON.parse(atob(state));
-			return cachedUsers.some(user => user.userHandleB64u === decodedState.userHandleB64u);
+			return getKnownUserByHandle(window.localStorage, decodedState.userHandleB64u) !== null;
 		} catch (error) {
 			logger.error('Error decoding state:', error);
 			return false;
@@ -85,7 +85,7 @@ const PrivateRoute = ({ children }: { children?: React.ReactNode }): React.React
 			? `/${TENANT_PATH_PREFIX}/${urlTenantId}`
 			: '';
 
-		if (state && userExistsInCache(state)) {
+		if (state && userIsKnown(state)) {
 			return <Navigate to={`${loginTenantPath}/login-state${window.location.search}`} replace />;
 		}
 

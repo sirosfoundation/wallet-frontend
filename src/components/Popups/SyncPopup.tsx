@@ -1,33 +1,30 @@
 // MessagePopup.js
-import React, { useContext } from 'react';
+import React from 'react';
 import { logger } from '@/logger';
-import SessionContext from '@/context/SessionContext';
 import { useLocation, useNavigate } from 'react-router';
-import { CachedUser } from '@/services/LocalStorageKeystore';
+import { getKnownUserByHandle, type KnownUser } from '@/lib/known-users';
 import { UserAuthPopup } from './UserAuthPopup';
 
 const SyncPopup = ({ message, onClose }) => {
 	const navigate = useNavigate();
 
-	const { keystore } = useContext(SessionContext);
 	const location = useLocation();
 
-	const cachedUsers = keystore.getCachedUsers();
 	const from = location.search || '/';
 
-	const getfilteredUser: () => [CachedUser | null, boolean, boolean] = () => {
+	const getfilteredUser: () => [KnownUser | null, boolean, boolean] = () => {
 		const queryParams = new URLSearchParams(from);
 		const state = queryParams.get('state');
 		const user = queryParams.get('user');
 		const authenticated = queryParams.get('authenticated');
 		if (user) {
-			return [cachedUsers.find((u) => u.userHandleB64u === user), true, authenticated === 'true'];
+			return [getKnownUserByHandle(window.localStorage, user), true, authenticated === 'true'];
 		}
 		if (state) {
 			try {
 				const decodedState = atob(state);
 				const stateObj = JSON.parse(decodedState);
-				return [cachedUsers.find(user => user.userHandleB64u === stateObj.userHandleB64u), false, authenticated === 'true'];
+				return [getKnownUserByHandle(window.localStorage, stateObj.userHandleB64u), false, authenticated === 'true'];
 			} catch (error) {
 				logger.error('Error decoding state:', error);
 			}

@@ -4,7 +4,6 @@ import StatusContext from "../context/StatusContext";
 import { logger } from "@/logger";
 import SessionContext from "../context/SessionContext";
 import { useTranslation } from "react-i18next";
-import { CachedUser } from "@/services/LocalStorageKeystore";
 import SyncPopup from "@/components/Popups/SyncPopup";
 import { useSessionStorage } from "@/hooks/useStorage";
 import { parseOIDFlowCallbackUrl } from "@/lib/openid-flow/utils/oidFlowCallbackUrl";
@@ -15,7 +14,7 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 
 	const { isLoggedIn, api, keystore, logout } = useContext(SessionContext);
 	const { syncPrivateData } = api;
-	const { getUserHandleB64u, getCachedUsers, getCalculatedWalletState } = keystore;
+	const { getUserHandleB64u, getCalculatedWalletState } = keystore;
 
 	const location = useLocation();
 	const [url, setUrl] = useState(window.location.href);
@@ -27,24 +26,9 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();
 
-	const [cachedUser, setCachedUser] = useState<CachedUser | null>(null);
+	const userHandle = isLoggedIn ? getUserHandleB64u() : null;
 	const [synced, setSynced] = useState(false);
 	const [latestIsOnlineStatus, setLatestIsOnlineStatus,] = api.useClearOnClearSession(useSessionStorage('latestIsOnlineStatus', null));
-
-	useEffect(() => {
-		if (!keystore || cachedUser !== null || !isLoggedIn) {
-			return;
-		}
-
-		const userHandle = getUserHandleB64u();
-		if (!userHandle) {
-			return;
-		}
-		const u = getCachedUsers().filter((user) => user.userHandleB64u === userHandle)[0];
-		if (u) {
-			setCachedUser(u);
-		}
-	}, [keystore, getCachedUsers, getUserHandleB64u, setCachedUser, cachedUser, isLoggedIn]);
 
 	useEffect(() => {
 		const params = new URLSearchParams(window.location.search);
@@ -54,8 +38,8 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 	}, [location]);
 
 	useEffect(() => {
-		if (latestIsOnlineStatus === false && isOnline === true && cachedUser) {
-			api.syncPrivateData(cachedUser, keystore);
+		if (latestIsOnlineStatus === false && isOnline === true && userHandle) {
+			api.syncPrivateData(userHandle, keystore);
 		}
 		if (isLoggedIn) {
 			setLatestIsOnlineStatus(isOnline);
@@ -68,26 +52,25 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 		isOnline,
 		latestIsOnlineStatus,
 		setLatestIsOnlineStatus,
-		cachedUser,
+		userHandle,
 		keystore
 	]);
 
 	useEffect(() => {
 		if (!isLoggedIn) {
-			setCachedUser(null);
 			setSynced(false);
 		}
 	}, [isLoggedIn]);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState || !cachedUser || !syncPrivateData) {
+		if (!getCalculatedWalletState || !userHandle || !syncPrivateData) {
 			return;
 		}
 		const params = new URLSearchParams(location.search);
 		if (synced === false && getCalculatedWalletState() && params.get('sync') !== 'fail') {
 			logger.debug("Actually syncing...");
 			(async () => {
-				const r = await syncPrivateData(cachedUser, keystore);
+				const r = await syncPrivateData(userHandle, keystore);
 				if (!r.ok) {
 					return;
 				}
@@ -95,7 +78,7 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 			})();
 		}
 
-	}, [cachedUser, synced, setSynced, getCalculatedWalletState, syncPrivateData, location.search, keystore]);
+	}, [userHandle, synced, setSynced, getCalculatedWalletState, syncPrivateData, location.search, keystore]);
 
 	useEffect(() => {
 		if (synced === true && window.location.search !== '') {

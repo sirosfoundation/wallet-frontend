@@ -72,27 +72,13 @@ const Credential = () => {
 		[i18n.language],
 	);
 
-	const [cachedUser, setCachedUser] = useState(null);
-
-	useEffect(() => {
+	const handleSureDelete = async () => {
 		const userHandle = keystore.getUserHandleB64u();
 		if (!userHandle) {
 			return;
 		}
-		const u = keystore
-			.getCachedUsers()
-			.find((user) => user.userHandleB64u === userHandle);
-		if (u) {
-			setCachedUser(u);
-		}
-	}, [keystore, setCachedUser]);
-
-	const handleSureDelete = async () => {
-		if (!cachedUser) {
-			return;
-		}
 		setLoading(true);
-		const result = await api.syncPrivateData(cachedUser, keystore);
+		const result = await api.syncPrivateData(userHandle, keystore);
 		if (!result.ok) {
 			setLoading(false);
 			return;

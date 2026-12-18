@@ -19,5 +19,6 @@ export const knownUserSchema = z.object({
 	}).optional(),
 	passkeys: z.array(knownPasskeySchema),
 	headHash: bytes.optional(),
+	lastUsedAt: z.number().optional(),
 });
 

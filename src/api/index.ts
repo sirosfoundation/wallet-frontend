@@ -5,11 +5,11 @@ import * as config from '../config';
 import { logger } from '../logger';
 import { jsonParseTaggedBinary, jsonStringifyTaggedBinary, toBase64Url, transformTaggedResponse } from '@/lib/utils';
 import { EncryptedContainer, makeAssertionPrfExtensionInputs, parsePrivateData, serializePrivateData } from '../services/keystore';
-import { CachedUser, SESSION_USER_HANDLE_KEY, LocalStorageKeystore } from '../services/LocalStorageKeystore';
+import { SESSION_USER_HANDLE_KEY, LocalStorageKeystore } from '../services/LocalStorageKeystore';
 import { UserId, Verifier } from './types';
 import { useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
-import { UseStorageHandle, useClearStorages, useLocalStorage, useSessionStorage } from '../hooks/useStorage';
+import { UseStorageHandle, useClearStorages, useSessionStorage } from '../hooks/useStorage';
 import { addItem, getItem, EXCLUDED_INDEXEDDB_PATHS } from '../indexedDB';
 import { loginWebAuthnBeginOffline } from './LocalAuthentication';
 import { withAuthenticatorAttachmentFromHints, withHintsFromAllowCredentials } from '@/lib/utils/webauthn';
@@ -113,7 +113,7 @@ export interface BackendApi {
 	useClearOnClearSession<T>(storageHandle: UseStorageHandle<T>): UseStorageHandle<T>,
 
 	syncPrivateData(
-		cachedUser: CachedUser | undefined,
+		userHandleB64u: string | undefined,
 		keystore?: LocalStorageKeystore,
 	): Promise<Result<void,
 		| 'unsupportedVersion'
@@ -141,7 +141,6 @@ export function useApi({
 	const authServer = useAuthServerClient();
 	const tenantId = getTenantFromUrlPath() ?? 'default';
 	const [userHandle,] = useSessionStorage<string | null>(SESSION_USER_HANDLE_KEY, null);
-	const [cachedUsers] = useLocalStorage<CachedUser[] | null>("cachedUsers", null);
 	const [sessionState, setSessionState, clearSessionState] = useSessionStorage<SessionState | null>(SESSION_STATE_KEY, null);
 
 	/**
@@ -293,7 +292,7 @@ export function useApi({
 	}, [authedRequest]);
 
 	const syncPrivateData = useCallback(async (
-		cachedUser: CachedUser | undefined,
+		userHandleB64u: string | undefined,
 		keystore?: LocalStorageKeystore,
 	): Promise<Result<void,
 		| 'unsupportedVersion'
@@ -362,8 +361,8 @@ export function useApi({
 			queryParams.delete('user');
 			queryParams.delete('sync');
 
-			if (cachedUser && cachedUser.userHandleB64u) {
-				queryParams.append('user', cachedUser.userHandleB64u);
+			if (userHandleB64u) {
+				queryParams.append('user', userHandleB64u);
 			}
 			queryParams.append('sync', 'fail');
 
@@ -463,13 +462,12 @@ export function useApi({
 			logger.error("Failed to update private data", e, e?.response?.status);
 			if ((e?.response?.status === 412 && (e?.headers ?? {})['x-private-data-etag']) || (e.cause === 'x-private-data-etag')) {
 				logger.error("Private data version conflict", { cause: 'x-private-data-etag' });
-				const cachedUser = cachedUsers.filter((u) => u.userHandleB64u === userHandle)[0];
-				await syncPrivateData(cachedUser);
+				await syncPrivateData(userHandle);
 				return;
 			}
 			throw e;
 		}
-	}, [post, updatePrivateDataEtag, cachedUsers, userHandle, syncPrivateData, isOnline, markPendingUpload, clearPendingUpload]);
+	}, [post, updatePrivateDataEtag, userHandle, syncPrivateData, isOnline, markPendingUpload, clearPendingUpload]);
 
 	const getAllVerifiers = useCallback(async (): Promise<Verifier[]> => {
 		try {
@@ -611,6 +609,7 @@ export function useApi({
 				// The manager fills these in from the chain on unlock.
 				passkeys: knownUser?.passkeys ?? [],
 				headHash: knownUser?.headHash,
+				lastUsedAt: Date.now(),
 			});
 
 			const passkeys = await privateDataManager.passkeysForPrompt(userRecord.uuid);
@@ -647,15 +646,6 @@ export function useApi({
 			// This ensures we always have a valid tenant context
 			const tenantToStore = userRecord.tenantId ?? 'default';
 			setStoredTenant(tenantToStore);
-
-			// Store tenant metadata on the cached user for tenant selector
-			if (response.userHandle) {
-				const userHandleB64u = toBase64Url(response.userHandle);
-				keystore.updateCachedUserTenant(userHandleB64u, {
-					id: tenantToStore,
-					displayName: userRecord.tenantDisplayName,
-				});
-			}
 
 			await setSession(userRecord, credential, 'login');
 			return ok.EMPTY;
@@ -783,12 +773,7 @@ export function useApi({
 						const tenantToStore = finishResult.tenantId ?? 'default';
 						setStoredTenant(tenantToStore);
 
-						// Store tenant metadata on the cached user for tenant selector
 						const userHandleB64u = toBase64Url(beginData.createOptions.publicKey.user.id);
-						keystore.updateCachedUserTenant(userHandleB64u, {
-							id: tenantToStore,
-							displayName: finishResult.tenantDisplayName,
-						});
 
 						writeKnownUser(window.localStorage, {
 							displayName: finishResult.displayName,
@@ -802,6 +787,7 @@ export function useApi({
 								id: tenantToStore,
 								displayName: finishResult.tenantDisplayName,
 							},
+							lastUsedAt: Date.now(),
 						});
 
 						await created.activate(finishResult.uuid);

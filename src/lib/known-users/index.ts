@@ -1,8 +1,14 @@
-import { jsonParseTaggedBinary, jsonStringifyTaggedBinary } from '../utils';
+import {
+	jsonParseTaggedBinary,
+	jsonStringifyTaggedBinary,
+	toBase64Url,
+} from '../utils';
 import { knownUserSchema } from './resources';
 import type { KnownUser } from './resources';
 
-const KNOWN_USERS_KEY = `known_accounts_v1`;
+export type { KnownUser, KnownPasskey } from './resources';
+
+const KNOWN_USERS_KEY = `known_users_v1`;
 const knownUsersKey = (userId: string) => `${KNOWN_USERS_KEY}:${userId}`;
 
 /**
@@ -13,7 +19,22 @@ const knownUsersKey = (userId: string) => `${KNOWN_USERS_KEY}:${userId}`;
 export function allKnownUsers(storage: Storage): KnownUser[] {
 	return knownUserKeys(storage)
 		.map((key) => parseUser(storage.getItem(key)))
-		.filter((account): account is KnownUser => account !== null);
+		.filter((account): account is KnownUser => account !== null)
+		.sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0));
+}
+
+/**
+ * For callers that only have the WebAuthn user handle, e.g. from a URL.
+ */
+export function getKnownUserByHandle(
+	storage: Storage,
+	userHandleB64u: string,
+): KnownUser | null {
+	return (
+		allKnownUsers(storage).find(
+			(user) => toBase64Url(user.userHandle) === userHandleB64u,
+		) ?? null
+	);
 }
 
 /**
@@ -45,8 +66,8 @@ export function writeKnownUser(storage: Storage, account: KnownUser) {
 
 /**
  * Changes part of an account without the caller needing the rest of it.
-* Returns `false` if the account isn't known, so nothing gets created half-filled.
-*/
+ * Returns `false` if the account isn't known, so nothing gets created half-filled.
+ */
 export function updateKnownUser(
 	storage: Storage,
 	userId: string,
