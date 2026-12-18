@@ -153,7 +153,8 @@ export interface LocalStorageKeystore {
 export function useLocalStorageKeystore(
 	eventTarget: EventTarget,
 	onEncrypt: keystore.OnEncrypt,
-	onDecrypt: keystore.OnDecrypt
+	onDecrypt: keystore.OnDecrypt,
+	onEncryptForSession: keystore.OnEncryptForSession,
 ): LocalStorageKeystore {
 	const { showBoundary } = useErrorBoundary();
 	const [cachedUsers, setCachedUsers,] = useLocalStorage<CachedUser[]>("cachedUsers", []);

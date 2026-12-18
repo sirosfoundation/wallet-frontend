@@ -17,7 +17,7 @@ import { AuthTokens } from '@/lib/auth';
 import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
 import { PrivateDataManager, PrivateDataApiClient, PRIVATE_DATA_AAD } from '@/lib/private-data';
 import { useHttpClient } from '@/hooks/useHttpClient';
-import { OnDecrypt, OnEncrypt } from '@/services/keystore';
+import { OnDecrypt, OnEncrypt, OnEncryptForSession } from '@/services/keystore';
 
 export const SessionContextProvider = ({ children }: React.PropsWithChildren) => {
 	const { isOnline } = useContext(StatusContext);
@@ -88,8 +88,16 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		[privateDataManager],
 	);
 
+	const onEncryptForSession = useCallback<OnEncryptForSession>(
+		async (plaintext) => {
+			if (!privateDataManager) throw new Error('Private data manager not ready');
+			return await privateDataManager.encryptForSession(plaintext, PRIVATE_DATA_AAD);
+		},
+		[privateDataManager],
+	);
+
 	const api = useApi({ isOnline, authTokens, privateDataManager });
-	const keystore = useLocalStorageKeystore(keystoreEvents, onWrapKey, onUnwrapKey);
+	const keystore = useLocalStorageKeystore(keystoreEvents, onWrapKey, onUnwrapKey, onEncryptForSession);
 	const { getCalculatedWalletState } = keystore;
 	const isLoggedIn = useMemo(() => api.isLoggedIn() && keystore.isOpen(), [keystore, api]);
 	const { displayError } = useErrorDialog();

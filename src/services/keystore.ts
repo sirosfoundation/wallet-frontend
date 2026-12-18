@@ -31,6 +31,11 @@ export type OnPrfOutput = (
 
 export type OnEncrypt = (plaintext: Uint8Array) => Promise<Uint8Array>;
 
+/**
+ * Encrypts for this session and the trusted passkeys only.
+ */
+export type OnEncryptForSession = (plaintext: Uint8Array) => Promise<Uint8Array>;
+
 export type OnDecrypt = (ciphertext: Uint8Array) => Promise<Uint8Array>;
 
 type WalletState = CurrentSchema.WalletState;
