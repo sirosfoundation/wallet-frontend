@@ -396,7 +396,9 @@ export function useApi({
 			showLabelSecurityKey: authenticationType === 'signup',
 		});
 
-		await addItem('users', userRecord.uuid, userRecord);
+		// The device's copy lives in the keystore's own store, encrypted for
+		// this session; this record only keeps the account details.
+		await addItem('users', userRecord.uuid, { ...userRecord, privateData: undefined });
 		if (isOnline) {
 			await fetchInitialData(userRecord.uuid).catch((error) => logger.error('Error in performGetRequests', error));
 		}
@@ -406,21 +408,7 @@ export function useApi({
 		newPrivateData: EncryptedContainer,
 	): Promise<void> => {
 		try {
-			async function writeOnIndexedDB() {
-				if (!userHandle) {
-					return;
-				}
-				const userId = UserId.fromUserHandle(fromBase64Url(userHandle));
-				const userObject = await getItem("users", userId.id);
-				if (!userObject) {
-					throw new Error(`Could not find user with userHandle ${userHandle} on indexedDB 'users' table`);
-				}
-				userObject.privateData = serializePrivateData(newPrivateData);
-				await addItem("users", userId.id, userObject);
-			}
-
 			if (!isOnline) {
-				await writeOnIndexedDB();
 				logger.debug("Cannot write to remote keystore while offline");
 				return;
 			}
@@ -428,7 +416,6 @@ export function useApi({
 				await post('/user/session/private-data', serializePrivateData(newPrivateData)),
 			);
 			if (updateResp.status === 204) {
-				await writeOnIndexedDB();
 				return;
 			} else {
 				logger.error("Failed to update private data", updateResp.status, updateResp);

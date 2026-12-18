@@ -472,7 +472,7 @@ export function useLocalStorageKeystore(
 				async function mergeWithLocalEncryptedPrivateData(container: [EncryptedContainer, CryptoKey, WalletStateContainerGeneric]): Promise<[EncryptedContainer, CryptoKey, WalletStateContainerGeneric]> {
 					const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u));
 					const localUser = await getItem("users", userId.id);
-					if (!localUser) {
+					if (!localUser?.privateData) {
 						return container;
 					}
 					const localPrivateData: Uint8Array = localUser.privateData;
