@@ -11,8 +11,8 @@ import { UserData, WebauthnCredential } from '../../api/types';
 import { compareBy, toBase64Url } from '@/lib/utils';
 import { withAuthenticatorAttachmentFromHints } from '@/lib/utils/webauthn';
 import { formatDate } from 'wallet-common';
-import type { WebauthnPrfEncryptionKeyInfo } from '../../services/keystore';
-import { isPrfKeyV2, serializePrivateData } from '../../services/keystore';
+import type { WebauthnPrfSaltInfo } from '../../services/keystore';
+import { serializePrivateData } from '../../services/keystore';
 
 import DeletePopup from '../../components/Popups/DeletePopup';
 import Button from '../../components/Buttons/Button';
@@ -38,14 +38,14 @@ type UpgradePrfState = (
 	null
 	| {
 		state: "authenticate",
-		prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
+		prfKeyInfo: WebauthnPrfSaltInfo,
 		webauthnCredential: WebauthnCredential,
 		abortController: AbortController,
 	}
 	| {
 		state: "err",
 		err: any,
-		prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
+		prfKeyInfo: WebauthnPrfSaltInfo,
 		webauthnCredential: WebauthnCredential,
 	}
 );
@@ -443,10 +443,10 @@ const WebauthnCredentialItem = ({
 	onUpgradePrfKey,
 }: {
 	credential: WebauthnCredential,
-	prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
+	prfKeyInfo: WebauthnPrfSaltInfo,
 	onDelete?: false | (() => Promise<void>),
 	onRename: (credential: WebauthnCredential, nickname: string | null) => Promise<boolean>,
-	onUpgradePrfKey: (prfKeyInfo: WebauthnPrfEncryptionKeyInfo) => void,
+	onUpgradePrfKey: (prfKeyInfo: WebauthnPrfSaltInfo) => void,
 }) => {
 	const { isOnline } = useContext(StatusContext);
 	const [nickname, setNickname] = useState(credential.nickname || '');
@@ -499,7 +499,8 @@ const WebauthnCredentialItem = ({
 		}
 	};
 
-	const needsPrfUpgrade = prfKeyInfo && !isPrfKeyV2(prfKeyInfo);
+	// Old-format PRF keys only existed in accounts this version no longer opens.
+	const needsPrfUpgrade = false;
 
 	return (
 		<form
@@ -762,7 +763,7 @@ const Settings = () => {
 		}
 	};
 
-	const onUpgradePrfKey = async (prfKeyInfo: WebauthnPrfEncryptionKeyInfo) => {
+	const onUpgradePrfKey = async (prfKeyInfo: WebauthnPrfSaltInfo) => {
 		try {
 			const [newPrivateData, keystoreCommit] = await keystore.upgradePrfKey(
 				prfKeyInfo,

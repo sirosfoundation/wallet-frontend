@@ -81,9 +81,9 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	);
 
 	const onUnwrapKey = useCallback<OnDecrypt>(
-		async (wrappedKeys) => {
+		async (ciphertext) => {
 			if (!privateDataManager) throw new Error('Private data manager not ready');
-			return await privateDataManager.decrypt(wrappedKeys, PRIVATE_DATA_AAD);
+			return await privateDataManager.decrypt(ciphertext, PRIVATE_DATA_AAD);
 		},
 		[privateDataManager],
 	);

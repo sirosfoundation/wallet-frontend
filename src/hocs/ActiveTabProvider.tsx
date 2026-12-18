@@ -6,10 +6,14 @@ import { AuthTokens } from '@/lib/auth';
 import { getTenantFromUrlPath, SESSION_TENANT_KEY } from '@/lib/tenant';
 import { logger } from '@/logger';
 import {
-	SESSION_MAIN_KEY_KEY,
+	SESSION_UNLOCKED_KEY,
 	SESSION_TAB_ID_KEY,
 	SESSION_USER_HANDLE_KEY,
 } from '@/services/LocalStorageKeystore';
+import {
+	PERMIT_UPLOAD_PENDING_KEY,
+	SESSION_STATE_KEY as PRIVATE_DATA_SESSION_STATE_KEY,
+} from '@/lib/private-data';
 import {
 	FC,
 	PropsWithChildren,
@@ -23,9 +27,11 @@ import {
 const SESSION_KEYS = [
 	SESSION_STATE_KEY,
 	SESSION_USER_HANDLE_KEY,
-	SESSION_MAIN_KEY_KEY,
+	SESSION_UNLOCKED_KEY,
 	SESSION_TAB_ID_KEY,
 	SESSION_TENANT_KEY,
+	PRIVATE_DATA_SESSION_STATE_KEY,
+	PERMIT_UPLOAD_PENDING_KEY,
 ];
 // Keeps a tab that handed over from grabbing the lock back after its reload.
 const SESSION_HANDED_OVER_KEY = 'activeTab:handedOver';
