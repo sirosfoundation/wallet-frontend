@@ -366,7 +366,9 @@ export class PrivateDataManager {
 	async #permitsForEncrypt(ownPermit: Uint8Array): Promise<Uint8Array[]> {
 		if (!navigator.onLine) return [ownPermit];
 		try {
-			return await this.#apiClient.getPermits();
+			// Include our own permit explicitly, lib should trim duplicates,
+			// and ours might not yet be uploaded.
+			return [...await this.#apiClient.getPermits(), ownPermit];
 		} catch (err) {
 			if (err instanceof PrivateDataNetworkError) return [ownPermit];
 			throw err;
