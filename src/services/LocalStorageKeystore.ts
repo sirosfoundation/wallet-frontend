@@ -102,52 +102,6 @@ export interface LocalStorageKeystore {
 	updateCachedUserDisplayName(userHandleB64u: string, displayName: string): void,
 	updateCachedUserTenant(userHandleB64u: string, tenant: { id: string; displayName?: string }): void,
 	getUserHandleB64u(): string | null,
-	/**
-	 * @deprecated in favor of WscdManagerClient.signSdJwtPresentation().
-	 *             Will be removed in a future release.
-	 */
-	signJwtPresentation(nonce: string, audience: string, verifiableCredentials: any[], transactionDataResponseParams?: { transaction_data_hashes: string[], transaction_data_hashes_alg: string[] }): Promise<{ vpjwt: string }>,
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateOpenid4vciProofs().
-	 *             Will be removed in a future release.
-	 */
-	generateOpenid4vciProofs(requests: { nonce: string, audience: string, issuer: string }[]): Promise<[
-		{ proof_jwts: string[] },
-		AsymmetricEncryptedContainer,
-		CommitCallback,
-	]>,
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateKeypairs().
-	 *             Will be removed in a future release.
-	 */
-	generateKeypairs(n: number): Promise<[
-		{ keypairs: keystore.CredentialKeyPair[] },
-		AsymmetricEncryptedContainer,
-		CommitCallback,
-	]>,
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateDeviceResponse().
-	 *             Will be removed in a future release.
-	 */
-	generateDeviceResponse(
-		mdocCredential: MDoc, presentationDefinition: any,
-		nonce: string, clientId: string, responseUri: string,
-		verifierJwkThumbprint: string | null,
-	): Promise<{ deviceResponseMDoc: MDoc }>,
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateDeviceResponseForDCAPI().
-	 *             Will be removed in a future release.
-	 */
-	generateDeviceResponseForDCAPI(
-		mdocCredential: MDoc, presentationDefinition: any,
-		nonce: string, origin: string, jwkThumbprint: string | null
-	): Promise<{ deviceResponseMDoc: MDoc }>,
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateDeviceResponseWithProximity().
-	 *             Will be removed in a future release.
-	 */
-	generateDeviceResponseWithProximity(mdocCredential: MDoc, presentationDefinition: any, sessionTranscriptBytes: any): Promise<{ deviceResponseMDoc: MDoc }>,
-
 	getCalculatedWalletState(): WalletState | null,
 	addCredentials(credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number }[]): Promise<[
 		{},
@@ -737,97 +691,9 @@ export function useLocalStorageKeystore(
 		[]
 	);
 
-	/**
-	 * @deprecated in favor of WscdManagerClient.signJwtPresentation().
-	 *             Will be removed in a future release.
-	 */
-	const signJwtPresentation = useCallback(
-		async (nonce: string, audience: string, verifiableCredentials: any[], transactionDataResponseParams?: { transaction_data_hashes: string[], transaction_data_hashes_alg: string[] }): Promise<{ vpjwt: string }> => (
-			await keystore.signJwtPresentation(await openPrivateData(), nonce, audience, verifiableCredentials, transactionDataResponseParams)
-		),
-		[openPrivateData]
-	);
-
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateDeviceResponse().
-	 *             Will be removed in a future release.
-	 */
-	const generateDeviceResponse = useCallback(
-		async (mdocCredential: MDoc, presentationDefinition: any, nonce: string, clientId: string, responseUri: string, verifierJwkThumbprint: string | null): Promise<{ deviceResponseMDoc: MDoc }> => (
-			await keystore.generateDeviceResponse(await openPrivateData(), mdocCredential, presentationDefinition, nonce, clientId, responseUri, verifierJwkThumbprint)
-		),
-		[openPrivateData]
-	);
-
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateDeviceResponseForDCAPI().
-	 *             Will be removed in a future release.
-	 */
-	const generateDeviceResponseForDCAPI = useCallback(
-		async (mdocCredential: MDoc, presentationDefinition: any, nonce: string, origin: string, verifierJwkThumbprint: string | null): Promise<{ deviceResponseMDoc: MDoc }> => (
-			await keystore.generateDeviceResponseForDCAPI(await openPrivateData(), mdocCredential, presentationDefinition, nonce, origin, verifierJwkThumbprint)
-		),
-		[openPrivateData]
-	);
-
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateDeviceResponseWithProximity().
-	 *             Will be removed in a future release.
-	 */
-	const generateDeviceResponseWithProximity = useCallback(
-		async (mdocCredential: MDoc, presentationDefinition: any, sessionTranscriptBytes: any): Promise<{ deviceResponseMDoc: MDoc }> => (
-			await keystore.generateDeviceResponseWithProximity(await openPrivateData(), mdocCredential, presentationDefinition, sessionTranscriptBytes)
-		),
-		[openPrivateData]
-	);
-
 	const isOpen = useCallback((): boolean => {
 		return privateData !== null && mainKey !== null;
 	}, [privateData, mainKey]);
-
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateOpenid4vciProofs().
-	 *             Will be removed in a future release.
-	 */
-	const generateOpenid4vciProofs = useCallback(async (requests: { nonce: string, audience: string, issuer: string }[]): Promise<[
-		{ proof_jwts: string[] },
-		AsymmetricEncryptedContainer,
-		CommitCallback,
-	]> => (
-		await editPrivateData(async (originalContainer) => {
-			const { nonce, audience, issuer } = requests[0]; // the first row is enough since the nonce remains the same
-			return await keystore.generateOpenid4vciProofs(
-				originalContainer,
-				config.DID_KEY_VERSION,
-				nonce,
-				audience,
-				issuer,
-				requests.length
-			);
-		})
-	), [editPrivateData]);
-
-	/**
-	 * @deprecated in favor of WscdManagerClient.generateKeypairs().
-	 *             Will be removed in a future release.
-	 */
-	const generateKeypairs = useCallback(
-		async (n: number): Promise<[
-			{ keypairs: keystore.CredentialKeyPair[] },
-			AsymmetricEncryptedContainer,
-			CommitCallback,
-		]> => (
-			await editPrivateData(async (originalContainer) => {
-				return await keystore.generateKeypairs(
-					originalContainer,
-					config.DID_KEY_VERSION,
-					n
-				);
-			})
-		),
-		[editPrivateData]
-	);
-
 
 	const getCalculatedWalletState = useCallback((): WalletState | null => {
 		return (calculatedWalletState);
@@ -1104,12 +970,6 @@ export function useLocalStorageKeystore(
 		updateCachedUserDisplayName,
 		updateCachedUserTenant,
 		getUserHandleB64u,
-		signJwtPresentation,
-		generateOpenid4vciProofs,
-		generateKeypairs,
-		generateDeviceResponse,
-		generateDeviceResponseForDCAPI,
-		generateDeviceResponseWithProximity,
 		getCalculatedWalletState,
 		getAllCredentials,
 		addCredentials,
@@ -1137,12 +997,6 @@ export function useLocalStorageKeystore(
 		updateCachedUserDisplayName,
 		updateCachedUserTenant,
 		getUserHandleB64u,
-		signJwtPresentation,
-		generateOpenid4vciProofs,
-		generateKeypairs,
-		generateDeviceResponse,
-		generateDeviceResponseForDCAPI,
-		generateDeviceResponseWithProximity,
 		getCalculatedWalletState,
 		getAllCredentials,
 		addCredentials,
