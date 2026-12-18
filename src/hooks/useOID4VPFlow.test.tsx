@@ -25,18 +25,23 @@ vi.mock('@/lib/services/CredentialMatchingService', () => ({
 }));
 
 vi.mock('@/context/OIDFlowTransportContext', () => ({
-	useOIDFlowTransportSafe: () => ({
-		transportType: mocks.transport.transportType,
-		transport: {
+	useOIDFlowTransportSafe: () => {
+		const transport = {
 			reportNoMatchingCredentials: mocks.reportNoMatchingCredentials,
 			releaseFlow: mocks.releaseFlow,
 			...(mocks.engine.enabled ? {
 				startDCAPIPresentation: mocks.engine.startDCAPIPresentation,
 				startOID4VPFlow: mocks.engine.startOID4VPFlow,
 			} : {}),
-		},
-		trustEvaluators: { evaluateVerifierTrust: async () => ({ trusted: true, name: 'Test Verifier' }) },
-	}),
+		};
+		return {
+			transportType: mocks.transport.transportType,
+			transport,
+			engineTransport: mocks.transport.transportType,
+			runOnEngineWithFallback: (op: (t: typeof transport) => unknown) => op(transport),
+			trustEvaluators: { evaluateVerifierTrust: async () => ({ trusted: true, name: 'Test Verifier' }) },
+		};
+	},
 }));
 
 vi.mock('@/context/SessionContext', async () => {

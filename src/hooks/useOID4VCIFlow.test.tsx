@@ -19,7 +19,12 @@ const { transport } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/context/OIDFlowTransportContext', () => ({
-	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
+	useOIDFlowTransportSafe: () => ({
+		transport,
+		transportType: 'websocket',
+		engineTransport: 'websocket',
+		runOnEngineWithFallback: (op: (t: typeof transport) => unknown) => op(transport),
+	}),
 }));
 
 // The credentials context has no default value: the hook needs a provider (only the engine is read here).

@@ -222,6 +222,26 @@ export const DIRECT_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('direct');
 export type EngineTransportType = 'core_local' | 'core_remote' | 'websocket';
 
 /**
+ * The engine transports this deployment can run, in preference order: each of
+ * core_local, core_remote and websocket that is allowed and has its endpoint.
+ * The first is the default; the rest are fallbacks the context steps through
+ * when the active one fails (see ENGINE_TRANSPORT_CANDIDATES).
+ */
+export function engineTransportCandidates(
+	preference: OIDFlowTransportType[],
+	allowed: OIDFlowTransportType[],
+	endpoints: { wmpUrl?: string; wsUrl?: string },
+): EngineTransportType[] {
+	const usable = (t: OIDFlowTransportType): t is EngineTransportType =>
+		allowed.includes(t) && (
+			t === 'core_local'
+			|| (t === 'core_remote' && !!endpoints.wmpUrl)
+			|| (t === 'websocket' && !!endpoints.wsUrl)
+		);
+	return preference.filter(usable);
+}
+
+/**
  * The engine the flows run on: the first of core_local, core_remote and
  * websocket in the preference order that is allowed and has its endpoint, or
  * null when none is.
@@ -231,13 +251,7 @@ export function pickEngineTransport(
 	allowed: OIDFlowTransportType[],
 	endpoints: { wmpUrl?: string; wsUrl?: string },
 ): EngineTransportType | null {
-	const usable = (t: OIDFlowTransportType): t is EngineTransportType =>
-		allowed.includes(t) && (
-			t === 'core_local'
-			|| (t === 'core_remote' && !!endpoints.wmpUrl)
-			|| (t === 'websocket' && !!endpoints.wsUrl)
-		);
-	return preference.find(usable) ?? null;
+	return engineTransportCandidates(preference, allowed, endpoints)[0] ?? null;
 }
 
 /**
@@ -251,8 +265,14 @@ export function pickEngineTransport(
 export type WmpEngine = 'go-wallet-backend' | 'siros-wallet-core';
 export const WMP_ENGINE: WmpEngine = config.wmp_engine?.trim() === 'siros-wallet-core' ? 'siros-wallet-core' : 'go-wallet-backend';
 
-/** The engine transport this deployment runs; only this one is started. */
-export const ENGINE_TRANSPORT = pickEngineTransport(TRANSPORT_PREFERENCE, ALLOWED_TRANSPORTS, { wmpUrl: WMP_URL, wsUrl: WS_URL });
+/**
+ * The engine transports this deployment can run, in preference order. The
+ * context starts the first and falls back to the next when one fails.
+ */
+export const ENGINE_TRANSPORT_CANDIDATES = engineTransportCandidates(TRANSPORT_PREFERENCE, ALLOWED_TRANSPORTS, { wmpUrl: WMP_URL, wsUrl: WS_URL });
+
+/** The engine transport this deployment starts by default (the first candidate). */
+export const ENGINE_TRANSPORT = ENGINE_TRANSPORT_CANDIDATES[0] ?? null;
 export const BRANDING = {
 	LOGO_LIGHT: config.branding?.logo_light || '/logo_light.svg',
 	LOGO_DARK: config.branding?.logo_dark || '/logo_dark.svg',

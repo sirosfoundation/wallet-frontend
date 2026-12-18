@@ -30,10 +30,11 @@ import {
 	DIRECT_TRANSPORT_ALLOWED,
 	TRANSPORT_PREFERENCE,
 	BACKEND_URL,
-	ENGINE_TRANSPORT,
+	ENGINE_TRANSPORT_CANDIDATES,
 	WMP_ENGINE,
 	WMP_REQUEST_TIMEOUT_MS,
 } from '@/config';
+import type { EngineTransportType } from '@/config';
 import { isEngineTransport, type OIDFlowActiveTransportType, type OIDFlowTransportType } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { logger } from '@/logger';
 import { createIssuerTrustEvaluator, createVerifierTrustEvaluator } from '@/lib/services/TrustEvaluator';
@@ -84,9 +85,67 @@ interface OIDFlowTransportContextValue {
 	transportReady: boolean;
 	/** Trust evaluators for verifier/issuer trust checks */
 	trustEvaluators: TrustEvaluators;
+	/** The engine transport currently active (the first candidate, or a fallback) */
+	engineTransport: EngineTransportType | null;
+	/**
+	 * Switch to the next configured engine transport in preference order.
+	 * Returns true if it advanced, false if the active one was already the last
+	 * candidate. Used both on connect failure and, later, when a flow fails for
+	 * a reason another transport would avoid (e.g. core_local blocked by CORS).
+	 */
+	fallbackToNextTransport: () => boolean;
+	/**
+	 * Run the first leg of a flow on the active engine transport, and if it
+	 * fails for a reason another transport would avoid (see
+	 * isTransportFallbackError), advance to the next configured transport, wait
+	 * for it to connect, and retry - until it succeeds, a non-retryable error is
+	 * thrown, or the candidates are exhausted. `op` is handed the live transport
+	 * on each attempt, so it must (re)bind any per-flow listeners inside it
+	 * rather than close over an earlier transport. Only call this for the FIRST,
+	 * side-effect-free leg of a flow: a replay restarts from the beginning.
+	 */
+	runOnEngineWithFallback: <T>(op: (transport: IOIDFlowTransport) => Promise<T>) => Promise<T>;
+	/**
+	 * True once the wallet has fallen back from the in-browser engine
+	 * (core_local) to a backend transport. In that case credential data is
+	 * processed on the server rather than staying in the browser, so the UI can
+	 * tell the user. False when core_local is still active, or when the
+	 * deployment never started on core_local.
+	 */
+	usingBackendFallback: boolean;
 }
 
 const TRANSPORT_CONNECT_TIMEOUT = 10 * 1000;
+
+// How long runOnEngineWithFallback waits for a fallback transport to connect
+// before giving up and surfacing the original failure.
+const FALLBACK_READY_TIMEOUT = 15 * 1000;
+
+/**
+ * Whether a flow failure is one a different transport might avoid - a network
+ * or fetch failure reaching the issuer/verifier, which under core_local is what
+ * a CORS block looks like. The browser reports a bare CORS block as a generic
+ * fetch rejection ("Failed to fetch", never "CORS"); the wallet core wraps the
+ * same thing as an UnreachableFromBrowserError whose message says it could not
+ * be reached from the browser and that the remote engine can - the precise
+ * signal this fallback exists for. Protocol and user errors are NOT retryable:
+ * another transport would fail them the same way.
+ */
+export function isTransportFallbackError(err: unknown): boolean {
+	if (err instanceof TypeError) return true; // fetch() network failure, incl. CORS
+	const message = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+	return (
+		message.includes('failed to fetch')
+		|| message.includes('networkerror')
+		|| message.includes('network error')
+		|| message.includes('load failed') // Safari's "Failed to fetch"
+		|| message.includes('cors')
+		|| message.includes('cross-origin')
+		|| message.includes('could not be reached from the browser') // wallet core
+		|| message.includes('unreachablefrombrowser')
+		|| message.includes('the fetch failed') // wallet core transport error
+	);
+}
 
 const OIDFlowTransportContext = createContext<OIDFlowTransportContextValue | null>(null);
 
@@ -138,6 +197,32 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const [wsTransport, setWsTransport] = useState<OIDFlowWebSocketTransport | null>(null);
 	const [lastError, setLastError] = useState<Error | null>(null);
 
+	// Fallback across the configured engine transports. The deployment lists
+	// them in preference order (ENGINE_TRANSPORT_CANDIDATES); the first is the
+	// default and the rest are fallbacks. activeTransportIndex points at the one
+	// in use; advancing it tears down the current transport's effect and starts
+	// the next. It only moves forward and stops at the last candidate.
+	const [activeTransportIndex, setActiveTransportIndex] = useState(0);
+	const activeEngineTransport: EngineTransportType | null =
+		ENGINE_TRANSPORT_CANDIDATES[activeTransportIndex] ?? null;
+	const hasNextTransport = activeTransportIndex + 1 < ENGINE_TRANSPORT_CANDIDATES.length;
+
+	// Read synchronously by fallbackToNextTransport, whose caller needs the
+	// return value before React has applied (and re-rendered from) the setState.
+	const activeTransportIndexRef = useRef(activeTransportIndex);
+	activeTransportIndexRef.current = activeTransportIndex;
+
+	const fallbackToNextTransport = useCallback((): boolean => {
+		const i = activeTransportIndexRef.current;
+		if (i + 1 >= ENGINE_TRANSPORT_CANDIDATES.length) return false;
+		logger.warn(
+			`Transport ${ENGINE_TRANSPORT_CANDIDATES[i]} failed; falling back to ${ENGINE_TRANSPORT_CANDIDATES[i + 1]}`,
+		);
+		activeTransportIndexRef.current = i + 1; // keep the ref ahead of the render
+		setActiveTransportIndex(i + 1);
+		return true;
+	}, []);
+
 	// Engine capabilities state
 	const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
 	const [engineCapabilities, setEngineCapabilities] = useState<string[]>([]);
@@ -156,15 +241,15 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		//    flow starts with no transport at all.
 		//    The wallet core (core_local, core_remote) does not wait for it: it
 		//    asks for a fresh token on every request it makes.
-		const wsPossible = ENGINE_TRANSPORT === 'websocket' && wsCapabilityAvailable;
+		const wsPossible = activeEngineTransport === 'websocket' && wsCapabilityAvailable;
 		if (wsPossible && !authTokenSettled) return false;
 		// 4. If the engine transport is expected, wait for it to connect or fail.
 		//    The wallet core is expected whenever the user is logged in.
-		const coreExpected = (ENGINE_TRANSPORT === 'core_local' || ENGINE_TRANSPORT === 'core_remote') && isLoggedIn;
+		const coreExpected = (activeEngineTransport === 'core_local' || activeEngineTransport === 'core_remote') && isLoggedIn;
 		const engineExpected = coreExpected || (wsPossible && !!authToken);
 		if (engineExpected && !isConnected && !lastError) return false;
 		return true;
-		}, [capabilitiesLoaded, pendingTransports, wsCapabilityAvailable, authToken, authTokenSettled, isConnected, lastError, isLoggedIn]);
+		}, [capabilitiesLoaded, pendingTransports, wsCapabilityAvailable, authToken, authTokenSettled, isConnected, lastError, isLoggedIn, activeEngineTransport]);
 
 	const trustEvaluators = useMemo((): TrustEvaluators => {
 		const evaluateIssuerTrust = createIssuerTrustEvaluator({
@@ -187,15 +272,17 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		};
 	}, [tenantId, authToken, httpClient]);
 
-	// Fetch engine capabilities on mount
+	// Fetch engine capabilities on mount (and when the active transport changes)
 	useEffect(() => {
 		// The wallet core in the browser has no remote engine to ask.
-		if (ENGINE_TRANSPORT === 'core_local') {
+		if (activeEngineTransport === 'core_local') {
 			setCapabilitiesLoaded(true);
 			return;
 		}
 
 		let cancelled = false;
+		// On a fallback to a remote engine, re-ask before flows resume.
+		setCapabilitiesLoaded(false);
 
 		async function fetchCapabilities() {
 			try {
@@ -219,7 +306,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		return () => {
 			cancelled = true;
 		};
-	}, []);
+	}, [activeEngineTransport]);
 
 	// Determine which transports are available based on config AND capabilities
 	const availableTransports = useMemo(() => {
@@ -232,17 +319,17 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 			});
 		}
 
-		// The engine transport TRANSPORT_PREFERENCE picked (see ENGINE_TRANSPORT);
-		// websocket also needs the engine's capability.
-		if (ENGINE_TRANSPORT === 'core_local' || ENGINE_TRANSPORT === 'core_remote') {
-			available.push(ENGINE_TRANSPORT);
-		} else if (ENGINE_TRANSPORT === 'websocket' && wsCapabilityAvailable) {
+		// The engine transport currently active (the first candidate, or a
+		// fallback); websocket also needs the engine's capability.
+		if (activeEngineTransport === 'core_local' || activeEngineTransport === 'core_remote') {
+			available.push(activeEngineTransport);
+		} else if (activeEngineTransport === 'websocket' && wsCapabilityAvailable) {
 			available.push('websocket');
 		}
 		if (DIRECT_TRANSPORT_ALLOWED) available.push('direct');
 
 		return available;
-	}, [wsCapabilityAvailable]);
+	}, [wsCapabilityAvailable, activeEngineTransport]);
 
 	// Create HTTP proxy transport only if allowed
 	const httpTransport = useMemo(() => {
@@ -271,8 +358,8 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	// transport drives it, with the engine reached over WMP instead of loaded
 	// into the page.
 	useEffect(() => {
-		const remoteCore = ENGINE_TRANSPORT === 'core_remote' && WMP_ENGINE === 'siros-wallet-core' && !!WMP_URL;
-		if (ENGINE_TRANSPORT !== 'core_local' && !remoteCore) return;
+		const remoteCore = activeEngineTransport === 'core_remote' && WMP_ENGINE === 'siros-wallet-core' && !!WMP_URL;
+		if (activeEngineTransport !== 'core_local' && !remoteCore) return;
 		const transportType = remoteCore ? 'core_remote' : 'core_local';
 		if (!isLoggedIn) {
 			setWsTransport(null);
@@ -318,7 +405,14 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				if (cancelled) return;
 				logger.error(remoteCore ? 'Wallet core on the backend failed to start:' : 'In-browser engine failed to start:', error);
 				setIsConnected(false);
-				setLastError(error instanceof Error ? error : new Error('In-browser engine failed to start'));
+				// Try the next configured transport before surfacing the failure;
+				// only the last candidate's failure reaches the user.
+				if (hasNextTransport) {
+					setLastError(null);
+					fallbackToNextTransport();
+				} else {
+					setLastError(error instanceof Error ? error : new Error('In-browser engine failed to start'));
+				}
 			} finally {
 				if (!cancelled) {
 					setPendingTransports(prev => {
@@ -339,7 +433,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				return next;
 			});
 		};
-	}, [tenantId, authTokens, httpClient, isLoggedIn]);
+	}, [tenantId, authTokens, httpClient, isLoggedIn, activeEngineTransport, hasNextTransport, fallbackToNextTransport]);
 
 	// The wallet core on the backend (core_remote): the flows run on its WMP
 	// bridge (HTTP+SSE at WMP_URL), in the same transport slot. It needs
@@ -348,7 +442,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	// asks for a fresh token on every request and refreshes it after a 401, so
 	// a token refresh neither rebuilds the transport nor ends a flow in progress.
 	useEffect(() => {
-		if (ENGINE_TRANSPORT !== 'core_remote' || WMP_ENGINE !== 'go-wallet-backend' || !WMP_URL) return;
+		if (activeEngineTransport !== 'core_remote' || WMP_ENGINE !== 'go-wallet-backend' || !WMP_URL) return;
 		if (!isLoggedIn) {
 			setWsTransport(null);
 			setIsConnected(false);
@@ -374,7 +468,12 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 			logger.warn('WMP connection timed out');
 			wmp.disconnect();
 			setIsConnected(false);
-			setLastError(new Error('WMP connection timed out'));
+			if (hasNextTransport) {
+				setLastError(null);
+				fallbackToNextTransport();
+			} else {
+				setLastError(new Error('WMP connection timed out'));
+			}
 			setPendingTransports(prev => {
 				const next = new Set(prev);
 				next.delete('core_remote');
@@ -392,7 +491,12 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				if (cancelled) return;
 				logger.error('WMP connection failed:', error);
 				setIsConnected(false);
-				setLastError(error instanceof Error ? error : new Error('WMP connection failed'));
+				if (hasNextTransport) {
+					setLastError(null);
+					fallbackToNextTransport();
+				} else {
+					setLastError(error instanceof Error ? error : new Error('WMP connection failed'));
+				}
 			} finally {
 				if (!cancelled) {
 					clearTimeout(connectTimeout);
@@ -422,11 +526,11 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				return next;
 			});
 		};
-	}, [isLoggedIn, tenantId, authTokens, httpClient]);
+	}, [isLoggedIn, tenantId, authTokens, httpClient, activeEngineTransport, hasNextTransport, fallbackToNextTransport]);
 
 	// Create and manage WebSocket transport (only if capability is available)
 	useEffect(() => {
-		if (ENGINE_TRANSPORT !== 'websocket') return;
+		if (activeEngineTransport !== 'websocket') return;
 		if (!capabilitiesLoaded) return;
 		if (!WEBSOCKET_TRANSPORT_ALLOWED || !wsCapabilityAvailable || !WS_URL || !authToken) {
 			setWsTransport(null);
@@ -449,7 +553,12 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 			ws.disconnect();
 
 			setIsConnected(false);
-			setLastError(new Error('WebSocket connection timed out'));
+			if (hasNextTransport) {
+				setLastError(null);
+				fallbackToNextTransport();
+			} else {
+				setLastError(new Error('WebSocket connection timed out'));
+			}
 
 			setPendingTransports(prev => {
 				const next = new Set(prev);
@@ -471,7 +580,12 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				clearTimeout(connectTimeout);
 				logger.error('WebSocket connection failed:', error);
 				setIsConnected(false);
-				setLastError(error);
+				if (hasNextTransport) {
+					setLastError(null);
+					fallbackToNextTransport();
+				} else {
+					setLastError(error instanceof Error ? error : new Error('WebSocket connection failed'));
+				}
 			} finally {
 				if (cancelled) return;
 				clearTimeout(connectTimeout);
@@ -512,7 +626,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				return next;
 			});
 		};
-	}, [authToken, tenantId, capabilitiesLoaded, wsCapabilityAvailable, trustEvaluators, authTokens]);
+	}, [authToken, tenantId, capabilitiesLoaded, wsCapabilityAvailable, trustEvaluators, authTokens, activeEngineTransport, hasNextTransport, fallbackToNextTransport]);
 
 	// Update auth token and tenant ID on WebSocket when they change
 	useEffect(() => {
@@ -592,8 +706,8 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 				case 'websocket':
 				case 'core_local':
 				case 'core_remote':
-					// The engine slot holds the one transport ENGINE_TRANSPORT names.
-					if (pref === ENGINE_TRANSPORT && wsTransport && isConnected) {
+					// The engine slot holds the one transport currently active.
+					if (pref === activeEngineTransport && wsTransport && isConnected) {
 						return { transport: wsTransport, transportType: pref };
 					}
 					break;
@@ -611,7 +725,64 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 		// No transport available
 		return { transport: nullOIDFlowTransport, transportType: 'none' as const };
-	}, [availableTransports, wsTransport, isConnected, httpTransport]);
+	}, [availableTransports, wsTransport, isConnected, httpTransport, activeEngineTransport]);
+
+	// --- Flow-level fallback (runOnEngineWithFallback) ---------------------
+	// The async runner below spans renders, so it reads live values from refs
+	// rather than the closed-over state of the render that started it.
+	const transportRef = useRef(transport);
+	transportRef.current = transport;
+	const transportReadyRef = useRef(transportReady);
+	transportReadyRef.current = transportReady;
+	const hasNextTransportRef = useRef(hasNextTransport);
+	hasNextTransportRef.current = hasNextTransport;
+
+	// Resolvers waiting for a connected transport after a fallback, flushed by
+	// the effect below once selection settles on a usable, connected transport.
+	const readyWaitersRef = useRef<Array<() => void>>([]);
+	const transportIsReady = transportReady && transport !== nullOIDFlowTransport;
+	useEffect(() => {
+		if (!transportIsReady) return;
+		const waiters = readyWaitersRef.current;
+		readyWaitersRef.current = [];
+		for (const resolve of waiters) resolve();
+	}, [transportIsReady]);
+
+	const waitForReadyTransport = useCallback((): Promise<void> => {
+		if (transportReadyRef.current && transportRef.current !== nullOIDFlowTransport) {
+			return Promise.resolve();
+		}
+		return new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				readyWaitersRef.current = readyWaitersRef.current.filter(w => w !== onReady);
+				reject(new Error('Fallback transport did not become ready in time'));
+			}, FALLBACK_READY_TIMEOUT);
+			const onReady = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			readyWaitersRef.current.push(onReady);
+		});
+	}, []);
+
+	const runOnEngineWithFallback = useCallback(async <T,>(
+		op: (t: IOIDFlowTransport) => Promise<T>,
+	): Promise<T> => {
+		for (;;) {
+			await waitForReadyTransport();
+			try {
+				return await op(transportRef.current);
+			} catch (err) {
+				if (!isTransportFallbackError(err) || !hasNextTransportRef.current) throw err;
+				logger.warn('Flow failed on the active transport; trying the next one', err);
+				if (!fallbackToNextTransport()) throw err;
+				// Give React a tick to commit the new transport before retrying,
+				// so op runs on it rather than the one that just failed.
+				await Promise.resolve();
+				// Loop: wait for the next transport to connect, then replay op.
+			}
+		}
+	}, [waitForReadyTransport, fallbackToNextTransport]);
 
 	// Reconnect function for WebSocket
 	const reconnect = useCallback(async () => {
@@ -663,7 +834,13 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		registerMatchHandler,
 		transportReady,
 		trustEvaluators,
-	}), [transport, transportType, isConnected, reconnect, availableTransports, lastError, clearError, capabilitiesLoaded, engineCapabilities, registerSignHandler, registerMatchHandler, transportReady, trustEvaluators]);
+		engineTransport: activeEngineTransport,
+		fallbackToNextTransport,
+		runOnEngineWithFallback,
+		// We started on the in-browser engine and have since moved to a backend
+		// transport, so credential data now leaves the browser.
+		usingBackendFallback: ENGINE_TRANSPORT_CANDIDATES[0] === 'core_local' && activeTransportIndex > 0,
+	}), [transport, transportType, isConnected, reconnect, availableTransports, lastError, clearError, capabilitiesLoaded, engineCapabilities, registerSignHandler, registerMatchHandler, transportReady, trustEvaluators, activeEngineTransport, fallbackToNextTransport, runOnEngineWithFallback, activeTransportIndex]);
 
 	return (
 		<OIDFlowTransportContext.Provider value={value}>

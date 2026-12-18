@@ -36,6 +36,12 @@ vi.mock('@/config', async (importOriginal) => ({
 		return [...(flags.wasm ? ['core_local'] : []), ...(flags.wmp ? ['core_remote'] : []), 'websocket'];
 	},
 	get ENGINE_TRANSPORT() { return flags.wasm ? 'core_local' : flags.wmp ? 'core_remote' : 'websocket'; },
+	// The ordered candidate list the context now steps through. Its first
+	// element is the old single ENGINE_TRANSPORT, so single-transport tests are
+	// unaffected; a trailing 'websocket' stands in as the fallback.
+	get ENGINE_TRANSPORT_CANDIDATES() {
+		return [...(flags.wasm ? ['core_local'] : []), ...(flags.wmp ? ['core_remote'] : []), 'websocket'];
+	},
 	get WMP_ENGINE() { return flags.rustCore ? 'siros-wallet-core' : 'go-wallet-backend'; },
 }));
 
@@ -320,6 +326,49 @@ describe('OIDFlowTransportProvider transportReady', () => {
 		await waitFor(() => expect(result.current.transportReady).toBe(true));
 		expect(connect).not.toHaveBeenCalled();
 		expect(result.current.transportType).not.toBe('websocket');
+	});
+
+	// A flow that fails on the active transport for a transport-level reason
+	// (a fetch/CORS failure under core_local) is replayed on the next
+	// configured transport, which here is core_remote.
+	it('runOnEngineWithFallback replays the flow on the next transport', async () => {
+		flags.wasm = true; // core_local first ...
+		flags.wmp = true;  // ... core_remote as the fallback
+		const { result } = renderTransport(async () => ({ raw: 'backend-token' }));
+
+		await waitFor(() => expect(result.current.transportReady).toBe(true));
+		expect(result.current.engineTransport).toBe('core_local');
+
+		const op = vi.fn()
+			.mockRejectedValueOnce(new TypeError('Failed to fetch')) // core_local blocked
+			.mockResolvedValueOnce('ok');                            // core_remote succeeds
+
+		let outcome: unknown;
+		await act(async () => {
+			outcome = await result.current.runOnEngineWithFallback(op as never);
+		});
+
+		expect(outcome).toBe('ok');
+		expect(op).toHaveBeenCalledTimes(2);
+		expect(result.current.engineTransport).toBe('core_remote');
+	});
+
+	// A non-transport failure (a protocol/user error) is not replayed: another
+	// transport would fail it the same way, so it propagates immediately.
+	it('runOnEngineWithFallback does not replay a non-transport error', async () => {
+		flags.wasm = true;
+		flags.wmp = true;
+		const { result } = renderTransport(async () => ({ raw: 'backend-token' }));
+
+		await waitFor(() => expect(result.current.transportReady).toBe(true));
+
+		const op = vi.fn().mockRejectedValue(new Error('invalid_request'));
+
+		await expect(
+			act(async () => { await result.current.runOnEngineWithFallback(op as never); }),
+		).rejects.toThrow('invalid_request');
+		expect(op).toHaveBeenCalledTimes(1);
+		expect(result.current.engineTransport).toBe('core_local');
 	});
 });
 

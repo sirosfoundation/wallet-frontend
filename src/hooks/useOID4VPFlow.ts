@@ -208,32 +208,43 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 
 		try {
 			// WebSocket transport: delegate to backend
-			if (isEngineTransport(transportType) && transport) {
-				const unsubscribeProgress = onProgress
-					? transport.onProgress(onProgress)
-					: () => {};
-				const unsubscribeError = onError
-					? transport.onError(reportError)
-					: () => {};
+			if (isEngineTransport(transportType) && transport && transportContext) {
+				const requestUriRef = authorizationRequestUrl.searchParams.get('request_uri');
+				const clientId = authorizationRequestUrl.searchParams.get('client_id');
+				verifierAudienceRef.current = clientId ?? '';
 
-				try {
-					const requestUriRef = authorizationRequestUrl.searchParams.get('request_uri');
-					const clientId = authorizationRequestUrl.searchParams.get('client_id');
-					verifierAudienceRef.current = clientId ?? '';
-					const result = await transport.startOID4VPFlow({
-						requestUriRef,
-						clientId,
-					});
-
-					if (!result.success) {
-						throw new OIDFlowError(result.error);
+				// First, side-effect-free leg of presentation: safe to replay on a
+				// fallback transport when core_local cannot reach the verifier
+				// (typically a CORS block). Listeners bind to each attempt's transport.
+				const result = await transportContext.runOnEngineWithFallback(async (t) => {
+					const unsubscribeProgress = onProgress ? t.onProgress(onProgress) : () => {};
+					const unsubscribeError = onError ? t.onError(reportError) : () => {};
+					const onCoreLocal = transportContext.engineTransport === 'core_local';
+					try {
+						const r = await t.startOID4VPFlow({ requestUriRef, clientId });
+						// This first leg has no side effects yet, so under core_local
+						// any failure (the usual one being the verifier blocking the
+						// browser with CORS) is worth retrying on a backend transport.
+						if (!r.success && onCoreLocal) {
+							throw new TypeError(r.error?.message || 'core_local presentation failed');
+						}
+						return r;
+					} catch (e) {
+						if (onCoreLocal && !(e instanceof TypeError)) {
+							throw new TypeError(e instanceof Error ? e.message : String(e));
+						}
+						throw e;
+					} finally {
+						unsubscribeProgress();
+						unsubscribeError();
 					}
+				});
 
-					return result;
-				} finally {
-					unsubscribeProgress();
-					unsubscribeError();
+				if (!result.success) {
+					throw new OIDFlowError(result.error);
 				}
+
+				return result;
 			}
 
 			// HTTP proxy transport: use existing implementation
@@ -261,7 +272,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [transportType, transport, onProgress, onError, reportError]);
+	}, [transportType, transport, transportContext, onProgress, onError, reportError]);
 
 	/**
 	 * Handle credential selection by showing the configured UI and returning the user's selection
@@ -391,14 +402,19 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		setError(null);
 
 		try {
+			// Continue on the transport that is live NOW, not the one captured
+			// when the flow started: if the first leg fell back from core_local
+			// to a backend transport, the engine session (and the pending
+			// response) lives there, so the selection must go to the same place.
+			const activeTransport = transportRef.current;
 			// WebSocket transport: continue flow on backend
-			if (isEngineTransport(transportType) && transport) {
+			if (isEngineTransport(transportType) && activeTransport) {
 				const unsubscribeProgress = onProgress
-					? transport.onProgress(onProgress)
+					? activeTransport.onProgress(onProgress)
 					: () => {};
 
 				try {
-					const result = await transport.startOID4VPFlow({
+					const result = await activeTransport.startOID4VPFlow({
 						selectedCredentials,
 					});
 
@@ -447,7 +463,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [transportType, transport, onProgress, reportError, keystore, api]);
+	}, [transportType, onProgress, reportError, keystore, api]);
 
 	/**
 	 * Handle DC API request - parse URL, match credentials, store session
