@@ -3,7 +3,7 @@ import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
 import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
 import type { ParsingEngineI } from 'wallet-common';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
-import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
+import { isEngineTransport, type OIDFlowActiveTransportType, type OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
 import { notify } from '@/context/notifier';
@@ -162,8 +162,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			// Validate inline offers before dispatching to any transport
 			validateCredentialOffer(credentialOfferUrl);
 
-			// WebSocket transport: delegate to backend
-			if (transportType === 'websocket' && transport) {
+			if (isEngineTransport(transportType) && transport && transportContext) {
 				const credentialOfferUri = credentialOfferUrl.searchParams.get('credential_offer_uri') || undefined;
 				const credentialOffer = credentialOfferUrl.searchParams.get('credential_offer') || undefined;
 
@@ -175,53 +174,70 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 					throw new Error('WebSocket transport should not have both credential_offer_uri and credential_offer parameters');
 				}
 
-				// Subscribe to progress events for this flow
-				const unsubscribeProgress = onProgress
-					? transport.onProgress(onProgress)
-					: () => {};
-				const unsubscribeError = onError
-					? transport.onError(onError)
-					: () => {};
-
-				try {
-					const result = await transport.startOID4VCIFlow({
-						credentialOfferUri,
-						credentialOffer,
-						redirectUri: OPENID4VCI_REDIRECT_URI,
-					});
-
-					assertNotAborted();
-
-					if (result.authorizationUrl && result.authorizationContext) {
-						// Persist the flow's client-held key (+ its WIA) so the
-						// post-redirect token leg reuses it: the issuer binds the
-						// WIA to the issuance session, so PAR and token must carry
-						// the same one. Survives the redirect via sessionStorage,
-						// the same channel code_verifier already uses.
-						const clientAuthKey = await oidFlowClientAuthMaterialManager.exportAuthMaterial();
-						// Save pending flow state for resumption after redirect
-						savePendingFlow({
-							flowId: result.transactionId,
-							codeVerifier: result.codeVerifier,
-							state: result.issuerState,
-							authorizationContext: result.authorizationContext,
-							credentialOffer: result.credentialOffer
-								? JSON.stringify(result.credentialOffer)
-								: undefined,
-							clientAuthKey,
-							timestamp: Date.now(),
+				// This is the first, side-effect-free leg of issuance (no code
+				// consumed yet), so it is safe to replay on a fallback transport
+				// if core_local cannot reach the issuer (typically a CORS block).
+				// Listeners bind to the transport each attempt actually runs on.
+				const result = await transportContext.runOnEngineWithFallback(async (t) => {
+					const unsubscribeProgress = onProgress ? t.onProgress(onProgress) : () => {};
+					const unsubscribeError = onError ? t.onError(onError) : () => {};
+					const onCoreLocal = transportContext.engineTransport === 'core_local';
+					try {
+						const r = await t.startOID4VCIFlow({
+							credentialOfferUri,
+							credentialOffer,
+							redirectUri: OPENID4VCI_REDIRECT_URI,
 						});
+						assertNotAborted();
+						// This first leg has no side effects yet (no code consumed),
+						// so under core_local any failure (usually the issuer refusing
+						// the wallet in CORS) is worth retrying on a backend transport.
+						if (!r.success && r.error && onCoreLocal) {
+							throw new TypeError(r.error.message || 'core_local issuance failed');
+						}
+						return r;
+					} catch (e) {
+						// assertNotAborted throws on user abort; never retry that.
+						if (onCoreLocal && !(e instanceof TypeError) && !abortRef.current.signal.aborted) {
+							throw new TypeError(e instanceof Error ? e.message : String(e));
+						}
+						throw e;
+					} finally {
+						unsubscribeProgress();
+						unsubscribeError();
 					}
+				});
 
-					if (!result.success && result.error) {
-						throw new OIDFlowError(result.error);
-					}
-
-					return result;
-				} finally {
-					unsubscribeProgress();
-					unsubscribeError();
+				// go-wallet-backend resumes from its signed context; the wallet
+				// core's engines (core_local, and core_remote on
+				// siros-wallet-core) from their own stash, with no context but a
+				// PKCE verifier. Either way the state is saved for the check below.
+				if (result.authorizationUrl && (result.authorizationContext || result.codeVerifier)) {
+					// Persist the flow's client-held key (+ its WIA) so the
+					// post-redirect token leg reuses it: the issuer binds the
+					// WIA to the issuance session, so PAR and token must carry
+					// the same one. Survives the redirect via sessionStorage,
+					// the same channel code_verifier already uses.
+					const clientAuthKey = await oidFlowClientAuthMaterialManager.exportAuthMaterial();
+					// Save pending flow state for resumption after redirect
+					savePendingFlow({
+						flowId: result.transactionId,
+						codeVerifier: result.codeVerifier,
+						state: result.issuerState,
+						authorizationContext: result.authorizationContext,
+						credentialOffer: result.credentialOffer
+							? JSON.stringify(result.credentialOffer)
+							: undefined,
+						clientAuthKey,
+						timestamp: Date.now(),
+					});
 				}
+
+				if (!result.success && result.error) {
+					throw new OIDFlowError(result.error);
+				}
+
+				return result;
 			}
 
 			// HTTP proxy transport: use existing implementation
@@ -256,7 +272,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		} finally {
 			setIsLoading(false);
 		}
-	}, [transportType, transport, onProgress, onError, validateCredentialOffer, assertNotAborted, oidFlowClientAuthMaterialManager]);
+	}, [transportType, transport, transportContext, onProgress, onError, validateCredentialOffer, assertNotAborted, oidFlowClientAuthMaterialManager]);
 
 	/**
 	 * Handle authorization response (after OAuth redirect)
@@ -270,8 +286,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		setError(null);
 
 		try {
-			// WebSocket transport: continue flow on backend
-			if (transportType === 'websocket' && transport) {
+			if (isEngineTransport(transportType) && transport) {
 				const unsubscribeProgress = onProgress
 					? transport.onProgress(onProgress)
 					: () => {};
@@ -357,8 +372,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		setError(null);
 
 		try {
-			// WebSocket transport
-			if (transportType === 'websocket' && transport) {
+			if (isEngineTransport(transportType) && transport) {
 				const unsubscribeProgress = onProgress
 					? transport.onProgress(onProgress)
 					: () => {};

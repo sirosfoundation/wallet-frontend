@@ -10,6 +10,7 @@ const hoisted = vi.hoisted(() => ({
 		importer?: () => unknown;
 		exporter?: (container: unknown) => Promise<void>;
 		dispose: ReturnType<typeof vi.fn>;
+		resetWalletSession: ReturnType<typeof vi.fn>;
 	},
 }));
 
@@ -18,6 +19,7 @@ vi.mock('@/lib/wscd-manager', () => ({
 		importer?: () => unknown;
 		exporter?: (container: unknown) => Promise<void>;
 		dispose = vi.fn().mockResolvedValue(undefined);
+		resetWalletSession = vi.fn().mockResolvedValue(undefined);
 
 		constructor() {
 			hoisted.instance = this;
@@ -110,6 +112,20 @@ describe('WscdManagerClientContextProvider', () => {
 		expect(order).toEqual(['import', 'update', 'commit']);
 		expect(session.api.updatePrivateData).toHaveBeenCalledWith({ private: 'data' });
 		expect(commit).toHaveBeenCalledTimes(1);
+	});
+
+	it('resets the client\'s wallet session when the wallet closes, not while it is open', () => {
+		session = { ...session, isLoggedIn: true } as SessionContextValue;
+		const { rerender } = renderProvider();
+		expect(hoisted.instance!.resetWalletSession).not.toHaveBeenCalled();
+
+		session = { ...session, isLoggedIn: false } as SessionContextValue;
+		rerender(
+			<SessionContext.Provider value={session}>
+				<WscdManagerClientContextProvider />
+			</SessionContext.Provider>,
+		);
+		expect(hoisted.instance!.resetWalletSession).toHaveBeenCalledTimes(1);
 	});
 
 	it('disposes the client on unmount', () => {

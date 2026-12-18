@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import ConnectionStatusIcon from './Navigation/ConnectionStatusIcon';
 import Logo from '../Logo/Logo';
+import BackendRoutingNotice from '../OpenIDFlow/BackendRoutingNotice';
 import { UserCircleIcon } from 'lucide-react';
 
 const Header = ({ sticky = true, alwaysVisible = false, username = null }) => {
@@ -40,7 +41,8 @@ const Header = ({ sticky = true, alwaysVisible = false, username = null }) => {
 				</div>
 			) : <ConnectionStatusIcon size='small' className="transition-all duration-300" />}
 			<div className="flex items-center">
-				<Logo type='dark' aClassName='mr-2' imgClassName="cursor-pointer transition-all duration-300 w-8" />
+				<BackendRoutingNotice />
+				<Logo type='dark' aClassName='ml-2 mr-2' imgClassName="cursor-pointer transition-all duration-300 w-8" />
 				<a href="/" className="text-lm-gray-900 dark:text-dm-gray-100 font-bold cursor-pointer transition-all duration-300 text-sm">
 					{t('common.walletName')}
 				</a>
