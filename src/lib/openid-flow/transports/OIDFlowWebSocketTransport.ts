@@ -130,6 +130,14 @@ export interface SignRequest {
 		ath?: string;
 		keyId?: string;
 		attestationChallenge?: string;
+		/**
+		 * sign_client_auth: the JWS algorithms the DPoP proof or attestation PoP
+		 * may use, most preferred first, as the engine negotiated them with the AS
+		 * (RFC 9449 §5.1 / the attestation draft §5.1). Absent or empty is
+		 * unconstrained. The sign handler should answer an empty proof for a key
+		 * that signs none of them, so the engine falls back to its own key.
+		 */
+		algorithms?: string[];
 		/** generate_proof: the issuer's response encryption, when the wallet should hold the key. */
 		credentialResponseEncryption?: CredentialResponseEncryptionRequest;
 		/** decrypt_credential_response: the issuer's compact JWE. Never logged. */

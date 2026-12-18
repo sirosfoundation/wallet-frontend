@@ -1515,6 +1515,10 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 				htu: p.htu,
 				dpopNonce: p.nonce || undefined,
 				ath: p.access_token ? await accessTokenHash(p.access_token) : undefined,
+				// The algorithms the engine negotiated with the AS (empty/absent =
+				// unconstrained), so the sign handler can decline a key that signs
+				// none of them. Honouring the decline arrives with the 0.19 bump.
+				...(p.algorithms?.length ? { algorithms: p.algorithms } : {}),
 			},
 		});
 		if (!response.dpopProof) throw new Error('no DPoP proof from the sign handler');
@@ -1531,6 +1535,10 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 				audience: p.audience,
 				issuer: p.client_id,
 				attestationChallenge: p.challenge || undefined,
+				// The algorithms the engine negotiated for the attestation PoP
+				// (empty/absent = unconstrained). Honouring a PoP key that signs
+				// none of them (omit the pair) arrives with the 0.19 bump.
+				...(p.algorithms?.length ? { algorithms: p.algorithms } : {}),
 			},
 		});
 		if (!response.clientAttestation || !response.clientAttestationPoP) {

@@ -98,6 +98,13 @@ export interface EngineDpopProofParams {
 	htu: string;
 	access_token?: string;
 	nonce?: string;
+	/**
+	 * The JWS algorithms the proof may use (RFC 9449 §5.1), most preferred first:
+	 * the engine's intersection of the AS's dpop_signing_alg_values_supported and
+	 * the wallet's preference. Absent (a pre-0.19 engine) or empty means
+	 * unconstrained.
+	 */
+	algorithms?: string[];
 }
 
 /** host.attestation: the wallet attestation (WIA) and its PoP for the AS. */
@@ -106,6 +113,13 @@ export interface EngineAttestationParams {
 	audience: string;
 	client_id: string;
 	challenge: string;
+	/**
+	 * The JWS algorithms the PoP may use (draft-ietf-oauth-attestation §5.1),
+	 * most preferred first: the engine's intersection of the AS's
+	 * client_attestation_pop_signing_alg_values_supported and the wallet's
+	 * preference. Absent or empty means unconstrained.
+	 */
+	algorithms?: string[];
 }
 
 /** The verifier as the engine resolved it (engine-ports VerifierInfo). */

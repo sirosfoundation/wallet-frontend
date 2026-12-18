@@ -1493,3 +1493,47 @@ describe('OIDFlowWasmTransport: advertises the wallet key algorithms at flow sta
 	});
 });
 
+describe('OIDFlowWasmTransport: client-auth algorithm negotiation surface (review box 5)', () => {
+	const PRE_AUTH_OFFER = JSON.stringify({
+		credential_issuer: 'https://issuer.example',
+		credential_configuration_ids: ['pid'],
+		grants: { 'urn:ietf:params:oauth:grant-type:pre-authorized_code': { 'pre-authorized_code': 'pac-1' } },
+	});
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); stubIssuer(); });
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	/** Captures the sign_client_auth params the engine's DPoP/attestation asks produce. */
+	function runWith(dpopAlgorithms?: string[], attAlgorithms?: string[]) {
+		const seen: Array<Record<string, any>> = [];
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p, c) => {
+				await c.host.dpopProof!({ flow_id: p.flow_id, htm: 'POST', htu: 'https://as.example/token', ...(dpopAlgorithms ? { algorithms: dpopAlgorithms } : {}) });
+				await c.host.attestation!({ flow_id: p.flow_id, audience: 'https://as.example', client_id: 'c1', challenge: 'ch', ...(attAlgorithms ? { algorithms: attAlgorithms } : {}) });
+				engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: { credential: 'eyJ.c', deferred: false } });
+				return {};
+			},
+		});
+		const t = transport(engine, storage, fakeWscd());
+		t.onSignRequest(async (req) => {
+			seen.push(req.params);
+			return req.params.htm ? { dpopProof: 'dpop.jwt' } : { clientAttestation: 'wia.jwt', clientAttestationPoP: 'pop.jwt' };
+		});
+		return { t, seen };
+	}
+
+	it('passes the engine-negotiated algorithms to the sign handler for DPoP and attestation', async () => {
+		const { t, seen } = runWith(['ES256', 'ES384'], ['ES384']);
+		await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(seen.find((p) => p.htm)?.algorithms).toEqual(['ES256', 'ES384']);
+		expect(seen.find((p) => p.attestationChallenge)?.algorithms).toEqual(['ES384']);
+	});
+
+	it('omits algorithms to the sign handler when the engine sends none (pre-0.19)', async () => {
+		const { t, seen } = runWith(undefined, undefined);
+		await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(seen.find((p) => p.htm)).not.toHaveProperty('algorithms');
+		expect(seen.find((p) => p.attestationChallenge)).not.toHaveProperty('algorithms');
+	});
+});
+
