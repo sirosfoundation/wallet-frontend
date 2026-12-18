@@ -42,7 +42,10 @@ const keyDidResolver = KeyDidResolver.getResolver();
 const didResolver = new Resolver(keyDidResolver);
 
 
-type EncryptedContainerContent = { jwe: string }
+type EncryptedContainerContent = {
+	ciphertext: Uint8Array;
+	jwe: string;
+}
 export type EncryptedContainerKeys = {
 	mainKey?: EphemeralEncapsulationInfo,
 	prfKeys: WebauthnPrfEncryptionKeyInfo[],
@@ -77,6 +80,8 @@ type StaticEncapsulationInfo = {
 	},
 }
 
+// Placeholder JWE for now. WILL BE removed once backend doesn't require JWE.
+const PLACEHOLDER_JWE = "place.holder.jwe.until.removed";
 
 function isAsymmetricEncryptedContainer(privateData: EncryptedContainer): privateData is AsymmetricEncryptedContainer {
 	return (
@@ -347,6 +352,7 @@ export async function updatePrivateData(
 		privateData: PrivateData,
 	) => Promise<PrivateData>,
 	onEncrypt: OnEncrypt,
+	onDecrypt: OnDecrypt,
 ): Promise<OpenedContainer> {
 	const newMainKey = await crypto.subtle.generateKey(
 		{ name: "AES-GCM", length: 256 },
@@ -354,7 +360,13 @@ export async function updatePrivateData(
 		["decrypt", "encrypt", "wrapKey", "unwrapKey"],
 	);
 
-	const privateDataContent = await update(await decryptPrivateData(privateData.jwe, currentMainKey));
+	const privateDataContent = await update(
+		await decryptPrivateData(
+			privateData.ciphertext,
+			currentMainKey,
+			onDecrypt,
+		),
+	);
 
 	const raw = new Uint8Array(await exportMainKey(newMainKey));
 	const wrappedKeys = await onEncrypt(raw);
@@ -362,7 +374,8 @@ export async function updatePrivateData(
 	return [
 		{
 			...privateData,
-			jwe: await encryptPrivateData(privateDataContent, newMainKey),
+			ciphertext: await encryptPrivateData(privateDataContent, onEncrypt),
+			jwe: PLACEHOLDER_JWE,
 			wrappedKeys,
 		},
 		newMainKey,
@@ -386,8 +399,17 @@ export async function importMainKey(exportedMainKey: BufferSource): Promise<Cryp
 	);
 }
 
-export async function openPrivateData(mainKey: CryptoKey, privateData: EncryptedContainer): Promise<[PrivateData, CryptoKey, WalletState]> {
-	const openedPrivateData = await decryptPrivateData(privateData.jwe, mainKey);
+export async function openPrivateData(
+	mainKey: CryptoKey,
+	privateData: EncryptedContainer,
+	onDecrypt: OnDecrypt
+): Promise<[PrivateData, CryptoKey, WalletState]> {
+	const openedPrivateData = await decryptPrivateData(
+		privateData.ciphertext,
+		mainKey,
+		onDecrypt,
+	);
+
 	const calculatedState = foldState(openedPrivateData);
 	return [openedPrivateData, mainKey, calculatedState];
 }
@@ -557,23 +579,29 @@ async function unwrapPrivateKey(wrappedPrivateKey: WrappedPrivateKey, wrappingKe
 };
 
 
-async function encryptPrivateData(privateData: PrivateData, encryptionKey: CryptoKey): Promise<string> {
-	const cleartext = new TextEncoder().encode(jsonStringifyTaggedBinary(privateData));
-	return await new jose.CompactEncrypt(cleartext)
-		.setProtectedHeader({ alg: "A256GCMKW", enc: "A256GCM" })
-		.encrypt(encryptionKey);
-};
+async function encryptPrivateData(
+	privateData: PrivateData,
+	onEncrypt: OnEncrypt,
+): Promise<Uint8Array> {
+	const cleartext = new TextEncoder().encode(
+		jsonStringifyTaggedBinary(privateData),
+	);
+
+	const ciphertext = await onEncrypt(cleartext);
+
+	return ciphertext;
+}
 
 async function decryptPrivateData(
-	privateDataJwe: string,
+	ciphertext: Uint8Array,
 	encryptionKey: CryptoKey,
+	onDecrypt: OnDecrypt,
 ): Promise<PrivateData> {
 	const container = migrateV1PrivateData(
 		migrateV0PrivateData(
 			jsonParseTaggedBinary(
 				new TextDecoder().decode(
-					(await jose.compactDecrypt(privateDataJwe, encryptionKey))
-						.plaintext,
+					await onDecrypt(ciphertext)
 				),
 			),
 		),
@@ -811,8 +839,12 @@ export type UnlockSuccess = {
 	mainKey: CryptoKey,
 	privateData: EncryptedContainer,
 }
-export async function unlock(mainKey: CryptoKey, privateData: EncryptedContainer): Promise<UnlockSuccess> {
-	await decryptPrivateData(privateData.jwe, mainKey); // Throw error if decryption fails
+export async function unlock(
+	mainKey: CryptoKey,
+	privateData: EncryptedContainer,
+	onDecrypt: OnDecrypt,
+): Promise<UnlockSuccess> {
+	await decryptPrivateData(privateData.ciphertext, mainKey, onDecrypt); // Throw error if decryption fails
 	return {
 		mainKey,
 		privateData,
@@ -833,23 +865,28 @@ export async function unlockPrf(
 	if (!wrappedKeys) throw new Error("No wrapped keys");
 	const mainKey = await importMainKey(await onDecrypt(wrappedKeys));
 
-	return [await unlock(mainKey, privateData), null];
+	return [await unlock(mainKey, privateData, onDecrypt), null];
 }
 
 export async function init(
 	mainKey: CryptoKey,
 	keyInfo: AsymmetricEncryptedContainerKeys,
 	onEncrypt: OnEncrypt,
+	onDecrypt: OnDecrypt,
 ): Promise<UnlockSuccess> {
 	const wrappedKeys = await onEncrypt(new Uint8Array(await exportMainKey(mainKey)));
 
 	const privateData: EncryptedContainer = {
 		...keyInfo,
 		wrappedKeys,
-		jwe: await encryptPrivateData(SchemaV4.WalletStateOperations.initialWalletStateContainer(), mainKey),
+		jwe: PLACEHOLDER_JWE,
+		ciphertext: await encryptPrivateData(
+			SchemaV4.WalletStateOperations.initialWalletStateContainer(),
+			onEncrypt,
+		),
 	};
 
-	return await unlock(mainKey, privateData);
+	return await unlock(mainKey, privateData, onDecrypt);
 }
 
 export async function initPrf(
@@ -925,6 +962,7 @@ export async function updateWalletState(
 	[privateData, mainKey]: OpenedContainer,
 	walletStateContainer: WalletStateContainer,
 	onEncrypt: OnEncrypt,
+	onDecrypt: OnDecrypt,
 ): Promise<{ newContainer: OpenedContainer }> {
 
 	return {
@@ -937,6 +975,7 @@ export async function updateWalletState(
 				}
 			},
 			onEncrypt,
+			onDecrypt,
 		)
 	}
 }
@@ -946,6 +985,7 @@ async function addNewCredentialKeypairs(
 	didKeyVersion: DidKeyVersion,
 	deriveKid: (publicKey: CryptoKey, did: string) => Promise<string>,
 	onEncrypt: OnEncrypt,
+	onDecrypt: OnDecrypt,
 	numberOfKeyPairs: number = 1,
 ): Promise<{
 	privateKeys: CryptoKey[],
@@ -998,6 +1038,7 @@ async function addNewCredentialKeypairs(
 				}
 			},
 			onEncrypt,
+			onDecrypt,
 		),
 	};
 }
