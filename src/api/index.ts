@@ -783,6 +783,7 @@ export function useApi({
 						});
 
 						await created.activate(finishResult.uuid);
+						await keystore.storeSessionCopy(userHandleB64u);
 
 						await setSession(
 							{

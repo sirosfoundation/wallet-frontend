@@ -584,6 +584,17 @@ async function unwrapPrivateKey(wrappedPrivateKey: WrappedPrivateKey, wrappingKe
 };
 
 
+export async function toSessionCopy<C extends EncryptedContainer>(
+	container: C,
+	content: PrivateData,
+	onEncryptForSession: OnEncryptForSession,
+): Promise<C> {
+	return {
+		...container,
+		ciphertext: await encryptPrivateData(content, onEncryptForSession),
+	};
+}
+
 async function encryptPrivateData(
 	privateData: PrivateData,
 	onEncrypt: OnEncrypt,
