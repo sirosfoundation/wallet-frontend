@@ -52,3 +52,7 @@ export class PrivateDataNetworkError extends Error {}
 export function isCannotDecrypt(err: unknown): boolean {
 	return err instanceof WorkerClientError && err.code === 'cannot_decrypt';
 }
+
+export function isPermitExpired(err: unknown): boolean {
+	return err instanceof WorkerClientError && err.code === 'permit_expired';
+}

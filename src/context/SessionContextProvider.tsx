@@ -15,7 +15,7 @@ import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { AuthTokens } from '@/lib/auth';
 import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
-import { PrivateDataManager, PrivateDataApiClient, PRIVATE_DATA_AAD } from '@/lib/private-data';
+import { PrivateDataManager, PrivateDataApiClient, PRIVATE_DATA_AAD, isPermitExpired } from '@/lib/private-data';
 import { useHttpClient } from '@/hooks/useHttpClient';
 import { OnDecrypt, OnEncrypt, OnEncryptForSession } from '@/services/keystore';
 
@@ -72,12 +72,39 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		};
 	}, []);
 
+	const [sessionRecovery, setSessionRecovery] = useState<{
+		resolve: () => void;
+		reject: (reason?: unknown) => void;
+	} | null>(null);
+	const recoveryRef = useRef<Promise<void> | null>(null);
+
+	// Shared, so writes failing together open one prompt.
+	const recoverSession = useCallback((): Promise<void> => {
+		recoveryRef.current ??= new Promise<void>((resolve, reject) => {
+			setSessionRecovery({
+				resolve: () => { recoveryRef.current = null; setSessionRecovery(null); resolve(); },
+				reject: (e) => { recoveryRef.current = null; setSessionRecovery(null); reject(e); },
+			});
+		});
+		return recoveryRef.current;
+	}, []);
+
+	const withPermitRecovery = useCallback(async (encrypt: () => Promise<Uint8Array>): Promise<Uint8Array> => {
+		try {
+			return await encrypt();
+		} catch (err) {
+			if (!isPermitExpired(err)) throw err;
+			await recoverSession();
+			return await encrypt();
+		}
+	}, [recoverSession]);
+
 	const onWrapKey = useCallback<OnEncrypt>(
 		async (contentKey) => {
 			if (!privateDataManager) throw new Error('Private data manager not ready');
-			return await privateDataManager.encrypt(contentKey, PRIVATE_DATA_AAD);
+			return await withPermitRecovery(() => privateDataManager.encrypt(contentKey, PRIVATE_DATA_AAD));
 		},
-		[privateDataManager],
+		[privateDataManager, withPermitRecovery],
 	);
 
 	const onUnwrapKey = useCallback<OnDecrypt>(
@@ -91,9 +118,9 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	const onEncryptForSession = useCallback<OnEncryptForSession>(
 		async (plaintext) => {
 			if (!privateDataManager) throw new Error('Private data manager not ready');
-			return await privateDataManager.encryptForSession(plaintext, PRIVATE_DATA_AAD);
+			return await withPermitRecovery(() => privateDataManager.encryptForSession(plaintext, PRIVATE_DATA_AAD));
 		},
-		[privateDataManager],
+		[privateDataManager, withPermitRecovery],
 	);
 
 	const api = useApi({ isOnline, authTokens, privateDataManager });
@@ -105,11 +132,6 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 
 	const [walletStateLoaded, setWalletStateLoaded] = useState<boolean>(false);
 	const [obliviousKeyConfig, setObliviousKeyConfig] = useState<HpkeConfig>(null);
-
-	const [sessionRecovery, setSessionRecovery] = useState<{
-		resolve: () => void;
-		reject: (reason?: unknown) => void;
-	} | null>(null);
 
 	// A unique id for each logged in tab
 	/**

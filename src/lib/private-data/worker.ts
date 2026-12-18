@@ -28,6 +28,7 @@ let currentCredentialId: Uint8Array | null = null;
 let currentUserId: string | null = null;
 let sessionKeys: SessionKeys | null = null;
 let sessionPermit: SessionPermit | null = null;
+let sessionExpiresAt: number | null = null;
 
 const ready = (async () => {
 	try {
@@ -265,9 +266,11 @@ async function sessionCreateHandler({
 	sessionKeys = null;
 	sessionPermit?.free();
 	sessionPermit = null;
+	sessionExpiresAt = null;
 
 	sessionKeys = await SessionKeys.generate();
 	sessionPermit = await SessionPermit.create(chain, sessionKeys, validForSecs);
+	sessionExpiresAt = await permitExpiresAt(sessionPermit, chain);
 
 	return {
 		keys: sessionKeys.toBytes(),
@@ -287,6 +290,7 @@ async function sessionRestoreKeysHandler({
 	sessionKeys = null;
 	sessionPermit?.free();
 	sessionPermit = null;
+	sessionExpiresAt = null;
 
 	const keys = await SessionKeys.fromBytes(keysBytes);
 	const permit = SessionPermit.fromBytes(permitBytes);
@@ -296,10 +300,11 @@ async function sessionRestoreKeysHandler({
 			throw new WorkerError('invalid_permit', 'Invalid session permit');
 		}
 
-		await permit.verifySelf(chain, chain.headHash());
+		const expiresAt = await permitExpiresAt(permit, chain);
 
 		sessionKeys = keys;
 		sessionPermit = permit;
+		sessionExpiresAt = expiresAt;
 	} catch (err) {
 		keys?.free();
 		permit?.free();
@@ -316,6 +321,9 @@ async function encryptHandler({
 	externalAad,
 }: WorkerMessageOf<'encrypt'>): Promise<WorkerResultOf<'encrypt'>> {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
+	if (sessionExpiresAt !== null && sessionExpiresAt * 1000 <= Date.now()) {
+		throw new WorkerError('permit_expired', 'Session permit expired');
+	}
 
 	const result = await encryptForAccountRecipients(
 		chain,
@@ -417,12 +425,24 @@ async function resetHandler(
 	sessionKeys = null;
 	sessionPermit?.free();
 	sessionPermit = null;
+	sessionExpiresAt = null;
 	return true;
 }
 
 // =============================================================================
 // Utils
 // =============================================================================
+
+async function permitExpiresAt(
+	permit: SessionPermit,
+	chain: TrustedPasskeyChain,
+): Promise<number> {
+	const data = await permit.verifySelf(chain, chain.headHash());
+	const expiresAt = data.expiresAt;
+	data.free();
+
+	return expiresAt;
+}
 
 function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
 	const [firstStep] = chain.steps();
