@@ -1,0 +1,154 @@
+import type z from 'zod';
+import {
+	ChainStepsSchema,
+	LocalDataSchema,
+	PrivateDataStoreError,
+	type LocalData,
+} from './resources';
+
+const DB_NAME = 'PrivateData';
+const DB_VERSION = 1;
+const LOCAL_STORE = 'local';
+const CHAINS_STORE = 'chains';
+
+/**
+ * Everything private data keeps on this device, in one IndexedDB that both the
+ * worker and the main thread use.
+ */
+export class PrivateDataStore {
+	#db: IDBDatabase;
+
+	private constructor(db: IDBDatabase) {
+		this.#db = db;
+	}
+
+	/**
+	 * Opens the database, and creates its stores the first time.
+	 */
+	public static async open(
+		indexedDb: IDBFactory,
+	): Promise<PrivateDataStore> {
+		try {
+			const db = await PrivateDataStore.#openDatabase(indexedDb);
+			return new PrivateDataStore(db);
+		} catch (error) {
+			throw new PrivateDataStoreError(
+				'open_failed',
+				`Could not open ${DB_NAME}`,
+				{ cause: error },
+			);
+		}
+	}
+
+	public async readLocal(userId: string): Promise<LocalData | null> {
+		const record = await this.#read(LOCAL_STORE, userId);
+		if (record === undefined) return null;
+
+		return this.#parseRecord(LocalDataSchema, record);
+	}
+
+	public async writeLocal(userId: string, data: LocalData): Promise<void> {
+		await this.#write([LOCAL_STORE], (transaction) => {
+			transaction.objectStore(LOCAL_STORE).put(data, userId);
+		});
+	}
+
+	public async readChain(userId: string): Promise<Uint8Array[] | null> {
+		const record = await this.#read(CHAINS_STORE, userId);
+		if (record === undefined) return null;
+
+		return this.#parseRecord(ChainStepsSchema, record);
+	}
+
+	public async writeChain(
+		userId: string,
+		steps: Uint8Array[],
+	): Promise<void> {
+		await this.#write([CHAINS_STORE], (transaction) => {
+			transaction.objectStore(CHAINS_STORE).put(steps, userId);
+		});
+	}
+
+	public async forgetUser(userId: string): Promise<void> {
+		await this.#write([LOCAL_STORE, CHAINS_STORE], (transaction) => {
+			transaction.objectStore(LOCAL_STORE).delete(userId);
+			transaction.objectStore(CHAINS_STORE).delete(userId);
+		});
+	}
+
+	static #openDatabase(indexedDb: IDBFactory): Promise<IDBDatabase> {
+		const request = indexedDb.open(DB_NAME, DB_VERSION);
+
+		request.onupgradeneeded = () => {
+			request.result.createObjectStore(LOCAL_STORE);
+			request.result.createObjectStore(CHAINS_STORE);
+		};
+
+		return PrivateDataStore.#requestDone(request);
+	}
+
+	async #read(store: string, key: string): Promise<unknown> {
+		try {
+			const transaction = this.#db.transaction(store);
+			const request = transaction.objectStore(store).get(key);
+
+			return await PrivateDataStore.#requestDone(request);
+		} catch (error) {
+			throw new PrivateDataStoreError(
+				'read_failed',
+				`Could not read from ${store}`,
+				{ cause: error },
+			);
+		}
+	}
+
+	static #requestDone<T>(request: IDBRequest<T>): Promise<T> {
+		return new Promise((resolve, reject) => {
+			request.onsuccess = () => resolve(request.result);
+			request.onerror = () => reject(request.error);
+		});
+	}
+
+	#parseRecord<T>(schema: z.ZodType<T>, record: unknown): T {
+		const result = schema.safeParse(record);
+
+		if (!result.success) {
+			throw new PrivateDataStoreError(
+				'invalid_record',
+				'A stored record has the wrong shape',
+				{ cause: result.error },
+			);
+		}
+
+		return result.data;
+	}
+
+	/**
+	 * Runs the writes in one transaction, so either all of them land or none.
+	 */
+	async #write(
+		stores: string[],
+		write: (transaction: IDBTransaction) => void,
+	): Promise<void> {
+		try {
+			const transaction = this.#db.transaction(stores, 'readwrite');
+			write(transaction);
+
+			await this.#transactionDone(transaction);
+		} catch (error) {
+			throw new PrivateDataStoreError(
+				'write_failed',
+				`Could not write to ${stores.join(', ')}`,
+				{ cause: error },
+			);
+		}
+	}
+
+	#transactionDone(transaction: IDBTransaction): Promise<void> {
+		return new Promise((resolve, reject) => {
+			transaction.oncomplete = () => resolve();
+			transaction.onerror = () => reject(transaction.error);
+			transaction.onabort = () => reject(transaction.error);
+		});
+	}
+}

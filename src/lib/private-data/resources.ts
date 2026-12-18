@@ -1,5 +1,5 @@
 import z from 'zod';
-import { WorkerErrorCode } from './types';
+import { WorkerErrorCode, PrivateDataStoreErrorCode } from './types';
 import { WorkerClientError } from '../utils/web-workers';
 
 
@@ -33,6 +33,26 @@ export const SessionStateSchema = z.object({
 	permitHash: z.instanceof(Uint8Array)
 });
 
+/**
+ * The user's wallet data as kept on this device. It survives logout, so it
+ * can be opened offline.
+ */
+export type LocalData = z.infer<typeof LocalDataSchema>;
+export const LocalDataSchema = z.object({
+	container: z.instanceof(Uint8Array),
+	etag: z.string().nullable(),
+	/**
+	 * Set when `container` has changes the server hasn't got yet.
+	 */
+	pendingUpload: z.boolean(),
+	/**
+	 * Offline changes that no passkey could open yet; merged at a later login.
+	 */
+	unsynced: z.array(z.instanceof(Uint8Array)),
+});
+
+export const ChainStepsSchema = z.array(z.instanceof(Uint8Array));
+
 export class WorkerError extends Error {
 	constructor(
 		public readonly code: WorkerErrorCode,
@@ -43,6 +63,16 @@ export class WorkerError extends Error {
 	}
 }
 export class PrivateDataNetworkError extends Error {}
+
+export class PrivateDataStoreError extends Error {
+	constructor(
+		public readonly code: PrivateDataStoreErrorCode,
+		message: string,
+		options?: ErrorOptions,
+	) {
+		super(message, options);
+	}
+}
 
 
 /**

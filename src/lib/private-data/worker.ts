@@ -4,7 +4,6 @@ import init, {
 	SessionPermit,
 	encryptForAccountRecipients,
 } from '@sirosfoundation/wallet-private-data';
-import localforage from 'localforage';
 import {
 	ChainInfo,
 	SerializedWorkerError,
@@ -16,6 +15,7 @@ import {
 } from './types';
 import { byteArrayEquals } from '../utils';
 import { WorkerError } from './resources';
+import { PrivateDataStore } from './PrivateDataStore';
 
 // =============================================================================
 // Worker state
@@ -482,21 +482,28 @@ function errorCode(err: unknown): WorkerErrorCode {
  * checked again against the remembered head, so a tampered cache is refused
  * like a tampered server.
  */
-const chainCache = localforage.createInstance({
-	name: 'PrivateData',
-	storeName: 'chains',
-});
+let openedStore: PrivateDataStore | null = null;
 
 async function readSteps(userId: string): Promise<Uint8Array[]> {
-	const steps = await chainCache.getItem<Uint8Array[]>(userId);
+	const store = await openStore();
+	const steps = await store.readChain(userId);
 	if (!steps) throw new WorkerError('no_cached_chain', 'No cached chain');
+
 	return steps;
 }
 
 async function writeSteps(userId: string, chain: TrustedPasskeyChain) {
-	await chainCache.setItem(userId, chain.steps());
+	const store = await openStore();
+	await store.writeChain(userId, chain.steps());
 }
 
 async function deleteSteps(userId: string) {
-	await chainCache.removeItem(userId);
+	const store = await openStore();
+	await store.forgetUser(userId);
+}
+
+async function openStore(): Promise<PrivateDataStore> {
+	openedStore ??= await PrivateDataStore.open(indexedDB);
+
+	return openedStore;
 }

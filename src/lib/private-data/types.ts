@@ -264,8 +264,42 @@ export type SerializedWorkerError = {
 	message: string,
 }
 
+export type PrivateDataStoreErrorCode =
+	| 'open_failed'
+	| 'read_failed'
+	| 'write_failed'
+	| 'invalid_record';
+
 export type ActivateCreated = (userId: string) => Promise<void>
 
 export type PrivateDataUnlockedState = {
 	credentialId: Uint8Array,
+}
+
+/**
+ * A passkey's PRF result, which is all private data needs from a passkey
+ * ceremony.
+ */
+export type PasskeyPrf = {
+	credentialId: Uint8Array,
+	prfInput: Uint8Array,
+	prfOutput: Uint8Array,
+}
+
+export type IssuedCredential = {
+	data: string,
+	format: string,
+	kid: string,
+	batchId: number,
+	credentialIssuerIdentifier: string,
+	credentialConfigurationId: string,
+	instanceId: number,
+	credentialId?: number,
+}
+
+export type Presentation = {
+	transactionId: number,
+	data: string,
+	usedCredentialIds: number[],
+	audience: string,
 }
