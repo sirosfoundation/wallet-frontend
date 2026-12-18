@@ -1,5 +1,16 @@
 # wallet-common
 
+## 0.1.3
+
+### Patch Changes
+
+- Break out `@sirosfoundation/authzen-client` package from `wallet-common` by [@smncd](https://github.com/smncd) in [#422](https://github.com/sirosfoundation/wallet-frontend/pull/422)
+- Upgrade third party dependencies by [@smncd](https://github.com/smncd) in [#508](https://github.com/sirosfoundation/wallet-frontend/pull/508)
+- Updated dependencies [[`a7b2e86`](https://github.com/sirosfoundation/wallet-frontend/commit/a7b2e86cff91cef8808edba79bf680e1537aec1d), [`7d1390e`](https://github.com/sirosfoundation/wallet-frontend/commit/7d1390e0cd1de36224bdb653427233c04458282a), [`b62934f`](https://github.com/sirosfoundation/wallet-frontend/commit/b62934f86fcf5c5e256d48af55814782e2ef30ac)]:
+  - @sirosfoundation/authzen-client@0.1.0
+  - @sirosfoundation/http-client@0.2.0
+  - @sirosfoundation/result@0.1.2
+
 ## 0.1.2
 
 ### Patch Changes
