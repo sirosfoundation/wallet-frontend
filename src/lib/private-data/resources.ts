@@ -11,6 +11,17 @@ export const SESSION_STATE_KEY = `${KEY_PREFIX}_session_state_v1`;
 export const USER_PASSKEYS_KEY = `${KEY_PREFIX}_user_passkeys_v1`;
 export const userPasskeysKey = (userId: string) => `${USER_PASSKEYS_KEY}:${userId}`;
 
+/**
+ * Binds the encrypted wallet data to its purpose and format, so another kind
+ * of object can't be passed off as it.
+ *
+ * @todo: add the user, so one account's data can't be served to another. At
+ * signup the data is encrypted before the userId exists, so we skip it for now.
+ */
+export const PRIVATE_DATA_AAD = new TextEncoder().encode(
+	'urn:siros:wallet:private-data:v1'
+);
+
 export const SessionStateSchema = z.object({
 	userId: z.string(),
 	credentialId: z.instanceof(Uint8Array),

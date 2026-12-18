@@ -15,7 +15,7 @@ import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { AuthTokens } from '@/lib/auth';
 import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
-import { PrivateDataManager, PrivateDataApiClient } from '@/lib/private-data';
+import { PrivateDataManager, PrivateDataApiClient, PRIVATE_DATA_AAD } from '@/lib/private-data';
 import { useHttpClient } from '@/hooks/useHttpClient';
 import { OnDecrypt, OnEncrypt } from '@/services/keystore';
 
@@ -75,7 +75,7 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	const onWrapKey = useCallback<OnEncrypt>(
 		async (contentKey) => {
 			if (!privateDataManager) throw new Error('Private data manager not ready');
-			return await privateDataManager.encrypt(contentKey, new Uint8Array());
+			return await privateDataManager.encrypt(contentKey, PRIVATE_DATA_AAD);
 		},
 		[privateDataManager],
 	);
@@ -83,7 +83,7 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	const onUnwrapKey = useCallback<OnDecrypt>(
 		async (wrappedKeys) => {
 			if (!privateDataManager) throw new Error('Private data manager not ready');
-			return await privateDataManager.decrypt(wrappedKeys, new Uint8Array());
+			return await privateDataManager.decrypt(wrappedKeys, PRIVATE_DATA_AAD);
 		},
 		[privateDataManager],
 	);
