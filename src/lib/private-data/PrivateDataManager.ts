@@ -103,9 +103,16 @@ export class PrivateDataManager {
 	}
 
 	public async resume() {
-		this.#resumed = this.#restoreWorker(this.#worker.send.bind(this.#worker));
+		const restoring = this.#restoreWorker(this.#worker.send.bind(this.#worker));
 
-		return this.#resumed;
+		// A rejection kept here would fail every later call.
+		this.#resumed = (async () => {
+			try {
+				await restoring;
+			} catch {}
+		})();
+
+		await restoring;
 	}
 
 	public async lock() {
