@@ -207,6 +207,10 @@
 			"message": "Uusi todistus on saapunut.",
 			"title": "Uusi todistus"
 		},
+		"offlineChangesWaiting": {
+			"message": "Osa tällä laitteella offline-tilassa tehdyistä muutoksista voidaan avata vain toisella passkeyllä. Kirjaudu silloin käyttämälläsi passkeyllä palauttaaksesi ne.",
+			"title": "Offline-muutoksia odottaa"
+		},
 		"success": {
 			"message": "Toiminto suoritettiin onnistuneesti.",
 			"title": "Onnistui"

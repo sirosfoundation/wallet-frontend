@@ -22,6 +22,7 @@ import type { OnPrfOutput } from "./keystore";
 import type { UnverifiedPasskey } from "@/lib/private-data";
 import { getKnownUser } from "@/lib/known-users";
 import { isCannotDecrypt, pendingUploadKey, WorkerError } from "@/lib/private-data";
+import { notify } from "@/context/notifier";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
@@ -480,37 +481,46 @@ export function useLocalStorageKeystore(
 			}
 			else {
 				async function mergeWithLocalEncryptedPrivateData(container: [EncryptedContainer, WalletStateContainerGeneric]): Promise<[EncryptedContainer, WalletStateContainerGeneric]> {
-					if (localStorage.getItem(pendingUploadKey(userHandleB64u)) === null) {
-						return container;
-					}
 					// Not this hook's own store: logout destroys that, and changes
 					// made offline before a logout still have to be merged.
-					const localPrivateData = await readLocalCopy(userHandleB64u);
-					if (!localPrivateData) {
+					const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+					const record = await getItem("users", userId);
+					const candidates: Uint8Array[] = [...(record?.unsyncedPrivateData ?? [])];
+					if (record?.privateData && localStorage.getItem(pendingUploadKey(userHandleB64u)) !== null) {
+						candidates.push(record.privateData);
+					}
+					if (candidates.length === 0) {
 						return container;
 					}
 
-					// Locked for the passkeys trusted when it was written. A passkey
-					// added since can't open it; then the server copy is all there
-					// is, and a flag left set would block every later login.
-					let localContainer: PrivateData;
-					try {
-						[localContainer] = await keystore.openPrivateData(localPrivateData, onDecrypt);
-					} catch (err) {
-						if (!isCannotDecrypt(err)) throw err;
-						logger.warn("Offline changes can't be opened with this passkey and are dropped", err);
-						localStorage.removeItem(pendingUploadKey(userHandleB64u));
-						return container;
+					// A copy is only locked for the passkeys trusted when it was
+					// written, so it's kept until one of those logs in.
+					let merged: WalletStateContainerGeneric = unlockedContainer;
+					const stillLocked: Uint8Array[] = [];
+					for (const candidate of candidates) {
+						try {
+							const [content] = await keystore.openPrivateData(await keystore.parsePrivateData(candidate), onDecrypt);
+							merged = await mergeEventHistories(merged, content);
+						} catch (err) {
+							if (!isCannotDecrypt(err)) throw err;
+							stillLocked.push(candidate);
+						}
+					}
+					await addItem("users", userId, { ...record, unsyncedPrivateData: stillLocked });
+					if (stillLocked.length > 0) {
+						notify('offlineChangesWaiting');
 					}
 
-					const mergedContainer = await mergeEventHistories(unlockedContainer, localContainer);
+					if (merged === unlockedContainer) {
+						return container;
+					}
 					const { newContainer } = await keystore.updateWalletState(
 						unlockSuccess.privateData,
-						mergedContainer as CurrentSchema.WalletStateContainer,
+						merged as CurrentSchema.WalletStateContainer,
 						onEncrypt,
 						onDecrypt,
 					);
-					return [newContainer, mergedContainer];
+					return [newContainer, merged];
 				}
 				const { privateData } = unlockSuccess;
 				const [unlockedContainer] = await keystore.openPrivateData(privateData, onDecrypt);
@@ -564,7 +574,6 @@ export function useLocalStorageKeystore(
 		setGlobalTabId,
 		tabId,
 		storeLocally,
-		readLocalCopy,
 		assertKeystoreOpen,
 		isKeystoreOpen,
 		onEncrypt,

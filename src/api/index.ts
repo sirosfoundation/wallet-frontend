@@ -422,10 +422,10 @@ export function useApi({
 			showLabelSecurityKey: authenticationType === 'signup',
 		});
 
-		// Keeps the offline copy the keystore stored here; the server's copy
-		// must not replace it.
+		// Keeps the offline copies the keystore stored here; the server's copy
+		// must not replace them.
 		const existing = await getItem('users', userRecord.uuid);
-		await addItem('users', userRecord.uuid, { ...userRecord, privateData: existing?.privateData });
+		await addItem('users', userRecord.uuid, { ...existing, ...userRecord, privateData: existing?.privateData });
 		if (isOnline) {
 			await fetchInitialData(userRecord.uuid).catch((error) => logger.error('Error in performGetRequests', error));
 		}

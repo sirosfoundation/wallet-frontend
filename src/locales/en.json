@@ -207,6 +207,10 @@
 			"message": "A new credential has arrived.",
 			"title": "New credential"
 		},
+		"offlineChangesWaiting": {
+			"message": "Some changes made on this device while offline can only be opened with another passkey. Log in with the passkey you used then to restore them.",
+			"title": "Offline changes waiting"
+		},
 		"success": {
 			"message": "The operation completed successfully.",
 			"title": "Success"

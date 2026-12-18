@@ -1,6 +1,6 @@
 import { createContext } from "react";
 
-export type NotificationType = "success" | "newCredential" | "unsupportedVersion";
+export type NotificationType = "success" | "newCredential" | "unsupportedVersion" | "offlineChangesWaiting";
 
 export type NotifyPayload = {
 	title?: string;

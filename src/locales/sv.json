@@ -207,6 +207,10 @@
 			"message": "Ett nytt intyg har anlänt.",
 			"title": "Nytt intyg"
 		},
+		"offlineChangesWaiting": {
+			"message": "Vissa ändringar som gjorts offline på den här enheten kan bara öppnas med en annan passkey. Logga in med den passkey du använde då för att återställa dem.",
+			"title": "Offlineändringar väntar"
+		},
 		"success": {
 			"message": "Operationen slutfördes.",
 			"title": "Lyckades"

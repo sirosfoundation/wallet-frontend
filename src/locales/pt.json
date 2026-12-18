@@ -207,6 +207,10 @@
 			"message": "Uma nova credencial chegou.",
 			"title": "Nova credencial"
 		},
+		"offlineChangesWaiting": {
+			"message": "Algumas alterações feitas offline neste dispositivo só podem ser abertas com outra chave de acesso. Inicie sessão com a chave de acesso que usou nessa altura para as recuperar.",
+			"title": "Alterações offline pendentes"
+		},
 		"success": {
 			"message": "A operação foi concluída com sucesso.",
 			"title": "Sucesso"
