@@ -101,6 +101,7 @@ import { PENDING_AUTHORIZATION_KEY, UnreachableFromBrowserError, createDirectFet
 import { logger } from '@/logger';
 import { publicProgressPayload } from '../utils/progressRedaction';
 import { ReleasedFlows } from '../utils/releasedFlows';
+import { ZKP_REQ_REFUSED, requestsZkpReq, zkpReqRefusal } from '../utils/zkp-req-policy';
 import {
 	ENGINE_AUTHORIZATION_ANNOUNCE_TIMEOUT_MS,
 	ENGINE_NO_MATCH_TIMEOUT_MS,
@@ -912,6 +913,18 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		if (!p.dcql_query) {
 			this.endVpFlow(flow);
 			this.settleVp(flow, vpError('NO_DCQL_QUERY', 'The verifier sent no DCQL query'));
+			return Promise.resolve({ selections: [] });
+		}
+		if (requestsZkpReq(p.dcql_query)) {
+			// The zkp_req policy wants a verified signed request and an encrypted
+			// response, but in this transport the engine - not the page - verifies
+			// the request and encrypts the response, so the wallet cannot confirm
+			// either here yet. Fail closed, as the WebSocket transport's policy does
+			// for an unsigned request; wire the real check once the engine surfaces
+			// the verified request and the response encryption. (ZK is not live.)
+			this.endVpFlow(flow);
+			this.settleVp(flow, vpError(ZKP_REQ_REFUSED,
+				zkpReqRefusal(undefined, 'not-yet-known') ?? 'zkp_req presentations are not supported by this transport yet'));
 			return Promise.resolve({ selections: [] });
 		}
 

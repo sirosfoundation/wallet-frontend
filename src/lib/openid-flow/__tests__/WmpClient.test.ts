@@ -116,3 +116,84 @@ describe('WmpClient token refresh', () => {
 		await client.close();
 	});
 });
+
+describe('WmpClient event stream (SSE) parsing', () => {
+	it('parses id/data/comment lines, joins multi-line data, and drops a replayed id', async () => {
+		const sse = [
+			': keepalive',                                                                       // a comment/heartbeat: ignored
+			'id: 1',
+			'data: {"jsonrpc":"2.0","method":"wmp.flow.progress","params":{"step":"match"}}',
+			'',
+			'id: 2',
+			'data: {"jsonrpc":"2.0",',                                                            // one event split over
+			'data: "method":"wmp.flow.complete","params":{"ok":true}}',                          // two data lines
+			'',
+			'id: 1',                                                                             // id <= last seen: replayed
+			'data: {"jsonrpc":"2.0","method":"wmp.flow.progress","params":{"step":"again"}}',
+			'',
+		].join('\n') + '\n';
+		const fetchImpl: typeof fetch = async (_input, init) => {
+			if (init?.method === 'GET') {
+				const body = new ReadableStream<Uint8Array>({
+					start: (c) => { c.enqueue(new TextEncoder().encode(sse)); },  // stays open after the bytes
+				});
+				return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+			}
+			const { id } = JSON.parse(String(init?.body));
+			return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: { wmp: { version: '0.1', session_id: 's1' }, resumption_token: 'r1' } }), { status: 200 });
+		};
+		const seen: Array<[string, unknown]> = [];
+		const client = new WmpClient(RPC, () => 'tok', { fetchImpl });
+		client.onNotification((method, params) => seen.push([method, params]));
+
+		await client.open({});
+		await vi.waitFor(() => expect(seen.length).toBe(2), { timeout: 3000 });
+		expect(seen).toEqual([
+			['wmp.flow.progress', { step: 'match' }],
+			['wmp.flow.complete', { ok: true }],
+		]);
+		// The replayed id:1 was dropped, and the cursor advanced to the last new id.
+		expect(client.sessionState()?.lastEventId).toBe(2);
+		await client.close();
+	});
+
+	it('resumes the session and reopens the stream after a replay gap (410)', async () => {
+		let streams = 0;
+		const posts: Array<{ method: string; params: any }> = [];
+		const fetchImpl: typeof fetch = async (_input, init) => {
+			if (init?.method === 'GET') {
+				streams++;
+				// The first stream opens then drops; the reconnect reports the cursor
+				// is past the replay window (410); the stream after a successful
+				// resume stays open.
+				if (streams === 1) {
+					const body = new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+					return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+				}
+				if (streams === 2) return new Response('', { status: 410 });
+				const body = new ReadableStream<Uint8Array>({ start: () => {} });
+				return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+			}
+			const req = JSON.parse(String(init?.body));
+			posts.push({ method: req.method, params: req.params });
+			if (req.method === 'wmp.session.create') {
+				return new Response(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { wmp: { version: '0.1', session_id: 's1' }, resumption_token: 'r1' } }), { status: 200 });
+			}
+			if (req.method === 'wmp.session.resume') {
+				return new Response(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { resumed: true, resumption_token: 'r2' } }), { status: 200 });
+			}
+			return new Response(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: {} }), { status: 200 });
+		};
+		const lost = vi.fn();
+		const client = new WmpClient(RPC, () => 'tok', { fetchImpl });
+		client.onStreamLost(lost);
+
+		await client.open({});
+		await vi.waitFor(() => expect(streams).toBe(3), { timeout: 4000 });
+		const resume = posts.find((p) => p.method === 'wmp.session.resume');
+		expect(resume).toBeDefined();
+		expect(resume!.params.resumption_token).toBe('r1');
+		expect(lost).not.toHaveBeenCalled();
+		await client.close();
+	});
+});

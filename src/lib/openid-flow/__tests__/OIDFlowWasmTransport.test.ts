@@ -967,7 +967,7 @@ describe('wasmPorts', () => {
 		await expect(pdp.evaluate({ subject: 'd', key_material: [], resource_type: 'did-document' }))
 			.resolves.toMatchObject({ trusted: false });
 		(evaluators.evaluateIssuerTrust as any).mockRejectedValueOnce(new Error('pdp down'));
-		await expect(pdp.evaluate({ subject: 'https://i', key_material: [] })).resolves.toEqual({ trusted: false, decision: 'pdp down' });
+		await expect(pdp.evaluate({ subject: 'https://i', key_material: [], resource_type: 'credential-issuer' })).resolves.toEqual({ trusted: false, decision: 'pdp down' });
 	});
 
 	it('the kv expires old entries and drops malformed ones', async () => {
@@ -1421,6 +1421,49 @@ describe('OIDFlowWasmTransport: the remote engine event stream is lost (review #
 		const t = transport(dropStreamOnStart(), storage, fakeWscd(), { remoteEngine: true });
 		const r = await t.startOID4VPFlow({ requestUriRef: VP_REQUEST_URI, clientId: VP_CLIENT_ID });
 		expect(r).toMatchObject({ success: false, error: { code: 'ENGINE_UNAVAILABLE' } });
+	});
+});
+
+describe('OIDFlowWasmTransport: a zkp_req presentation (nit)', () => {
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); });
+
+	it('refuses a zkp_req request, since this transport cannot yet confirm the policy', async () => {
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p, c) => {
+				await c.host.match!(matchAsk(p.flow_id, {
+					dcql_query: asMap({
+						credentials: [asMap({ id: 'zk', format: 'zkp_req', claims: [asMap({ path: ['age_over_18'] })] })],
+					}),
+				}));
+				return {};
+			},
+		});
+		const t = transport(engine, storage);
+		const r = await t.startOID4VPFlow({ requestUriRef: VP_REQUEST_URI, clientId: VP_CLIENT_ID });
+		expect(r).toMatchObject({ success: false, error: { code: 'ZKP_REQ_REFUSED' } });
+	});
+});
+
+describe('createTrustPdp: a trust request with no resource_type (nit)', () => {
+	it('refuses it rather than treating it as an issuer', async () => {
+		const evaluateIssuerTrust = vi.fn(async () => ({ trusted: true, status: 'trusted' }));
+		const evaluateVerifierTrust = vi.fn(async () => ({ trusted: false, status: 'untrusted' }));
+		const pdp = createTrustPdp({ evaluateIssuerTrust, evaluateVerifierTrust } as unknown as TrustEvaluators);
+
+		const r = await pdp.evaluate({ subject: 'did:example:123' } as never);
+		expect(r).toEqual({ trusted: false, decision: expect.stringContaining('unsupported trust subject') });
+		expect(evaluateIssuerTrust).not.toHaveBeenCalled();
+		expect(evaluateVerifierTrust).not.toHaveBeenCalled();
+	});
+
+	it('still routes an explicit credential-issuer to the issuer evaluator', async () => {
+		const evaluateIssuerTrust = vi.fn(async () => ({ trusted: true, status: 'trusted' }));
+		const pdp = createTrustPdp({ evaluateIssuerTrust, evaluateVerifierTrust: vi.fn() } as unknown as TrustEvaluators);
+
+		const r = await pdp.evaluate({ resource_type: 'credential-issuer', subject: 'https://issuer.example' } as never);
+		expect(r.trusted).toBe(true);
+		expect(evaluateIssuerTrust).toHaveBeenCalledTimes(1);
 	});
 });
 

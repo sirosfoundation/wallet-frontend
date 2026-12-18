@@ -201,9 +201,12 @@ function verifierScheme(clientId: string, context: Record<string, unknown> | und
 export function createTrustPdp(trust: TrustEvaluators): WasmEngineConfig['pdp'] {
 	return {
 		evaluate: async (request: EngineEvaluationRequest): Promise<EngineEvaluationResponse> => {
-			const kind = request.resource_type ?? 'credential-issuer';
+			// The subject must be named: a request with no resource_type is not
+			// quietly treated as an issuer (which could trust a verifier, or an
+			// unknown subject, through the wrong evaluator) - it is refused.
+			const kind = request.resource_type;
 			if (kind !== 'credential-issuer' && kind !== 'credential-verifier') {
-				return { trusted: false, decision: `unsupported trust subject: ${kind}` };
+				return { trusted: false, decision: `unsupported trust subject: ${kind ?? '(none)'}` };
 			}
 			try {
 				const keyMaterial = parseKeyMaterial(request.key_material);
