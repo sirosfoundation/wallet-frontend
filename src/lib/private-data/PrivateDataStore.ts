@@ -12,8 +12,9 @@ const LOCAL_STORE = 'local';
 const CHAINS_STORE = 'chains';
 
 /**
- * Everything private data keeps on this device, in one IndexedDB that both the
- * worker and the main thread use.
+ * Stores private data on this device. The worker and the main thread share
+ * one IndexedDB, so that all records of a user can be changed in a single
+ * transaction.
  */
 export class PrivateDataStore {
 	#db: IDBDatabase;
@@ -23,7 +24,8 @@ export class PrivateDataStore {
 	}
 
 	/**
-	 * Opens the database, and creates its stores the first time.
+	 * Opens the database. The object stores are created on the first open,
+	 * because IndexedDB allows that only during a version upgrade.
 	 */
 	public static async open(
 		indexedDb: IDBFactory,
@@ -124,7 +126,8 @@ export class PrivateDataStore {
 	}
 
 	/**
-	 * Runs the writes in one transaction, so either all of them land or none.
+	 * Runs all writes in one transaction, so that either all of them are saved
+	 * or none are.
 	 */
 	async #write(
 		stores: string[],

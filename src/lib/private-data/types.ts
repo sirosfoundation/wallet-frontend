@@ -1,4 +1,8 @@
 import { WalletPrivateDataErrorCode } from "@sirosfoundation/wallet-private-data";
+import type { CurrentSchema } from '@/services/WalletStateSchema';
+import type { PrivateDataManager } from './PrivateDataManager';
+import type { PrivateDataStore } from './PrivateDataStore';
+import type { PrivateDataApiClient } from './PrivateDataApiClient';
 
 /**
  * Messages sent to the TPC worker.
@@ -264,6 +268,9 @@ export type SerializedWorkerError = {
 	message: string,
 }
 
+export type PrivateDataErrorCode =
+	| 'not_open';
+
 export type PrivateDataStoreErrorCode =
 	| 'open_failed'
 	| 'read_failed'
@@ -277,8 +284,8 @@ export type PrivateDataUnlockedState = {
 }
 
 /**
- * A passkey's PRF result, which is all private data needs from a passkey
- * ceremony.
+ * The result of a passkey's PRF extension. Private data receives only this
+ * from a passkey ceremony, so that it does not depend on WebAuthn.
  */
 export type PasskeyPrf = {
 	credentialId: Uint8Array,
@@ -302,4 +309,28 @@ export type Presentation = {
 	data: string,
 	usedCredentialIds: number[],
 	audience: string,
+}
+
+export type PrivateDataOptions = {
+	manager: PrivateDataManager,
+	store: PrivateDataStore,
+	apiClient: PrivateDataApiClient,
+}
+
+/**
+ * The decrypted wallet data of the logged-in user. It is held in memory only,
+ * so that it does not outlive the session.
+ */
+export type PrivateDataSession = {
+	userId: string,
+	/**
+	 * The full event history. It is kept because every action appends to it,
+	 * and because merging with another copy requires the events.
+	 */
+	events: CurrentSchema.WalletStateContainer,
+	/**
+	 * The result of folding `events`. It is kept so that reads do not fold
+	 * the history on every call.
+	 */
+	state: CurrentSchema.WalletState,
 }
