@@ -193,7 +193,13 @@ export function createRemoteEngine(options: RemoteEngineOptions, config: WasmEng
 		if (method === 'wmp.flow.cancel') return;
 		config.onNotification?.(JSON.stringify({ jsonrpc: '2.0', method, params }));
 	});
-	wmp.onStreamLost((err) => logger.warn('[remote-engine] event stream lost', err.message));
+	wmp.onStreamLost((err) => {
+		// The asks and completions ride this stream: once it is gone the open
+		// flows can never finish, so tell the caller to fail them now instead of
+		// leaving them to hang until the step timeout.
+		logger.warn('[remote-engine] event stream lost', err.message);
+		config.onStreamLost?.(err);
+	});
 
 	return {
 		async request(method: string, params: unknown): Promise<unknown> {

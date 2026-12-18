@@ -208,6 +208,12 @@ export interface WasmEngineConfig {
 	kv?: EngineKeyValue;
 	/** The engine's outgoing notifications, as JSON-RPC text. */
 	onNotification?: (jsonText: string) => void;
+	/**
+	 * The remote engine's event stream was lost: its pending flows will never
+	 * complete, so the caller should fail them rather than wait out the step
+	 * timeout. The in-browser engine has no stream and never calls this.
+	 */
+	onStreamLost?: (error: Error) => void;
 }
 
 /** The JSON-RPC error object the engine rejects with. */

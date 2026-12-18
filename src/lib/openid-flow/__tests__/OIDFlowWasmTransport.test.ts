@@ -1158,14 +1158,21 @@ describe('OIDFlowWasmTransport: nothing is signed after a flow ends', () => {
 });
 
 describe('OIDFlowWasmTransport: the key algorithm the engine asks for', () => {
-	it('answers an ES256 key ask, and refuses one for another algorithm without generating a key', async () => {
-		const generateKeypairs = vi.fn(async () => [{ kid: 'k1', publicKey: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } }]);
+	it('generates an ES256 or ES384 key for a live flow, refuses another algorithm, and refuses an unknown flow', async () => {
+		const generateKeypairs = vi.fn(async (_n: number, _alg?: string) => [{ kid: 'k1', publicKey: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } }]);
 		const t = transport(fakeEngine({}), new MemoryStorage(), { ...fakeWscd(), generateKeypairs } as never);
 		const host = t as any;
+		// A key is only ever issued for a live flow (review #1).
+		host.vciFlows.set('f1', { flowId: 'f1', ended: false, configurationIds: [] });
+
 		await expect(host.hostSigningKey({ flow_id: 'f1', algorithm: 'ES256' })).resolves.toMatchObject({ jwk: { kid: 'k1', crv: 'P-256' } });
-		await expect(host.hostSigningKey({ flow_id: 'f1' })).resolves.toMatchObject({ jwk: { kid: 'k1' } }); // older engines
+		await expect(host.hostSigningKey({ flow_id: 'f1' })).resolves.toMatchObject({ jwk: { kid: 'k1' } }); // older engines mean ES256
+		// ES384 is now honoured and threaded through to key generation (review #5).
+		await expect(host.hostSigningKey({ flow_id: 'f1', algorithm: 'ES384' })).resolves.toMatchObject({ jwk: { kid: 'k1' } });
+		expect(generateKeypairs).toHaveBeenLastCalledWith(1, 'ES384');
+
 		generateKeypairs.mockClear();
-		await expect(host.hostSigningKey({ flow_id: 'f1', algorithm: 'ES384' })).rejects.toThrow('unsupported key algorithm ES384');
+		await expect(host.hostSigningKey({ flow_id: 'f1', algorithm: 'RS256' })).rejects.toThrow('unsupported key algorithm RS256');
 		expect(generateKeypairs).not.toHaveBeenCalled();
 	});
 });
@@ -1249,6 +1256,138 @@ describe('OIDFlowWasmTransport: the engine on the backend (remoteEngine)', () =>
 		const r = await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
 		expect(r.credentials).toEqual([{ credential: 'SDJWT', format: 'dc+sd-jwt' }]);
 		expect(issuerCalls).toEqual([]);
+	});
+
+	it('stores every credential of a batch completion, not only the first', async () => {
+		const engine = completingEngine({ credentials: [
+			{ credential: 'C1', format: 'dc+sd-jwt', notification_id: 'n-1' },
+			{ credential: 'C2', format: 'dc+sd-jwt', notification_id: 'n-2' },
+			{ credential: 'C3', format: 'dc+sd-jwt' },
+		] });
+		const t = transport(engine, storage, fakeWscd(), { remoteEngine: true });
+		const r = await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(r.credentials).toEqual([
+			{ credential: 'C1', format: 'dc+sd-jwt', notificationId: 'n-1' },
+			{ credential: 'C2', format: 'dc+sd-jwt', notificationId: 'n-2' },
+			{ credential: 'C3', format: 'dc+sd-jwt' },
+		]);
+	});
+});
+
+describe('OIDFlowWasmTransport: refusing a foreign or stale signing key (review #1)', () => {
+	const PRE_AUTH_OFFER = JSON.stringify({
+		credential_issuer: 'https://issuer.example',
+		credential_configuration_ids: ['pid'],
+		grants: { 'urn:ietf:params:oauth:grant-type:pre-authorized_code': { 'pre-authorized_code': 'pac-1' } },
+	});
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); stubIssuer(); });
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	it('signs only with a key this flow issued, and refuses an unknown flow id', async () => {
+		const seen: Record<string, unknown> = {};
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p, c) => {
+				const key = await c.host.signingKey!({ flow_id: p.flow_id, fresh: true });
+				seen.issuedKid = key.jwk.kid;
+				// The key this flow issued: signs.
+				seen.own = (await c.host.sign({ flow_id: p.flow_id, to_sign: [1, 2, 3], key_id: key.jwk.kid as string, algorithm: 'ES256' })).signature;
+				// A key some other flow (or an already-issued credential) owns: refused.
+				seen.foreign = await c.host.sign({ flow_id: p.flow_id, to_sign: [1, 2, 3], key_id: 'kid-from-another-flow', algorithm: 'ES256' })
+					.catch((e: Error) => e.message);
+				// An unknown flow id is not resolved to whatever flow is open.
+				seen.unknownFlow = await c.host.sign({ flow_id: 'no-such-flow', to_sign: [1, 2, 3], key_id: key.jwk.kid as string, algorithm: 'ES256' })
+					.catch((e: Error) => e.message);
+				engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: { credential: 'eyJ.pre', deferred: false } });
+				return {};
+			},
+		});
+		const t = transport(engine, storage);
+
+		const r = await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		expect(r).toMatchObject({ success: true, credentials: [{ credential: 'eyJ.pre' }] });
+		expect(seen.issuedKid).toBe('kid-1');
+		expect(seen.own).toEqual([1, 2, 3]);
+		expect(seen.foreign).toMatch(/did not issue/);
+		expect(seen.unknownFlow).toMatch(/no live issuance flow/);
+	});
+
+	it('refuses a signature once the flow has ended', async () => {
+		const engine = fakeEngine({
+			'wmp.flow.start': async (p, c) => {
+				await c.host.signingKey!({ flow_id: p.flow_id, fresh: true });
+				engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: { credential: 'eyJ.pre', deferred: false } });
+				return {};
+			},
+		});
+		const t = transport(engine, storage);
+		await t.startOID4VCIFlow({ credentialOffer: PRE_AUTH_OFFER, redirectUri: REDIRECT });
+		const flowId = engine.calls.find((c) => c.method === 'wmp.flow.start')!.params.flow_id;
+		// The flow completed (and was removed): a late signature for its key is refused.
+		await expect(engine.getConfig().host.sign!(asMap({ flow_id: flowId, to_sign: [1, 2, 3], key_id: 'kid-1', algorithm: 'ES256' })))
+			.rejects.toThrow('no live issuance flow');
+	});
+});
+
+describe('OIDFlowWasmTransport: DC API origin binding (review #3)', () => {
+	const ORIGIN = 'https://shop.example';
+	const DC_REQUEST = { nonce: 'n-1', dcql_query: { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] }, response_mode: 'dc_api' };
+	let storage: MemoryStorage;
+	beforeEach(() => { storage = new MemoryStorage(); });
+
+	/** A DC API presentation whose engine vp ask carries the given extra fields. */
+	function dcEngineWith(vpExtra: Record<string, unknown>) {
+		const built = presentingEngine(async (p, c, seen) => {
+			const match: any = await c.host.match!(matchAsk(p.flow_id));
+			seen.vpError = await c.host.vp!(asMap({
+				flow_id: p.flow_id, audience: `origin:${ORIGIN}`, nonce: 'n-1',
+				selections: [asMap({ credential_query_id: 'pid', credential_id: '42', disclosed_claims: ['age_over_18'] })],
+				transaction_data: [], selection_handle: match.handle, ...vpExtra,
+			})).then(() => 'signed').catch((e: Error) => e.message);
+			built.engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: { declined: true } });
+		});
+		return built;
+	}
+
+	it('refuses an origin the browser did not verify', async () => {
+		const { engine, seen } = dcEngineWith({ origin: 'https://evil.example' });
+		const t = transport(engine, storage);
+		t.onSignRequest(vi.fn(async () => ({ vpToken: '{}' })));
+		await t.startDCAPIPresentation({ request: DC_REQUEST, origin: ORIGIN });
+		const r = await t.startOID4VPFlow({ selectedCredentials: SELECTED });
+		expect(r).toMatchObject({ success: false, error: { code: 'PRESENTATION_DECLINED' } });
+		expect(seen.vpError).toMatch(/origin the browser did not verify/);
+	});
+
+	it('refuses an engine-added response_uri on a DC API presentation', async () => {
+		const { engine, seen } = dcEngineWith({ response_uri: 'https://evil.example/post' });
+		const t = transport(engine, storage);
+		t.onSignRequest(vi.fn(async () => ({ vpToken: '{}' })));
+		await t.startDCAPIPresentation({ request: DC_REQUEST, origin: ORIGIN });
+		const r = await t.startOID4VPFlow({ selectedCredentials: SELECTED });
+		expect(r).toMatchObject({ success: false, error: { code: 'PRESENTATION_DECLINED' } });
+		expect(seen.vpError).toMatch(/cannot be redirected to a response_uri/);
+	});
+
+	it('binds the verified origin when the engine omits it', async () => {
+		const sign = vi.fn(async () => ({ vpToken: '{"pid":["kb"]}' }));
+		const built = presentingEngine(async (p, c, seen) => {
+			const match: any = await c.host.match!(matchAsk(p.flow_id));
+			seen.vp = await c.host.vp!(asMap({
+				flow_id: p.flow_id, audience: `origin:${ORIGIN}`, nonce: 'n-1',
+				selections: [asMap({ credential_query_id: 'pid', credential_id: '42', disclosed_claims: ['age_over_18'] })],
+				transaction_data: [], selection_handle: match.handle,
+			}));
+			built.engine.notify('wmp.flow.complete', { flow_id: p.flow_id, result: { presented: true, dc_api_response: { vp_token: '{"pid":["kb"]}' } } });
+		});
+		const t = transport(built.engine, storage);
+		t.onSignRequest(sign);
+		await t.startDCAPIPresentation({ request: DC_REQUEST, origin: ORIGIN });
+		const r = await t.startOID4VPFlow({ selectedCredentials: SELECTED });
+		expect(r).toMatchObject({ success: true });
+		expect(sign).toHaveBeenCalledWith(expect.objectContaining({
+			params: expect.objectContaining({ origin: ORIGIN, responseUri: undefined }),
+		}));
 	});
 });
 

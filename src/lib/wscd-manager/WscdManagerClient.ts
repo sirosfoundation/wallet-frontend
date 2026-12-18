@@ -53,7 +53,7 @@ function checkOpenid4vciProofJwt(signingInput: string): JWK {
 		throw new Error('not a JWS signing input');
 	}
 	if (header?.typ !== 'openid4vci-proof+jwt') throw new Error('only an OpenID4VCI key proof can be signed');
-	if (header.alg !== 'ES256') throw new Error(`unsupported proof algorithm ${String(header.alg)}`);
+	if (header.alg !== 'ES256' && header.alg !== 'ES384') throw new Error(`unsupported proof algorithm ${String(header.alg)}`);
 	const jwk = header.jwk as JWK | undefined;
 	if (!jwk || typeof jwk !== 'object' || 'd' in jwk) throw new Error('the key proof does not carry a public jwk');
 	if (typeof payload?.aud !== 'string' || !payload.aud) throw new Error('the key proof has no audience');
@@ -242,7 +242,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 		});
 	}
 
-	public async generateKeypairs(count: number): Promise<Keypair[]> {
+	public async generateKeypairs(count: number, algorithm: WscdKeyAlgorithm = HOLDER_KEY_ALGORITHM): Promise<Keypair[]> {
 		await this.#ready;
 
 		return this.#lock.runExclusive(async () => {
@@ -252,7 +252,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 			const keys: Keypair[] = [];
 			for (let i = 0; i < count; i++) {
-				const kid = await host.generateKey(HOLDER_KEY_ALGORITHM),
+				const kid = await host.generateKey(algorithm),
 					publicKey = await host.exportPublicKey(kid);
 
 				keys.push({ kid, publicKey });

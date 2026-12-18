@@ -77,7 +77,7 @@ import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult,
 import type { DcqlQuery } from 'dcql';
 import type { TrustEvaluators } from '../types';
 import type { ClaimPath } from '@/lib/verifiable-credentials/types';
-import type { IWscdManagerClient } from '@/lib/wscd-manager';
+import type { IWscdManagerClient, WscdKeyAlgorithm } from '@/lib/wscd-manager';
 import {
 	createWasmEngine,
 	isWmpEngineError,
@@ -193,6 +193,13 @@ interface VciFlow {
 	onAuthorization?: () => void;
 	/** The kid of the key the last signingKey answer named. */
 	lastKid?: string;
+	/**
+	 * The kids of every key this flow issued through signingKey. A signature is
+	 * only ever produced for a key in this set, so a buggy or compromised engine
+	 * cannot get a key-proof signature from a credential key some other flow
+	 * (or an already-issued credential) owns.
+	 */
+	issuedKids?: Set<string>;
 	/** The credential format (the engine's completion does not carry it). */
 	format?: string;
 	transactionId?: string;
@@ -243,6 +250,13 @@ interface VpFlow {
 	transactionData: string[];
 	/** A host the browser could not reach during this flow (CORS, most often). */
 	unreachableHost?: string;
+	/**
+	 * For a Digital Credentials API presentation, the caller origin the browser
+	 * verified when it opened the channel. The handover and KB-JWT bind this,
+	 * never the origin the engine's ask names, so a buggy or compromised engine
+	 * cannot rebind the presentation to another origin or redirect it.
+	 */
+	dcApiOrigin?: string;
 	ended: boolean;
 }
 
@@ -633,6 +647,18 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 		});
 	}
 
+	/**
+	 * The remote engine's event stream dropped mid-flow. The asks and the
+	 * completion ride that stream, so every open flow is now stuck: fail them at
+	 * once (as the WMP transport does) rather than let them wait out the step
+	 * timeout. The transport stays usable; a later flow re-opens the session.
+	 */
+	private handleEngineStreamLost(err: Error): void {
+		const message = err.message || 'the connection to the remote engine was lost';
+		this.failAllFlows('ENGINE_UNAVAILABLE', message);
+		this.failAllVpFlows('ENGINE_UNAVAILABLE', message);
+	}
+
 	private baseResult(flow: VciFlow): OID4VCIFlowResult {
 		const r: OID4VCIFlowResult = { success: true, flowId: flow.flowId };
 		if (flow.credentialIssuer) r.credentialIssuerIdentifier = flow.credentialIssuer;
@@ -682,6 +708,11 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 
 		const flow: VpFlow = { flowId: `vp-${crypto.randomUUID()}`, waiter: null, choices: new Map(), transactionData: [], ended: false };
 		this.vpFlows.set(flow.flowId, flow);
+		if (typeof request === 'object' && typeof request.origin === 'string' && request.origin) {
+			// A DC API presentation carries the caller origin the browser verified;
+			// keep it on the flow so the sign step binds it, not the engine's.
+			flow.dcApiOrigin = request.origin;
+		}
 		this.currentVpFlowId = flow.flowId;
 		// The flow releaseFlow() ends when the user cancels (presentations too).
 		this.lastStartedFlowId = flow.flowId;
@@ -945,6 +976,22 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			};
 		});
 
+		// The DC API channel: the mdoc handover and the KB-JWT bind the origin.
+		// For a DC API flow that origin is the one the browser verified, never the
+		// one the engine's ask names - a remote engine must not rebind it, nor turn
+		// a same-device DC API presentation into a redirect to a response_uri it
+		// chose. Other flows keep binding the engine's response_uri/origin.
+		let responseUri = p.response_uri || undefined;
+		let signingOrigin = responseUri ? undefined : p.origin || undefined;
+		if (flow.dcApiOrigin) {
+			if (responseUri) throw new Error('a DC API presentation cannot be redirected to a response_uri');
+			if (p.origin && p.origin !== flow.dcApiOrigin) {
+				throw new Error('the engine named an origin the browser did not verify');
+			}
+			responseUri = undefined;
+			signingOrigin = flow.dcApiOrigin;
+		}
+
 		let response: SignResponse;
 		try {
 			response = await this.callSignHandler({
@@ -954,9 +1001,8 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 				params: {
 					audience: p.audience,
 					nonce: p.nonce,
-					responseUri: p.response_uri || undefined,
-					// The DC API channel: the mdoc handover and the KB-JWT bind the origin.
-					origin: p.response_uri ? undefined : p.origin || undefined,
+					responseUri,
+					origin: signingOrigin,
 					verifierJwkThumbprint: p.verifier_jwk_thumbprint || undefined,
 					credentialsToInclude,
 				},
@@ -1099,6 +1145,7 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 					vp: (p) => this.hostVp(toPlain(p)),
 				},
 				onNotification: (text) => this.handleNotification(text),
+			onStreamLost: (err) => this.handleEngineStreamLost(err),
 			};
 			const factory = this.wasmOpts.engineFactory ?? createWasmEngine;
 			this.enginePromise = factory(config).catch((err) => {
@@ -1215,30 +1262,48 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 				'The issuer has not issued the credential yet; try the offer again later'));
 			return;
 		}
-		const credential = typeof r.credential === 'string' ? r.credential : '';
-		if (!credential) {
+		// Every credential the engine issued. A batch comes back in `credentials[]`,
+		// each entry carrying its own value; an older engine put the single value
+		// at the top level with the metadata in `credentials[0]`. Keeping only the
+		// first entry would drop the rest of a batch while its keys were still
+		// generated, so store them all.
+		const rawEntries: Record<string, unknown>[] = Array.isArray(r.credentials)
+			? (r.credentials as Record<string, unknown>[])
+			: [];
+		let entries = rawEntries.filter((e) => typeof e.credential === 'string' && e.credential !== '');
+		if (!entries.length && typeof r.credential === 'string' && r.credential) {
+			const meta = rawEntries[0] ?? {};
+			entries = [{ ...meta, credential: r.credential, notification_id: r.notification_id ?? meta.notification_id }];
+		}
+		if (!entries.length) {
 			this.settle(flow, errorResult('NO_CREDENTIAL', 'The issuer returned no credential'));
 			return;
 		}
-		const issued: IssuedCredential = { credential };
-		if (typeof r.notification_id === 'string') issued.notificationId = r.notification_id;
-		const settleWith = (format: string | undefined) => {
-			if (format) issued.format = format;
+		const settleWith = (fetchedFormat: string | undefined) => {
 			const result = this.baseResult(flow);
-			result.credentials = [issued];
+			result.credentials = entries.map((e) => {
+				const issued: IssuedCredential = { credential: e.credential as string };
+				const format = (typeof e.format === 'string' && e.format ? e.format : undefined)
+					?? flow.format ?? fetchedFormat;
+				if (format) issued.format = format;
+				if (typeof e.notification_id === 'string' && e.notification_id) issued.notificationId = e.notification_id;
+				return issued;
+			});
 			this.settle(flow, result);
 		};
-		const entry = Array.isArray(r.credentials) ? r.credentials[0] as Record<string, unknown> | undefined : undefined;
-		const entryFormat = typeof entry?.format === 'string' && entry.format ? entry.format : undefined;
-		if (entryFormat || flow.format || !this.wasmOpts.remoteEngine) {
-			settleWith(entryFormat ?? flow.format);
-			return;
-		}
 		// A remote engine: the page did not read the issuer metadata before the
 		// flow, and the app cannot always tell the format from the credential
-		// (an mdoc's CBOR, most of all). Read it now, best effort.
-		const configurationId = typeof entry?.credential_configuration_id === 'string' && entry.credential_configuration_id
-			? entry.credential_configuration_id
+		// (an mdoc's CBOR, most of all). Read it once for the batch, best effort,
+		// only when neither the entry nor the flow already names a format. A batch
+		// shares one configuration, so the first unresolved entry's id is enough.
+		const needsFormat = entries.some((e) => !(typeof e.format === 'string' && e.format) && !flow.format);
+		if (!needsFormat || !this.wasmOpts.remoteEngine) {
+			settleWith(undefined);
+			return;
+		}
+		const unresolved = entries.find((e) => !(typeof e.format === 'string' && e.format));
+		const configurationId = typeof unresolved?.credential_configuration_id === 'string' && unresolved.credential_configuration_id
+			? unresolved.credential_configuration_id
 			: flow.configurationIds[0];
 		this.remoteConfigurationFormat(flow.credentialIssuer, configurationId).then(settleWith);
 	}
@@ -1280,36 +1345,53 @@ export class OIDFlowWasmTransport extends OIDFlowWebSocketTransport {
 			// Renewal (re-signing with an existing key) is not started by this transport.
 			throw new Error('signing with an existing key is not supported');
 		}
-		// The WSCD makes P-256 keys: a key of another algorithm is refused,
-		// never answered with an ES256 key the issuer would reject.
-		if (p.algorithm !== undefined && p.algorithm !== 'ES256') {
-			throw new Error(`unsupported key algorithm ${p.algorithm}`);
-		}
-		const wscd = this.requireWscd();
-		const [keypair] = await wscd.generateKeypairs(1);
-		if (!keypair) throw new Error('the WSCD generated no key');
+		// The engine names the JWS algorithm from what the issuer accepts (ES256
+		// for P-256, ES384 for P-384); older engines omit it and only ever meant
+		// ES256. Generate the key for that algorithm, so an ES384-only issuer no
+		// longer fails later with an unclear error at the sign step.
+		const algorithm = keyAlgorithmOf(p.algorithm);
 		const flow = this.flowFor(p.flow_id);
-		if (flow) flow.lastKid = keypair.kid;
+		// A key is only issued for a live flow, and recorded against it, so a
+		// later signature can be checked to belong to a key this flow issued.
+		if (!flow || flow.ended) throw new Error('no live issuance flow for this key');
+		const wscd = this.requireWscd();
+		const [keypair] = await wscd.generateKeypairs(1, algorithm);
+		if (!keypair) throw new Error('the WSCD generated no key');
+		flow.lastKid = keypair.kid;
+		(flow.issuedKids ??= new Set()).add(keypair.kid);
 		const { d: _d, ...publicJwk } = keypair.publicKey as Record<string, unknown>;
 		return { jwk: { ...publicJwk, kid: keypair.kid } };
 	}
 
 	private async hostSign(p: EngineSignParams): Promise<{ signature: number[] }> {
 		if (this.releasedFlows.has(p.flow_id)) throw new Error(RELEASED_FLOW_ERROR);
-		if (p.algorithm !== 'ES256') throw new Error(`unsupported signing algorithm ${p.algorithm}`);
-		const flow = this.flowFor(p.flow_id);
-		const kid = p.key_id || flow?.lastKid;
+		if (p.algorithm !== 'ES256' && p.algorithm !== 'ES384') {
+			throw new Error(`unsupported signing algorithm ${p.algorithm}`);
+		}
+		// The signature must belong to a live, named flow - no single-live-flow
+		// fallback here, since a signature is key-proof material. An unknown
+		// flow_id is refused rather than resolved to whatever flow happens to be
+		// open.
+		const flow = p.flow_id ? this.vciFlows.get(p.flow_id) : undefined;
+		if (!flow || flow.ended) throw new Error('no live issuance flow for this signature');
+		const kid = p.key_id || flow.lastKid;
 		if (!kid) {
 			// Without the signingKey callback the proof carries no key, and the
 			// issuer cannot bind the credential: refuse rather than sign.
 			throw new Error('no signing key for this proof (the engine adapter must support signingKey)');
+		}
+		// Only ever sign with a key this flow issued: a buggy or compromised
+		// engine cannot name an existing credential's key to re-prove (and so
+		// relink) it.
+		if (!flow.issuedKids?.has(kid)) {
+			throw new Error('refusing to sign with a key this flow did not issue');
 		}
 		// The engine signs only key proofs through this callback; the WSCD
 		// checks the input is one, and that it names this key.
 		const signingInput = new TextDecoder().decode(Uint8Array.from(p.to_sign));
 		const signature = await this.requireWscd().signOpenid4vciProofJwt(kid, signingInput);
 		// Released or timed out while signing: the proof is not handed over.
-		if (this.releasedFlows.has(p.flow_id) || flow?.ended) throw new Error(RELEASED_FLOW_ERROR);
+		if (this.releasedFlows.has(p.flow_id) || flow.ended) throw new Error(RELEASED_FLOW_ERROR);
 		return { signature: Array.from(signature) };
 	}
 
@@ -1488,6 +1570,22 @@ export function preAuthorizedGrant(offer: Record<string, unknown>): { code: stri
 /** The PDP over plain requests (the adapter may hand nested JSON as Maps). */
 function plainPdp(pdp: WasmEngineConfig['pdp']): WasmEngineConfig['pdp'] {
 	return { evaluate: (request) => pdp.evaluate(toPlain(request)) };
+}
+
+/** The JWS algorithms the WSCD can make and sign holder keys for. */
+const SUPPORTED_KEY_ALGORITHMS: readonly WscdKeyAlgorithm[] = ['ES256', 'ES384'];
+
+/**
+ * The engine's requested key algorithm as a WscdKeyAlgorithm. Older engines
+ * omit it and only ever meant ES256; anything the WSCD cannot make is refused
+ * rather than silently answered with an ES256 key the issuer would reject.
+ */
+function keyAlgorithmOf(algorithm: string | undefined): WscdKeyAlgorithm {
+	if (algorithm === undefined) return 'ES256';
+	if ((SUPPORTED_KEY_ALGORITHMS as readonly string[]).includes(algorithm)) {
+		return algorithm as WscdKeyAlgorithm;
+	}
+	throw new Error(`unsupported key algorithm ${algorithm}`);
 }
 
 function errorResult(code: string, message: string): OID4VCIFlowResult {

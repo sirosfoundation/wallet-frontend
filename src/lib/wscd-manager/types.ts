@@ -149,8 +149,9 @@ export interface IWscdSignOperations {
 export interface IWscdGenerateOperations {
 	/**
 	 * Generates new cryptographic key pairs. Returns the KID's and public keys.
+	 * The algorithm defaults to ES256; pass ES384 for a P-384 holder key.
 	 */
-	generateKeypairs(count: number): Promise<Keypair[]>;
+	generateKeypairs(count: number, algorithm?: WscdKeyAlgorithm): Promise<Keypair[]>;
 	/**
 	 * Generates OpenID4VCI proofs for the given requests. Returns an array of proof strings.
 	 */
