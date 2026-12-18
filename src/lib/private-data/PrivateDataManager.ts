@@ -162,15 +162,12 @@ export class PrivateDataManager {
 	): Promise<Uint8Array> {
 		await this.#resumed;
 
-		const permits = this.#sessionState?.permit
-			? [this.#sessionState.permit]
-			: [];
-
-		if (!permits.length) throw new WorkerError('no_session', 'No active session');
+		const permit = this.#sessionState?.permit;
+		if (!permit) throw new WorkerError('no_session', 'No active session');
 
 		// TODO: check the permit validity, refresh or throw.
 
-		const result = await this.#encrypt(plaintext, externalAad, permits);
+		const result = await this.#encrypt(plaintext, externalAad, [permit]);
 
 		return result;
 	}
