@@ -541,12 +541,9 @@
 			"deleteButtonTitleUnlocked": "Napsauta poistaaksesi passkeyn {{passkeyLabel}}",
 			"lastUsed": "Viimeksi käytetty",
 			"messageDeletePasskey": "Haluatko varmasti poistaa passkeyn <strong>{{nickname}}</strong>?",
-			"needsPrfUpgrade": "Tarvitsee päivityksen",
 			"nickname": "Lempinimi",
 			"nicknameInput": "Uusi lempinimi",
 			"nicknameInputAriaLabel": "Syötä uusi lempinimi passkeyhyn {{passkeyLabel}}",
-			"prfUpgrade": "Päivitä",
-			"prfUpgradeAriaLabel": "Päivitä passkey {{passkeyLabel}}",
 			"rename": "Nimeä uudelleen",
 			"renameAriaLabel": "Nimeä passkey {{passkeyLabel}} uudelleen",
 			"saveChangesAriaLabel": "Tallenna muutokset passkeyhyn {{passkeyLabel}}",
@@ -574,11 +571,6 @@
 		},
 		"unlockSensitive": "Avaa arkaluontoiset toiminnot",
 		"unlockSensitiveTitle": "Napsauta avataksesi arkaluontoiset toiminnot",
-		"upgradePrfKey": {
-			"description": "Todenna passkeyllä \"{{passkeyLabel}}\"...",
-			"error": "<p>Jokin meni pieleen, yritä uudelleen.</p><p>Huomaa, että sinun on todennettava passkeyllä \"{{passkeyLabel}}\".</p>",
-			"title": "Päivitetään passkeyn salausavainta"
-		},
 		"walletCompanion": {
 			"description": "Lompakon rekisteröinti Wallet Companioniin mahdollistaa todistusten esitykset Digital Credentials API:n kautta.",
 			"detected": "Wallet Companion v{{version}} havaittu",

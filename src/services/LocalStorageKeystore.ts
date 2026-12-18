@@ -97,11 +97,9 @@ export interface LocalStorageKeystore {
 		user: CachedUser | UserData,
 		onPrfOutput?: OnPrfOutput,
 	): Promise<[EncryptedContainer, CommitCallback] | null>,
-	getPrfKeyInfo(id: BufferSource): WebauthnPrfSaltInfo,
 	getPrfKeyFromSession(
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 	): Promise<void>,
-	upgradePrfKey(prfKeyInfo: WebauthnPrfSaltInfo, promptForPrfRetry: () => Promise<boolean | AbortSignal>): Promise<[EncryptedContainer, CommitCallback]>,
 	/**
 	 * Call this after the session starts, so a reload can read the copy on
 	 * this device.
@@ -616,13 +614,6 @@ export function useLocalStorageKeystore(
 		[init]
 	);
 
-	const getPrfKeyInfo = useCallback(
-		(id: BufferSource): WebauthnPrfSaltInfo | undefined => {
-			return privateData?.prfKeys.find(({ credentialId }) => toBase64Url(credentialId) === toBase64Url(id));
-		},
-		[privateData]
-	);
-
 
 	const getCachedUsers = useCallback((): CachedUser[] => {
 		return [...(cachedUsers || [])];
@@ -723,13 +714,6 @@ export function useLocalStorageKeystore(
 			await keystore.getPrfKey(passkeys, null, promptForPrfRetry);
 		},
 		[userHandleB64u]
-	);
-
-	const upgradePrfKey = useCallback(
-		async (): Promise<[EncryptedContainer, CommitCallback]> => {
-			throw new Error("Upgrading old PRF keys is no longer supported");
-		},
-		[]
 	);
 
 	const isOpen = useCallback((): boolean => {
@@ -1012,9 +996,7 @@ export function useLocalStorageKeystore(
 		addPrf,
 		deletePrf,
 		unlockPrf,
-		getPrfKeyInfo,
 		getPrfKeyFromSession,
-		upgradePrfKey,
 		storeSessionCopy,
 		readLocalCopy,
 		getCachedUsers,
@@ -1041,9 +1023,7 @@ export function useLocalStorageKeystore(
 		addPrf,
 		deletePrf,
 		unlockPrf,
-		getPrfKeyInfo,
 		getPrfKeyFromSession,
-		upgradePrfKey,
 		storeSessionCopy,
 		readLocalCopy,
 		getCachedUsers,

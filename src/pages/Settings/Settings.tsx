@@ -11,7 +11,6 @@ import { UserData, WebauthnCredential } from '../../api/types';
 import { compareBy, toBase64Url } from '@/lib/utils';
 import { withAuthenticatorAttachmentFromHints } from '@/lib/utils/webauthn';
 import { formatDate } from 'wallet-common';
-import type { WebauthnPrfSaltInfo } from '../../services/keystore';
 import { serializePrivateData } from '../../services/keystore';
 
 import DeletePopup from '../../components/Popups/DeletePopup';
@@ -19,7 +18,7 @@ import Button from '../../components/Buttons/Button';
 import { H1, H2, H3 } from '../../components/Shared/Heading';
 import PageDescription from '../../components/Shared/PageDescription';
 import LanguageSelector from '../../components/LanguageSelector/LanguageSelector';
-import { Bell,  ChevronDown, CircleCheckIcon, Edit, FingerprintIcon, Laptop, Lock, LockOpen, Moon, RefreshCcw, Smartphone, SmartphoneNfcIcon, Sun, Trash2 } from 'lucide-react';
+import { Bell,  ChevronDown, CircleCheckIcon, Edit, FingerprintIcon, Laptop, Lock, LockOpen, Moon, Smartphone, SmartphoneNfcIcon, Sun, Trash2 } from 'lucide-react';
 import { UsbStickDotIcon } from '@/components/Shared/CustomIcons';
 import { APP_VERSION } from '@/config';
 import { logger } from '@/logger';
@@ -33,22 +32,6 @@ function useWebauthnCredentialNickname(credential: WebauthnCredential): string {
 		return "";
 	}
 }
-
-type UpgradePrfState = (
-	null
-	| {
-		state: "authenticate",
-		prfKeyInfo: WebauthnPrfSaltInfo,
-		webauthnCredential: WebauthnCredential,
-		abortController: AbortController,
-	}
-	| {
-		state: "err",
-		err: any,
-		prfKeyInfo: WebauthnPrfSaltInfo,
-		webauthnCredential: WebauthnCredential,
-	}
-);
 
 const Dialog = ({
 	children,
@@ -437,16 +420,12 @@ const UnlockMainKey = ({
 
 const WebauthnCredentialItem = ({
 	credential,
-	prfKeyInfo,
 	onDelete,
 	onRename,
-	onUpgradePrfKey,
 }: {
 	credential: WebauthnCredential,
-	prfKeyInfo: WebauthnPrfSaltInfo,
 	onDelete?: false | (() => Promise<void>),
 	onRename: (credential: WebauthnCredential, nickname: string | null) => Promise<boolean>,
-	onUpgradePrfKey: (prfKeyInfo: WebauthnPrfSaltInfo) => void,
 }) => {
 	const { isOnline } = useContext(StatusContext);
 	const [nickname, setNickname] = useState(credential.nickname || '');
@@ -498,9 +477,6 @@ const WebauthnCredentialItem = ({
 			setSubmitting(false);
 		}
 	};
-
-	// Old-format PRF keys only existed in accounts this version no longer opens.
-	const needsPrfUpgrade = false;
 
 	return (
 		<form
@@ -558,26 +534,10 @@ const WebauthnCredentialItem = ({
 						{t('pageSettings.passkeyItem.canEncrypt')}:&nbsp;
 					</span>
 					{credential.prfCapable ? t('pageSettings.passkeyItem.canEncryptYes') : t('pageSettings.passkeyItem.canEncryptNo')}
-					{needsPrfUpgrade
-						&& <span className="py-1 px-2 rounded bg-lm-orange dark:bg-dm-orange text-lm-gray-900 font-bold">{t('pageSettings.passkeyItem.needsPrfUpgrade')}</span>
-					}
 				</p>
 			</div>
 
 			<div className="items-start	flex gap-2">
-				{needsPrfUpgrade
-					&&
-					<Button
-						id="upgrade-prf-settings"
-						variant="outline"
-						type="button"
-						onClick={() => onUpgradePrfKey(prfKeyInfo)}
-						aria-label={t('pageSettings.passkeyItem.prfUpgradeAriaLabel', { passkeyLabel: currentLabel })}
-					>
-						<RefreshCcw size={18} /> {t('pageSettings.passkeyItem.prfUpgrade')}
-					</Button>
-				}
-
 				{editing
 					? (
 
@@ -662,8 +622,6 @@ const Settings = () => {
 
 	const openDeleteConfirmation = () => setIsDeleteConfirmationOpen(true);
 	const closeDeleteConfirmation = () => setIsDeleteConfirmationOpen(false);
-	const [upgradePrfState, setUpgradePrfState] = useState<UpgradePrfState | null>(null);
-	const upgradePrfPasskeyLabel = useWebauthnCredentialNickname(upgradePrfState?.webauthnCredential);
 	const [successMessage, setSuccessMessage] = useState('');
 	const [obliviousSettingsMessage, setObliviousSettingsMessage] = useState('');
 
@@ -761,49 +719,6 @@ const Settings = () => {
 			logger.error("Failed to rename WebAuthn credential", deleteResp.status, deleteResp);
 			return false;
 		}
-	};
-
-	const onUpgradePrfKey = async (prfKeyInfo: WebauthnPrfSaltInfo) => {
-		try {
-			const [newPrivateData, keystoreCommit] = await keystore.upgradePrfKey(
-				prfKeyInfo,
-				async () => {
-					const abortController = new AbortController();
-					setUpgradePrfState(
-						{
-							state: "authenticate",
-							prfKeyInfo,
-							webauthnCredential: userData.webauthnCredentials.find(cred => toBase64Url(cred.credentialId) === toBase64Url(prfKeyInfo.credentialId)),
-							abortController,
-						}
-					);
-					return abortController.signal;
-				},
-			);
-			setUpgradePrfState(null);
-			try {
-				await api.updatePrivateData(newPrivateData);
-				await keystoreCommit();
-			} catch (e) {
-				logger.error("Failed to upgrade PRF key", e, e.status);
-			}
-		} catch (e) {
-			logger.error("Failed to upgrade PRF key", e);
-			if (e?.cause === 'x-private-data-etag') {
-				// TODO: Show this error to the user
-				throw new Error("Private data version conflict", { cause: e });
-			}
-
-			logger.error("Failed to upgrade PRF key", e);
-			setUpgradePrfState(state => ({ state: "err", err: e, prfKeyInfo, webauthnCredential: state?.webauthnCredential }));
-		}
-	};
-
-	const onCancelUpgradePrfKey = () => {
-		if (upgradePrfState?.state === "authenticate") {
-			upgradePrfState.abortController.abort();
-		}
-		setUpgradePrfState(null);
 	};
 
 	const loggedInPasskey = userData?.webauthnCredentials.find(
@@ -914,9 +829,7 @@ const Settings = () => {
 								<WebauthnCredentialItem
 									key={loggedInPasskey.id}
 									credential={loggedInPasskey}
-									prfKeyInfo={keystore.getPrfKeyInfo(loggedInPasskey.credentialId)}
 									onRename={onRenameWebauthnCredential}
-									onUpgradePrfKey={onUpgradePrfKey}
 								/>
 							)}
 						</div>
@@ -1022,10 +935,8 @@ const Settings = () => {
 												<WebauthnCredentialItem
 													key={cred.id}
 													credential={cred}
-													prfKeyInfo={keystore.getPrfKeyInfo(cred.credentialId)}
 													onDelete={showDelete && (() => deleteWebauthnCredential(cred))}
 													onRename={onRenameWebauthnCredential}
-													onUpgradePrfKey={onUpgradePrfKey}
 												/>
 											))}
 										{userData.webauthnCredentials
@@ -1108,48 +1019,6 @@ const Settings = () => {
 					}
 					loading={loading}
 				/>
-
-				<Dialog
-					open={upgradePrfState !== null}
-					onCancel={onCancelUpgradePrfKey}
-				>
-					{upgradePrfState?.state === "authenticate"
-						? <>
-							<H2 heading={t('pageSettings.upgradePrfKey.title')} hr={false} flexJustifyContent='center'></H2>
-							<p className='mb-2'>
-								{t('pageSettings.upgradePrfKey.description', { passkeyLabel: upgradePrfPasskeyLabel })}
-							</p>
-							<div className='flex gap-2 justify-center align-center'>
-								<Button
-									onClick={onCancelUpgradePrfKey}
-									>
-										{t('common.cancel')}
-								</Button>
-							</div>
-						</>
-						: <>
-							<H2 heading={t('pageSettings.upgradePrfKey.title')} hr={false} flexJustifyContent='center'></H2>
-							<Trans
-								i18nKey="pageSettings.upgradePrfKey.error"
-								values={{ passkeyLabel: upgradePrfPasskeyLabel }}
-								components={{ p: <p className='mb-2' /> }}
-							/>
-							<div className='flex gap-2 justify-center align-center'>
-								<Button
-									onClick={onCancelUpgradePrfKey}
-									>
-									{t('common.cancel')}
-								</Button>
-								<Button
-									variant='primary'
-									onClick={() => onUpgradePrfKey(upgradePrfState.prfKeyInfo)}
-									>
-									{t('common.tryAgain')}
-								</Button>
-							</div>
-						</>
-					}
-				</Dialog>
 			</div>
 		</>
 	);

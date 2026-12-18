@@ -541,12 +541,9 @@
 			"deleteButtonTitleUnlocked": "Clique para eliminar a chave de acesso {{passkeyLabel}}",
 			"lastUsed": "Última utilização",
 			"messageDeletePasskey": "Tem a certeza que deseja eliminar a chave de acesso <strong>{{nickname}}</strong>?",
-			"needsPrfUpgrade": "Atualização necessária",
 			"nickname": "Nome",
 			"nicknameInput": "Novo nome",
 			"nicknameInputAriaLabel": "Introduza novo nome para a chave de acesso {{passkeyLabel}}",
-			"prfUpgrade": "Atualizar",
-			"prfUpgradeAriaLabel": "Atualizar chave de acesso {{passkeyLabel}}",
 			"rename": "Renomear",
 			"renameAriaLabel": "Renomear chave de acesso {{passkeyLabel}}",
 			"saveChangesAriaLabel": "Guardar alterações para chave de acesso {{passkeyLabel}}",
@@ -574,11 +571,6 @@
 		},
 		"unlockSensitive": "Desbloquear ações sensíveis",
 		"unlockSensitiveTitle": "Clique para desbloquear ações sensíveis",
-		"upgradePrfKey": {
-			"description": "Por favor, autentique-se com a chave de acesso \"{{passkeyLabel}}\"...",
-			"error": "<p>Algo correu mal. Por favor, tente novamente.</p><p>Por favor, lembre-se que precisa de se autenticar com a chave de acesso \"{{passkeyLabel}}\".</p>",
-			"title": "A atualizar a chave de encriptação da chave de acesso"
-		},
 		"walletCompanion": {
 			"description": "Registar esta carteira no Wallet Companion permite apresentações de credenciais através da Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} detetado",

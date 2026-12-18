@@ -541,12 +541,9 @@
 			"deleteButtonTitleUnlocked": "Klicka för att ta bort passkey {{passkeyLabel}}",
 			"lastUsed": "Senast använd",
 			"messageDeletePasskey": "Är du säker på att du vill ta bort passkey <strong>{{nickname}}</strong>?",
-			"needsPrfUpgrade": "Behöver uppgradering",
 			"nickname": "Smeknamn",
 			"nicknameInput": "Nytt smeknamn",
 			"nicknameInputAriaLabel": "Ange nytt smeknamn för passkey {{passkeyLabel}}",
-			"prfUpgrade": "Uppgradera",
-			"prfUpgradeAriaLabel": "Uppgradera passkey {{passkeyLabel}}",
 			"rename": "Byt namn",
 			"renameAriaLabel": "Byt namn på passkey {{passkeyLabel}}",
 			"saveChangesAriaLabel": "Spara ändringar för passkey {{passkeyLabel}}",
@@ -574,11 +571,6 @@
 		},
 		"unlockSensitive": "Lås upp känsliga åtgärder",
 		"unlockSensitiveTitle": "Klicka för att låsa upp känsliga åtgärder",
-		"upgradePrfKey": {
-			"description": "Autentisera med passkey \"{{passkeyLabel}}\"...",
-			"error": "<p>Något gick fel, försök igen.</p><p>Observera att du måste autentisera med passkey \"{{passkeyLabel}}\".</p>",
-			"title": "Uppgraderar passkey-krypteringsnyckel"
-		},
 		"walletCompanion": {
 			"description": "Att registrera denna plånbok med Wallet Companion möjliggör intygspresentationer via Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} upptäckt",
