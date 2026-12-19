@@ -131,6 +131,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "Hyväksyn <policyLinks/>.",
+		"accountCreatedLoginRequired": "Tilisi luotiin, mutta tämä laite ei voinut viimeistellä sen käyttöönottoa. Kirjaudu sisään.",
 		"alreadyHaveAccountQuestion": "Onko sinulla jo lompakkotili? ",
 		"authOnceMoreLogin": "Todenna passkeyllasi vielä kerran viimeistelläksesi lompakon avauksen.",
 		"choosePasskeyPlatform": "Valitse haluamasi passkey-tyyppi",

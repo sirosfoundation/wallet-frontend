@@ -131,6 +131,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "Jag accepterar <policyLinks/>.",
+		"accountCreatedLoginRequired": "Ditt konto skapades, men den här enheten kunde inte slutföra inställningen. Logga in.",
 		"alreadyHaveAccountQuestion": "Har du redan ett plånbokskonto? ",
 		"authOnceMoreLogin": "Autentisera med din passkey en gång till för att slutföra upplåsningen av plånboken.",
 		"choosePasskeyPlatform": "Välj din föredragna passkey-typ",

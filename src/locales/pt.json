@@ -131,6 +131,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "Aceito a <policyLinks/>.",
+		"accountCreatedLoginRequired": "A sua conta foi criada, mas este dispositivo não conseguiu concluir a configuração. Por favor, inicie sessão.",
 		"alreadyHaveAccountQuestion": "Já tem uma conta de carteira? ",
 		"authOnceMoreLogin": "Para concluir o desbloqueio da carteira, por favor autentique-se com a sua chave de acesso novamente.",
 		"choosePasskeyPlatform": "Selecione o tipo de chave de acesso preferido",

@@ -75,7 +75,7 @@ const FormInputField = ({
 };
 
 const NAME_BYTE_LIMIT = 64;
-type SignupRetryParams = Parameters<BackendApi['signupWebauthn']>[4];
+type SignupRetryParams = Parameters<BackendApi['signupWebauthn']>[3];
 
 const Signup = () => {
 	const { t } = useTranslation();
@@ -122,6 +122,10 @@ const Signup = () => {
 		switch (result.error) {
 			case 'passkeySignupFailedServerError':
 								setError(t('loginSignup.passkeySignupFailedServerError'));
+								break;
+
+							case 'accountCreatedLoginRequired':
+								setError(t('loginSignup.accountCreatedLoginRequired'));
 								break;
 
 							case 'passkeySignupFailedTryAgain':

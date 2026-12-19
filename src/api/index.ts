@@ -33,6 +33,7 @@ type SessionState = {
 
 type SignupWebauthnError = (
 	'passkeySignupFailedServerError'
+	| 'accountCreatedLoginRequired'
 	| 'passkeySignupFailedTryAgain'
 	| 'passkeySignupFinishFailedServerError'
 	| 'passkeySignupKeystoreFailed'
@@ -154,6 +155,28 @@ export function useApi({
 	useEffect(() => {
 		clearSessionRef.current = clearSession;
 	}, [clearSession]);
+
+	/**
+	 * Ends a login the backend accepted but this device could not finish, so
+	 * that no session is left half open. Keeps the OIDC gate tokens,
+	 * which a retry needs.
+	 */
+	const abandonLogin = useCallback(async (): Promise<void> => {
+		// Before the server logout: deleting the permit needs a valid token.
+		try {
+			await privateData.close();
+		} catch (e) {
+			logger.error('Failed to close private data', e);
+		}
+
+		try {
+			await authServer.logout(tenantId ?? 'default');
+		} catch (e) {
+			logger.error('Failed to clear server session', e);
+		}
+
+		authTokens.clear();
+	}, [authServer, authTokens, tenantId, privateData]);
 
 	const getWithLocalDbKey = useCallback(async (
 		doGet: (path: string, headers?: Record<string, string>) => Promise<AxiosResponse>,
@@ -326,6 +349,9 @@ export function useApi({
 		urlTenantId?: string,
 		oidcIdToken?: string
 	): Promise<Result<void, LoginWebauthnError>> => {
+		// Set once a step leaves a session behind that a failure must end.
+		let loginStarted = false;
+
 		try {
 			// Login always uses global endpoints - the backend discovers the tenant
 			// from the userHandle which contains a hashed tenant ID.
@@ -384,6 +410,7 @@ export function useApi({
 					loginTenantId,
 					oidcIdToken,
 				);
+				loginStarted = true;
 				await authTokens.forceRefreshBackendToken();
 				const privateDataResp = await authedRequest.get('/user/session/private-data');
 				serverCopy = {
@@ -435,6 +462,9 @@ export function useApi({
 			);
 			if (!passkey) throw new Error('No PRF output from the passkey');
 
+			// Offline, opening is the first step that leaves a session behind.
+			loginStarted = true;
+
 			await privateData.open(userRecord.uuid, passkey, serverCopy);
 
 			// Store the tenant from response, falling back to 'default' if not provided
@@ -447,6 +477,8 @@ export function useApi({
 
 		} catch (e) {
 			logger.error("Login failed", e);
+			if (loginStarted) await abandonLogin();
+
 			const isLoginFinish = e?.config?.url?.endsWith('/auth/passkey/login/finish');
 
 			if (e instanceof UnsupportedSchemaVersionError) {
@@ -474,7 +506,7 @@ export function useApi({
 			}
 			return err('passkeyLoginFailedServerError');
 		}
-	}, [authServer, authTokens, authedRequest, setSession, isOnline, privateData]);
+	}, [authServer, authTokens, authedRequest, setSession, isOnline, privateData, abandonLogin]);
 
 	const signupWebauthn = useCallback(async (
 		name: string,
@@ -541,6 +573,8 @@ export function useApi({
 						passkey,
 					);
 
+					let registered = false;
+
 					try {
 						const finishResult = await authServer.registerFinish(
 							beginData.challengeId,
@@ -551,6 +585,7 @@ export function useApi({
 							storedTenant,
 							oidcIdToken,
 						);
+						registered = true;
 						await authTokens.forceRefreshBackendToken();
 
 						// Store the tenant from the response, falling back to 'default' if not provided
@@ -587,6 +622,14 @@ export function useApi({
 						return ok.EMPTY;
 
 					} catch (e) {
+						// The account exists, so signing up again would create a
+						// second one. Logging in finishes the setup instead.
+						if (registered) {
+							logger.error('Signup failed after registration', e);
+							await abandonLogin();
+							return err('accountCreatedLoginRequired');
+						}
+
 						if (e?.response?.status === 401) {
 							// OIDC gate token expired or invalid - user must re-authenticate via IdP
 							return err('oidcTokenExpired');
@@ -620,7 +663,7 @@ export function useApi({
 			if (errorMsg === 'invite_invalid') return err('inviteInvalid');
 			return err('passkeySignupFinishFailedServerError');
 		}
-	}, [authServer, authTokens, setSession, privateData]);
+	}, [authServer, authTokens, setSession, privateData, abandonLogin]);
 
 	const addEventListener = useCallback((type: ApiEventType, listener: EventListener, options?: boolean | AddEventListenerOptions): void => {
 		events.addEventListener(type, listener, options);

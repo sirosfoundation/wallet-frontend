@@ -131,6 +131,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "I accept the <policyLinks/>.",
+		"accountCreatedLoginRequired": "Your account was created, but this device could not finish setting it up. Please log in.",
 		"alreadyHaveAccountQuestion": "Already have a wallet account? ",
 		"authOnceMoreLogin": "To finish unlocking the wallet, please authenticate with your passkey once more.",
 		"choosePasskeyPlatform": "Select your preferred passkey type",
