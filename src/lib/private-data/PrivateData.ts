@@ -8,7 +8,7 @@ import type {
 	PrivateDataSession,
 } from './types';
 import type { PrivateDataManager } from './PrivateDataManager';
-import type { PrivateDataStore } from './PrivateDataStore';
+import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
 import { PrivateDataError } from './resources';
 
@@ -19,7 +19,7 @@ import { PrivateDataError } from './resources';
  */
 export class PrivateData {
 	#manager: PrivateDataManager;
-	#store: PrivateDataStore;
+	#localStore: PrivateDataLocalStore;
 	#apiClient: PrivateDataApiClient;
 
 	#session: PrivateDataSession | null = null;
@@ -28,9 +28,9 @@ export class PrivateData {
 
 	#queue: Promise<void> = Promise.resolve();
 
-	constructor({ manager, store, apiClient }: PrivateDataOptions) {
+	constructor({ manager, localStore, apiClient }: PrivateDataOptions) {
 		this.#manager = manager;
-		this.#store = store;
+		this.#localStore = localStore;
 		this.#apiClient = apiClient;
 	}
 

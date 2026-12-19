@@ -16,7 +16,7 @@ const CHAINS_STORE = 'chains';
  * one IndexedDB, so that all records of a user can be changed in a single
  * transaction.
  */
-export class PrivateDataStore {
+export class PrivateDataLocalStore {
 	#db: IDBDatabase;
 
 	private constructor(db: IDBDatabase) {
@@ -29,10 +29,10 @@ export class PrivateDataStore {
 	 */
 	public static async open(
 		indexedDb: IDBFactory,
-	): Promise<PrivateDataStore> {
+	): Promise<PrivateDataLocalStore> {
 		try {
-			const db = await PrivateDataStore.#openDatabase(indexedDb);
-			return new PrivateDataStore(db);
+			const db = await PrivateDataLocalStore.#openDatabase(indexedDb);
+			return new PrivateDataLocalStore(db);
 		} catch (error) {
 			throw new PrivateDataStoreError(
 				'open_failed',
@@ -86,7 +86,7 @@ export class PrivateDataStore {
 			request.result.createObjectStore(CHAINS_STORE);
 		};
 
-		return PrivateDataStore.#requestDone(request);
+		return PrivateDataLocalStore.#requestDone(request);
 	}
 
 	async #read(store: string, key: string): Promise<unknown> {
@@ -94,7 +94,7 @@ export class PrivateDataStore {
 			const transaction = this.#db.transaction(store);
 			const request = transaction.objectStore(store).get(key);
 
-			return await PrivateDataStore.#requestDone(request);
+			return await PrivateDataLocalStore.#requestDone(request);
 		} catch (error) {
 			throw new PrivateDataStoreError(
 				'read_failed',

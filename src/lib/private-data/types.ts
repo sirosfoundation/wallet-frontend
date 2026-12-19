@@ -1,7 +1,7 @@
 import { WalletPrivateDataErrorCode } from "@sirosfoundation/wallet-private-data";
 import type { CurrentSchema } from '@/services/WalletStateSchema';
 import type { PrivateDataManager } from './PrivateDataManager';
-import type { PrivateDataStore } from './PrivateDataStore';
+import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
 
 /**
@@ -313,7 +313,7 @@ export type Presentation = {
 
 export type PrivateDataOptions = {
 	manager: PrivateDataManager,
-	store: PrivateDataStore,
+	localStore: PrivateDataLocalStore,
 	apiClient: PrivateDataApiClient,
 }
 

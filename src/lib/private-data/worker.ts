@@ -15,7 +15,7 @@ import {
 } from './types';
 import { byteArrayEquals } from '../utils';
 import { WorkerError } from './resources';
-import { PrivateDataStore } from './PrivateDataStore';
+import { PrivateDataLocalStore } from './PrivateDataLocalStore';
 
 // =============================================================================
 // Worker state
@@ -482,10 +482,10 @@ function errorCode(err: unknown): WorkerErrorCode {
  * checked again against the remembered head, so a tampered cache is refused
  * like a tampered server.
  */
-let openedStore: PrivateDataStore | null = null;
+let openedStore: PrivateDataLocalStore | null = null;
 
 async function readSteps(userId: string): Promise<Uint8Array[]> {
-	const store = await openStore();
+	const store = await openLocalStore();
 	const steps = await store.readChain(userId);
 	if (!steps) throw new WorkerError('no_cached_chain', 'No cached chain');
 
@@ -493,17 +493,17 @@ async function readSteps(userId: string): Promise<Uint8Array[]> {
 }
 
 async function writeSteps(userId: string, chain: TrustedPasskeyChain) {
-	const store = await openStore();
+	const store = await openLocalStore();
 	await store.writeChain(userId, chain.steps());
 }
 
 async function deleteSteps(userId: string) {
-	const store = await openStore();
+	const store = await openLocalStore();
 	await store.forgetUser(userId);
 }
 
-async function openStore(): Promise<PrivateDataStore> {
-	openedStore ??= await PrivateDataStore.open(indexedDB);
+async function openLocalStore(): Promise<PrivateDataLocalStore> {
+	openedStore ??= await PrivateDataLocalStore.open(indexedDB);
 
 	return openedStore;
 }
