@@ -9,6 +9,7 @@ import { joinUrl } from '@/lib/utils/url';
 import { err, ok, type Result } from '@sirosfoundation/result';
 import { fromBase64, fromBase64Url } from '../utils';
 import {
+	PrivateDataError,
 	PrivateDataNetworkError,
 	ServerPrivateDataSchema,
 } from './resources';
@@ -79,9 +80,12 @@ export class PrivateDataApiClient {
 		const tagged = parsed.data.privateData.$b64u;
 		if (tagged === '') return null;
 
+		const etag = etagOf(res.headers);
+		if (!etag) throw new PrivateDataError('no_etag', 'No etag found in remote response');
+
 		return {
 			data: fromBase64Url(tagged),
-			etag: etagOf(res.headers),
+			etag,
 		};
 	}
 
@@ -93,16 +97,23 @@ export class PrivateDataApiClient {
 	 */
 	public async updatePrivateData(
 		data: Uint8Array,
-		etag: string | null,
-	): Promise<Result<string | null, 'conflict'>> {
-		const headers: Record<string, string> = etag
-			? { 'X-Private-Data-If-Match': etag }
-			: {};
+		etag: string,
+	): Promise<Result<string, 'conflict'>> {
+		if (!etag) throw new PrivateDataError('no_etag', 'No etag');
+
+		const headers: Record<string, string> = {
+			'X-Private-Data-If-Match': etag,
+		};
 
 		const res = await this.#request('POST', '', data, headers, [412]);
 		if (res.status === 412) return err('conflict');
 
-		return ok(etagOf(res.headers));
+		const newEtag = etagOf(res.headers);
+		if (!newEtag) {
+			throw new PrivateDataError('no_etag', 'No etag found in remote response');
+		}
+
+		return ok(newEtag);
 	}
 
 	async #request(

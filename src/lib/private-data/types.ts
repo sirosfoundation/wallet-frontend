@@ -297,7 +297,8 @@ export type PrivateDataErrorCode =
 	| 'not_open'
 	| 'not_prepared'
 	| 'no_local_data'
-	| 'cannot_decrypt';
+	| 'cannot_decrypt'
+	| 'no_etag';
 
 export type PrivateDataAction =
 	| { type: 'store_credentials', credentials: IssuedCredential[] }

@@ -62,6 +62,10 @@ export async function uploadContainers(
 		const merged = await mergeServerCopy(options);
 		if (!merged.local.pendingUpload) return merged;
 
+		// Without a server copy there is no etag to upload against, so the
+		// change stays pending.
+		if (merged.local.etag === null) return merged;
+
 		return await uploadOnce(options, merged.local, merged.events) ?? merged;
 	} catch (error) {
 		if (error instanceof PrivateDataNetworkError) return { local, events };
