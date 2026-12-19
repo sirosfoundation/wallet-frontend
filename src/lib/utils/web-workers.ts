@@ -109,6 +109,7 @@ export class WorkerClient<
 	#isFatal: IsFatalError;
 	#restore: RestoreWorker<M, R> | null;
 	#worker: Worker;
+	#spawnCount = 0;
 	#started: Promise<void> = Promise.resolve();
 	#nextId = 0;
 	#pending = new Map<
@@ -145,17 +146,21 @@ export class WorkerClient<
 	}
 
 	/**
-	 * Sends a message, waiting first for any restore in progress.
+	 * Sends a message once the current worker has started and been restored.
 	 */
 	async send<A extends M['action']>(
 		message: MessageOf<M, A>,
 	): Promise<ResultOf<R, A>> {
-		// A restore can start while this call waits for the previous one.
+		// A restart can happen while this call waits, and then the new worker
+		// must also be started and restored before it gets the message.
+		let spawnCount: number;
 		do {
+			spawnCount = this.#spawnCount;
 			await this.#ready;
-		} while (this.#restoring);
+			await this.#started;
+		} while (this.#restoring || spawnCount !== this.#spawnCount);
 
-		return await this.#call(message);
+		return await this.#post(this.#worker, message, this.#timeoutMs);
 	}
 
 	/**
@@ -172,6 +177,7 @@ export class WorkerClient<
 
 	#spawn(): Worker {
 		const worker = this.#createWorker();
+		this.#spawnCount++;
 
 		// A replaced worker's replies can still be queued, so only the current
 		// worker is listened to.
@@ -206,17 +212,13 @@ export class WorkerClient<
 	}
 
 	/**
-	 * Waits for the current worker to start, so that its load time is not
-	 * counted against this call's timeout.
+	 * Sends from the restore, which runs before `send` lets calls through, so
+	 * it only waits for the new worker to start.
 	 */
-	async #call<A extends M['action']>(
+	async #callForRestore<A extends M['action']>(
 		message: MessageOf<M, A>,
 	): Promise<ResultOf<R, A>> {
-		let started: Promise<void>;
-		do {
-			started = this.#started;
-			await started;
-		} while (started !== this.#started);
+		await this.#started;
 
 		return await this.#post(this.#worker, message, this.#timeoutMs);
 	}
@@ -251,7 +253,15 @@ export class WorkerClient<
 				},
 			});
 
-			worker.postMessage({ id, ...message });
+			// A message that can't be sent never gets a reply, so its timer
+			// would restart a healthy worker.
+			try {
+				worker.postMessage({ id, ...message });
+			} catch (error) {
+				this.#pending.delete(id);
+				clearTimeout(timer);
+				reject(error);
+			}
 		});
 	}
 
@@ -267,6 +277,9 @@ export class WorkerClient<
 		const workerError = new WorkerClientError(error.code, error.message);
 
 		if (this.#isFatal(workerError)) {
+			// Rejected first, because the restart only rejects the calls still
+			// pending, and this one was already taken out.
+			pending?.reject(workerError);
 			this.#onFatal(workerError);
 			return;
 		}
@@ -295,7 +308,12 @@ export class WorkerClient<
 
 	async #runRestore(restore: RestoreWorker<M, R>): Promise<void> {
 		try {
-			await restore((message) => this.#call(message));
+			// A restore with nothing to send would otherwise end before the new
+			// worker starts, and a failing start would restart it forever.
+			await this.#started;
+			if (this.#closed) throw this.#closed;
+
+			await restore((message) => this.#callForRestore(message));
 			logger.info('WorkerClient: worker restored');
 		} catch (err) {
 			logger.error('WorkerClient: restore failed', err);
