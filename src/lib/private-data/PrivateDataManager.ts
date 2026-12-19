@@ -231,7 +231,11 @@ export class PrivateDataManager {
 		const userId = this.#sessionState?.userId;
 		if (!userId) throw new WorkerError('no_session', 'No active session');
 
-		let removedOwnPasskey = false;
+		// The session would lose access in the middle of the change.
+		if (byteArrayEquals(credentialId, this.#sessionState.credentialId)) {
+			throw new WorkerError('active_passkey', 'Cannot remove own passkey');
+		}
+
 		try {
 			const step = await this.#worker.send({
 				action: 'chain.next_step_remove',
@@ -251,21 +255,12 @@ export class PrivateDataManager {
 				headHash: info.headHash,
 			}));
 
-			removedOwnPasskey = byteArrayEquals(
-				credentialId,
-				this.#sessionState.credentialId,
-			);
-
 			return info.trustedPasskeys;
 		} finally {
-			if (removedOwnPasskey) {
-				await this.lock();
-			} else {
-				await this.#worker.send({
-					action: 'chain.deauthorize',
-					credentialId: this.#sessionState.credentialId,
-				});
-			}
+			await this.#worker.send({
+				action: 'chain.deauthorize',
+				credentialId: this.#sessionState.credentialId,
+			});
 		}
 	}
 

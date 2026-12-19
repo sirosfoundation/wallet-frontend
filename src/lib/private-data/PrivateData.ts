@@ -171,13 +171,6 @@ export class PrivateData {
 
 			await this.#manager.removePasskey(credentialId);
 
-			// Removing this session's own passkey locks the manager.
-			if (!this.#manager.userId) {
-				this.#session = null;
-				this.#notifyListeners();
-				return;
-			}
-
 			await this.#encryptForPasskeys(session);
 		});
 

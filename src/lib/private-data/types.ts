@@ -279,6 +279,7 @@ export type WorkerErrorCode =
 	| 'chain_exists'
 	| 'no_cached_chain'
 	| 'no_session'
+	| 'active_passkey'
 	| 'cannot_decrypt'
 	| 'wasm_init_failed'
 	| 'wasm_panic'
