@@ -4,7 +4,7 @@ import { prepareCredentialsForNativeWrapper } from '@/lib/native-wrapper';
 import { logger } from '@/logger';
 import { OPENID4VCI_REDIRECT_URI } from '@/config';
 import { NativeWrapper } from '@/lib/native-wrapper/types';
-import SessionContext from '@/context/SessionContext';
+import { usePrivateData } from '@/hooks/usePrivateData';
 
 declare global {
 	interface Window {
@@ -15,14 +15,14 @@ declare global {
 export const NativeWrapperProvider = ({
 	children,
 }: React.PropsWithChildren) => {
-	const { keystore } = useContext(SessionContext);
+	const { isOpen } = usePrivateData();
 	const { vcEntityList } = useContext(CredentialsContext);
 
 	useEffect(() => {
 		if (window.nativeWrapper) {
-			window.nativeWrapper.isKeystoreOpen = async () => keystore.isOpen();
+			window.nativeWrapper.isKeystoreOpen = async () => isOpen;
 		}
-	}, [keystore]);
+	}, [isOpen]);
 
 	useEffect(() => {
 		(async () => {

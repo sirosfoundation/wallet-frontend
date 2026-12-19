@@ -15,15 +15,15 @@ export const PERMIT_UPLOAD_PENDING_KEY = `${KEY_PREFIX}_permit_upload_pending_v1
 export const pendingUploadKey = (userHandleB64u: string) => `${PENDING_UPLOAD_KEY}:${userHandleB64u}`;
 
 /**
- * Binds the encrypted wallet data to its purpose and format, so another kind
- * of object can't be passed off as it.
- *
- * @todo: add the user, so one account's data can't be served to another. At
- * signup the data is encrypted before the userId exists, so we skip it for now.
+ * Binds the encrypted wallet data to its purpose, format and user, so that
+ * another kind of object or another account's data can't be passed off as
+ * it.
  */
-export const PRIVATE_DATA_AAD = new TextEncoder().encode(
-	'urn:siros:wallet:private-data:v1'
-);
+export function privateDataAad(userId: string): Uint8Array {
+	return new TextEncoder().encode(
+		`urn:siros:wallet:private-data:v1:${userId}`,
+	);
+}
 
 export const SessionStateSchema = z.object({
 	userId: z.string(),
@@ -61,6 +61,16 @@ export const LocalDataSchema = z.object({
 });
 
 export const ChainStepsSchema = z.array(bytes);
+
+/**
+ * Only `ciphertext` is read, so that containers from before the `userId`
+ * check still open.
+ *
+ * @todo Remove with the move to Yrs.
+ */
+export const EncryptedContainerSchema = z.object({
+	ciphertext: bytes,
+});
 
 /**
  * The backend sends the server copy as tagged binary JSON.

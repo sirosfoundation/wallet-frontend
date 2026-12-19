@@ -167,7 +167,6 @@
 		"passkeySignupPrfNotSupported": "Tätä selainta tai turva-avainta ei tueta. Varmista, että selaimesi tukee WebAuthn PRF -laajennusta ja turva-avaimesi, jos käytössä, tukee \"hmac-secret\" -laajennusta. <docLink>Lue lisää täältä</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Lue lisää tuetuista selaimista tai turva-avaimista",
 		"passkeySignupPrfRetryFailed": "Passkeyn luominen epäonnistui uudelleenyrityksen jälkeen. Yritä uudelleen.",
-		"privateDataConflict": "Toinen istunto tällä tilillä häiritsi kirjautumisyritystä. Yritä uudelleen.",
 		"reachedLengthLimit": "Pituusraja ylitetty",
 		"signUp": "Rekisteröidy",
 		"signUpSubmit": "Rekisteröidy",
@@ -209,7 +208,7 @@
 		},
 		"offlineChangesWaiting": {
 			"message": "Osa tällä laitteella offline-tilassa tehdyistä muutoksista voidaan avata vain toisella passkeyllä. Kirjaudu silloin käyttämälläsi passkeyllä palauttaaksesi ne.",
-			"title": "Offline-muutoksia odottaa"
+			"title": "Offline-muutoksia odottamassa"
 		},
 		"success": {
 			"message": "Toiminto suoritettiin onnistuneesti.",
@@ -575,6 +574,7 @@
 		},
 		"unlockSensitive": "Avaa arkaluontoiset toiminnot",
 		"unlockSensitiveTitle": "Napsauta avataksesi arkaluontoiset toiminnot",
+		"unlockingSensitive": "Seuraa ohjeita lukituksen avaamiseksi...",
 		"walletCompanion": {
 			"description": "Lompakon rekisteröinti Wallet Companioniin mahdollistaa todistusten esitykset Digital Credentials API:n kautta.",
 			"detected": "Wallet Companion v{{version}} havaittu",

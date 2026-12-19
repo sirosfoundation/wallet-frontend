@@ -58,6 +58,15 @@ export type ResultOf<
 export type IsFatalError = (error: WorkerClientError) => boolean;
 
 /**
+ * A message the worker answers only once it has loaded, with the time that
+ * loading may take.
+ */
+export type WorkerStartup<M extends WorkerClientMessage> = {
+	message: MessageOf<M, M['action']>,
+	timeoutMs: number,
+};
+
+/**
  * What the worker posts back for each message.
  */
 type WorkerClientEnvelope = {
@@ -96,9 +105,11 @@ export class WorkerClient<
 > {
 	#createWorker: CreateWorker;
 	#timeoutMs: number;
+	#startup: WorkerStartup<M> | null;
 	#isFatal: IsFatalError;
 	#restore: RestoreWorker<M, R> | null;
 	#worker: Worker;
+	#started: Promise<void> = Promise.resolve();
 	#nextId = 0;
 	#pending = new Map<
 		number,
@@ -108,19 +119,26 @@ export class WorkerClient<
 	#restoring = false;
 	#closed: WorkerClientError | null = null;
 
+	/**
+	 * @param startup is sent first to every new worker, so that the time it
+	 * takes to load does not count against the first call's timeout.
+	 */
 	constructor({
 		createWorker,
 		timeoutMs,
+		startup,
 		isFatal,
 		restore,
 	}: {
 		createWorker: CreateWorker;
 		timeoutMs: number;
+		startup?: WorkerStartup<M>;
 		isFatal: IsFatalError;
 		restore?: RestoreWorker<M, R>;
 	}) {
 		this.#createWorker = createWorker;
 		this.#timeoutMs = timeoutMs;
+		this.#startup = startup ?? null;
 		this.#isFatal = isFatal;
 		this.#restore = restore ?? null;
 		this.#worker = this.#spawn();
@@ -137,7 +155,7 @@ export class WorkerClient<
 			await this.#ready;
 		} while (this.#restoring);
 
-		return await this.#post(message);
+		return await this.#call(message);
 	}
 
 	/**
@@ -168,11 +186,45 @@ export class WorkerClient<
 			}
 		};
 
+		if (this.#startup) {
+			this.#started = this.#start(worker, this.#startup);
+		}
+
 		return worker;
 	}
 
-	async #post<A extends M['action']>(
+	/**
+	 * A failed startup is fatal through its timeout or error, so only that
+	 * path reports it.
+	 */
+	async #start(worker: Worker, startup: WorkerStartup<M>): Promise<void> {
+		try {
+			await this.#post(worker, startup.message, startup.timeoutMs);
+		} catch {
+			// Handled by #onFatal.
+		}
+	}
+
+	/**
+	 * Waits for the current worker to start, so that its load time is not
+	 * counted against this call's timeout.
+	 */
+	async #call<A extends M['action']>(
 		message: MessageOf<M, A>,
+	): Promise<ResultOf<R, A>> {
+		let started: Promise<void>;
+		do {
+			started = this.#started;
+			await started;
+		} while (started !== this.#started);
+
+		return await this.#post(this.#worker, message, this.#timeoutMs);
+	}
+
+	async #post<A extends M['action']>(
+		worker: Worker,
+		message: MessageOf<M, A>,
+		timeoutMs: number,
 	): Promise<ResultOf<R, A>> {
 		if (this.#closed) {
 			throw this.#closed;
@@ -186,7 +238,7 @@ export class WorkerClient<
 				this.#onFatal(
 					new WorkerClientError('timeout', `Worker '${message.action}' timed out`),
 				);
-			}, this.#timeoutMs);
+			}, timeoutMs);
 
 			this.#pending.set(id, {
 				resolve: (value) => {
@@ -199,7 +251,7 @@ export class WorkerClient<
 				},
 			});
 
-			this.#worker.postMessage({ id, ...message });
+			worker.postMessage({ id, ...message });
 		});
 	}
 
@@ -243,7 +295,7 @@ export class WorkerClient<
 
 	async #runRestore(restore: RestoreWorker<M, R>): Promise<void> {
 		try {
-			await restore((message) => this.#post(message));
+			await restore((message) => this.#call(message));
 			logger.info('WorkerClient: worker restored');
 		} catch (err) {
 			logger.error('WorkerClient: restore failed', err);

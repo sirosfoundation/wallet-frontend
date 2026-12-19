@@ -16,7 +16,7 @@ export class AccessToken implements AccessTokenInterface {
 		);
 
 		if (!success) {
-			throw new AuthError('Failed to parse access token');
+			throw new AuthError('invalid_token', 'Failed to parse access token');
 		}
 
 		this.raw = jwt;
@@ -42,7 +42,7 @@ export class AccessToken implements AccessTokenInterface {
 			const json = atob(base64.replaceAll('-', '+').replaceAll('_', '/'));
 			return JSON.parse(json);
 		} catch {
-			throw new AuthError('Failed to parse access token');
+			throw new AuthError('invalid_token', 'Failed to parse access token');
 		}
 	}
 }

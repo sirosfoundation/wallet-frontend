@@ -5,13 +5,16 @@ import { AuthTokens } from '@/lib/auth';
 import { AuthServerClient } from '@/lib/auth/auth-server/AuthServerClient';
 import { useSessionStorage } from '@/hooks/useStorage';
 import { createDeferred } from '@/lib/utils/createDeferred';
+import type { PrivateData } from '@/lib/private-data';
 import { useApi } from './index';
+
+const privateData = { close: vi.fn(async () => {}) } as unknown as PrivateData;
 
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/hooks/useAuthServerClient', () => ({
 	useAuthServerClient: () => new AuthServerClient({ baseUrl: 'https://backend.example.com' }),
 }));
-vi.mock('../services/keystore', () => ({}));
+vi.mock('@/lib/utils/prf', () => ({}));
 vi.mock('./LocalAuthentication', () => ({ loginWebAuthnBeginOffline: vi.fn() }));
 vi.mock('../logger', () => ({ logger: { error: vi.fn() } }));
 
@@ -19,7 +22,6 @@ describe('clearSession', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		sessionStorage.setItem('sessionState', JSON.stringify({ uuid: 'u-1' }));
-		localStorage.setItem('privateDataEtag', JSON.stringify('etag-1'));
 	});
 
 	afterEach(() => {
@@ -37,7 +39,7 @@ describe('clearSession', () => {
 			vi.spyOn(AuthServerClient.prototype, 'logout').mockReturnValue(deferred.promise);
 			const clear = vi.fn();
 			const authTokens = { clear } as unknown as AuthTokens;
-			const { result } = renderHook(() => useApi({ isOnline: true, authTokens }));
+			const { result } = renderHook(() => useApi({ isOnline: true, authTokens, privateData }));
 			sessionStorage.setItem('isMessageOfflineVisible', JSON.stringify(true));
 			const listener = renderHook(() =>
 				result.current.useClearOnClearSession(useSessionStorage('isMessageOfflineVisible', false)),
@@ -75,7 +77,7 @@ describe('clearSession', () => {
 		}));
 		const clear = vi.fn();
 		const authTokens = { clear } as unknown as AuthTokens;
-		const { result } = renderHook(() => useApi({ isOnline: true, authTokens }));
+		const { result } = renderHook(() => useApi({ isOnline: true, authTokens, privateData }));
 		expect(result.current.isLoggedIn()).toBe(true);
 
 		const settled = vi.fn();
@@ -97,7 +99,6 @@ describe('clearSession', () => {
 		expect(clear).toHaveBeenCalledOnce();
 		expect(settled).toHaveBeenCalledOnce();
 		expect(sessionStorage.getItem('sessionState')).toBeNull();
-		expect(localStorage.getItem('privateDataEtag')).toBeNull();
 		expect(result.current.isLoggedIn()).toBe(false);
 	});
 });

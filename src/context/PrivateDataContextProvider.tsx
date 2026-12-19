@@ -34,8 +34,8 @@ export const PrivateDataContextProvider: FC<PropsWithChildren> = ({
 
 	const [apiClient] = useState(() => new PrivateDataApiClient({
 		httpClient: httpClientRef.current,
-		getAuthToken: async () =>
-			(await authTokensRef.current.ensureBackendToken()).raw,
+		getAuthToken: async (options) =>
+			(await authTokensRef.current.ensureBackendToken(options)).raw,
 	}));
 
 	const [manager] = useState(() => new PrivateDataManager({
@@ -54,12 +54,16 @@ export const PrivateDataContextProvider: FC<PropsWithChildren> = ({
 		localStore,
 	}));
 
+	const [isResumed, setIsResumed] = useState(false);
+
 	useEffect(() => {
 		void (async () => {
 			try {
 				await privateData.resume();
 			} catch (error) {
 				logger.error('Failed to resume private data session', error);
+			} finally {
+				setIsResumed(true);
 			}
 		})();
 	}, [privateData]);
@@ -78,12 +82,19 @@ export const PrivateDataContextProvider: FC<PropsWithChildren> = ({
 	const getSnapshot = useCallback(() => privateData.state, [privateData]);
 	const state = useSyncExternalStore(subscribe, getSnapshot);
 
+	const getNeedsPasskey = useCallback(
+		() => privateData.needsPasskey,
+		[privateData],
+	);
+	const needsPasskey = useSyncExternalStore(subscribe, getNeedsPasskey);
+
 	const value = useMemo(() => ({
 		privateData,
-		manager,
 		isOpen: state !== null,
+		isResumed,
+		needsPasskey,
 		state,
-	}), [privateData, state, manager]);
+	}), [privateData, state, isResumed, needsPasskey]);
 
 	return (
 		<PrivateDataContext.Provider value={value}>

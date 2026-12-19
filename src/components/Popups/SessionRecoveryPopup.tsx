@@ -1,7 +1,7 @@
 import { FC, useContext, useMemo, useEffect } from 'react';
 import { UserAuthPopup } from './UserAuthPopup';
 import SessionContext from '@/context/SessionContext';
-import { getKnownUserByHandle } from '@/lib/known-users';
+import { getKnownUser } from '@/lib/known-users';
 
 export type SessionRecoveryPopupProps = {
 	onLogout: () => void;
@@ -15,14 +15,13 @@ export const SessionRecoveryPopup: FC<SessionRecoveryPopupProps> = ({
 	recovery,
 	onLogout,
 }) => {
-	const { keystore } = useContext(SessionContext);
-	const { getUserHandleB64u } = keystore;
+	const { api } = useContext(SessionContext);
 
 	const recoveryUser = useMemo(() => {
 		if (!recovery) return null;
-		const handle = getUserHandleB64u();
-		return handle ? getKnownUserByHandle(window.localStorage, handle) : null;
-	}, [recovery, getUserHandleB64u]);
+		const userId = api.getSession()?.uuid;
+		return userId ? getKnownUser(window.localStorage, userId) : null;
+	}, [recovery, api]);
 
 	const handleLogout = () => {
 		recovery.reject(new Error('session recovery cancelled'));

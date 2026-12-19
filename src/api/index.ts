@@ -1,25 +1,22 @@
-import axios, { AxiosResponse, isAxiosError } from 'axios';
+import axios, { AxiosResponse } from 'axios';
 import { ok, err, Result } from '@sirosfoundation/result';
 
 import * as config from '../config';
 import { logger } from '../logger';
-import { jsonParseTaggedBinary, jsonStringifyTaggedBinary, toBase64Url, transformTaggedResponse } from '@/lib/utils';
-import { EncryptedContainer, makeAssertionPrfExtensionInputs, parsePrivateData, serializePrivateData } from '../services/keystore';
-import { SESSION_USER_HANDLE_KEY, LocalStorageKeystore } from '../services/LocalStorageKeystore';
+import { jsonStringifyTaggedBinary, transformTaggedResponse } from '@/lib/utils';
+import { getPrfKey, initPrf, makeAssertionPrfExtensionInputs } from '@/lib/utils/prf';
 import { UserId, Verifier } from './types';
 import { useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router';
 import { UseStorageHandle, useClearStorages, useSessionStorage } from '../hooks/useStorage';
 import { addItem, getItem, EXCLUDED_INDEXEDDB_PATHS } from '../indexedDB';
 import { loginWebAuthnBeginOffline } from './LocalAuthentication';
-import { withAuthenticatorAttachmentFromHints, withHintsFromAllowCredentials } from '@/lib/utils/webauthn';
+import { passkeyUserName, withAuthenticatorAttachmentFromHints, withHintsFromAllowCredentials } from '@/lib/utils/webauthn';
 import { getTenantFromUrlPath, setStoredTenant, clearStoredTenant } from '../lib/tenant';
 import { clearOIDCState } from '../lib/oidc';
 import { AuthTokens } from '@/lib/auth';
 import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
-import { notify } from '../context/notifier';
-import { PrivateDataManager, pendingUploadKey } from '@/lib/private-data';
+import { type PasskeyPrf, type PrivateData, type ServerPrivateData } from '@/lib/private-data';
 import { getKnownUser, writeKnownUser } from '@/lib/known-users';
 
 const walletBackendUrl = config.BACKEND_URL;
@@ -54,7 +51,6 @@ export type LoginWebauthnError =
 	| 'passkeyLoginFailedTryAgain'
 	| 'passkeyLoginFailedServerError'
 	| 'oidcTokenExpired'
-	| 'x-private-data-etag'
 	| 'userNotFound'
 	| 'passkeyNotAccepted';
 
@@ -82,7 +78,6 @@ export interface BackendApi {
 	initiatePresentationExchange(verifier_id: number, scope_name: string): Promise<{ redirect_to?: string }>,
 
 	loginWebauthn(
-		keystore: LocalStorageKeystore,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		webauthnHints: string[],
 		userId: string | undefined,
@@ -93,16 +88,14 @@ export interface BackendApi {
 	>,
 	signupWebauthn(
 		name: string,
-		keystore: LocalStorageKeystore,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		webauthnHints: string[],
 		retryFrom?: SignupWebauthnRetryParams,
 		tenantId?: string,
 		inviteCode?: string,
 		oidcIdToken?: string,
+		tenantDisplayName?: string,
 	): Promise<Result<void, SignupWebauthnError>>,
-	updatePrivateData(newPrivateData: EncryptedContainer): Promise<void>,
-	updatePrivateDataEtag(resp: AxiosResponse): AxiosResponse,
 
 	updateShowWelcome(showWelcome: boolean): void,
 	updateShowLabelSecurityKey(show: boolean): void,
@@ -111,71 +104,27 @@ export interface BackendApi {
 	removeEventListener(type: ApiEventType, listener: EventListener, options?: boolean | EventListenerOptions): void,
 	/** Register a storage hook handle to be cleared when `useApi().clearSession()` is invoked. */
 	useClearOnClearSession<T>(storageHandle: UseStorageHandle<T>): UseStorageHandle<T>,
-
-	syncPrivateData(
-		userHandleB64u: string | undefined,
-		keystore?: LocalStorageKeystore,
-	): Promise<Result<void,
-		| 'unsupportedVersion'
-		| 'syncFailed'
-		| 'loginKeystoreFailed'
-		| 'passkeyInvalid'
-		| 'passkeyLoginFailedTryAgain'
-		| 'passkeyLoginFailedServerError'
-		| 'x-private-data-etag'
-	>>;
 }
 
 export type UseApiProps = {
 	isOnline: boolean;
 	authTokens: AuthTokens;
-	privateDataManager: PrivateDataManager | null;
+	privateData: PrivateData;
 }
 
 export function useApi({
 	isOnline: isOnlineProp = true,
 	authTokens,
-	privateDataManager,
+	privateData,
 }: UseApiProps): BackendApi {
 	const isOnline = useMemo(() => isOnlineProp === null ? true : isOnlineProp, [isOnlineProp]);
 	const authServer = useAuthServerClient();
 	const tenantId = getTenantFromUrlPath() ?? 'default';
-	const [userHandle,] = useSessionStorage<string | null>(SESSION_USER_HANDLE_KEY, null);
 	const [sessionState, setSessionState, clearSessionState] = useSessionStorage<SessionState | null>(SESSION_STATE_KEY, null);
 
-	/**
-	 * Synchronization tag for the encrypted private data. To prevent data loss,
-	 * this MUST be refreshed only when a new version of the private data is
-	 * loaded into the keystore or successfully uploaded to the server.
-	 */
-	const getPrivateDataEtag = useCallback(() => {
-		return jsonParseTaggedBinary(localStorage.getItem('privateDataEtag'));
-	}, []);
-
-	const setPrivateDataEtag = useCallback((v: string) => {
-		localStorage.setItem('privateDataEtag', jsonStringifyTaggedBinary(v));
-	}, []);
-
-	const removePrivateDataEtag = useCallback(() => {
-		localStorage.removeItem('privateDataEtag');
-	}, []);
-
-	const hasPendingUpload = useCallback((): boolean => {
-		return !!userHandle && localStorage.getItem(pendingUploadKey(userHandle)) !== null;
-	}, [userHandle]);
-
-	const markPendingUpload = useCallback(() => {
-		if (userHandle) localStorage.setItem(pendingUploadKey(userHandle), '1');
-	}, [userHandle]);
-
-	const clearPendingUpload = useCallback(() => {
-		if (userHandle) localStorage.removeItem(pendingUploadKey(userHandle));
-	}, [userHandle]);
-
-	const authedRequest = useTokenRequest(authTokens, 'backend', getPrivateDataEtag);
+	const authedRequest = useTokenRequest(authTokens, 'backend');
 	const anonRequest = useTokenRequest(authTokens, 'anonymous');
 
-	const navigate = useNavigate();
 	const clearSessionStorage = useClearStorages(clearSessionState);
 
 	// Define clearSession early so it can be used by token refresh config
@@ -183,9 +132,9 @@ export function useApi({
 		events.dispatchEvent(new CustomEvent<ClearSessionEvent>(CLEAR_SESSION_EVENT));
 		// Before the server logout: deleting the permit needs a valid token.
 		try {
-			await privateDataManager?.lock();
+			await privateData.close();
 		} catch (e) {
-			logger.error('Failed to lock private data', e);
+			logger.error('Failed to close private data', e);
 		}
 		try {
 			await authServer.logout(tenantId ?? 'default');
@@ -194,11 +143,10 @@ export function useApi({
 		}
 		clearSessionStorage();
 		authTokens.clear();
-		removePrivateDataEtag();
 		clearStoredTenant(); // Clear tenant on logout
 		clearOIDCState('registration'); // Clear OIDC gate tokens on logout
 		clearOIDCState('login');
-	}, [authServer, authTokens, clearSessionStorage, removePrivateDataEtag, tenantId, privateDataManager]);
+	}, [authServer, authTokens, clearSessionStorage, tenantId, privateData]);
 
 	// Stable ref for clearSession to avoid stale closures in token refresh
 	const clearSessionRef = useRef<() => Promise<void>>(clearSession);
@@ -206,15 +154,6 @@ export function useApi({
 	useEffect(() => {
 		clearSessionRef.current = clearSession;
 	}, [clearSession]);
-
-
-	const updatePrivateDataEtag = useCallback((resp: AxiosResponse): AxiosResponse => {
-		const newValue = resp.headers['x-private-data-etag']
-		if (newValue) {
-			setPrivateDataEtag(newValue);
-		}
-		return resp;
-	}, [setPrivateDataEtag]);
 
 	const getWithLocalDbKey = useCallback(async (
 		doGet: (path: string, headers?: Record<string, string>) => Promise<AxiosResponse>,
@@ -291,95 +230,6 @@ export function useApi({
 		return authedRequest.del(path, options?.headers ?? {});
 	}, [authedRequest]);
 
-	const syncPrivateData = useCallback(async (
-		userHandleB64u: string | undefined,
-		keystore?: LocalStorageKeystore,
-	): Promise<Result<void,
-		| 'unsupportedVersion'
-		| 'syncFailed'
-		| 'loginKeystoreFailed'
-		| 'passkeyInvalid'
-		| 'passkeyLoginFailedTryAgain'
-		| 'passkeyLoginFailedServerError'
-		| 'x-private-data-etag'
-	>> => {
-
-		try {
-			if (!isOnline) {
-				return ok.EMPTY;
-			}
-
-			try {
-				await privateDataManager?.uploadPendingPermit();
-			} catch (e) {
-				logger.warn('syncPrivateData: failed to upload pending permit', e);
-			}
-
-			// With a pending upload, fetch the remote copy even if it's unchanged,
-			// so the merge below uploads it.
-			const pendingUpload = hasPendingUpload();
-			const getPrivateDataResponse = await get(
-				'/user/session/private-data',
-				{ headers: pendingUpload ? {} : { 'If-None-Match': getPrivateDataEtag() } },
-			);
-			if (getPrivateDataResponse.status === 304) {
-				return ok.EMPTY; // already synced
-			}
-
-			// Try to merge without re-authentication if keystore is available
-			if (keystore) {
-				try {
-					const remotePrivateData = getPrivateDataResponse.data.privateData;
-					const mergeResult = await keystore.syncWithRemoteData(remotePrivateData);
-					if (mergeResult.ok === false && mergeResult.error === 'unsupportedVersion') {
-						notify('unsupportedVersion');
-						return err('unsupportedVersion');
-					}
-					if (mergeResult.ok) {
-						const newEtag =
-							getPrivateDataResponse.headers?.['x-private-data-etag'] ??
-							getPrivateDataResponse.headers?.['etag'];
-						const updateResp = updatePrivateDataEtag(
-							await post('/user/session/private-data', serializePrivateData(mergeResult.value), {
-								headers: newEtag ? { 'X-Private-Data-If-Match': newEtag } : {},
-							}),
-						);
-						if (updateResp.status === 204) {
-							clearPendingUpload();
-							console.debug('syncPrivateData: merged remote and local data successfully');
-							return ok.EMPTY;
-						}
-					}
-				} catch (mergeErr) {
-					console.debug('syncPrivateData: silent merge threw, falling back to re-auth', mergeErr);
-				}
-				console.debug('syncPrivateData: merge failed, falling back to re-authentication flow');
-			}
-
-			// Fallback: navigate to sync-fail state for re-authentication
-			const queryParams = new URLSearchParams(window.location.search);
-			queryParams.delete('user');
-			queryParams.delete('sync');
-
-			if (userHandleB64u) {
-				queryParams.append('user', userHandleB64u);
-			}
-			queryParams.append('sync', 'fail');
-
-			navigate(`${window.location.pathname}?${queryParams.toString()}`, { replace: true });
-			return err('syncFailed');
-		}
-		catch (err) {
-			if (typeof err === 'object' && err !== null && 'cause' in err && err.cause === 'x-private-data-etag') {
-				logger.debug('syncPrivateData: private data etag conflict', err);
-				return err('x-private-data-etag');
-			}
-			logger.error('syncPrivateData failed', err);
-			return err('syncFailed');
-		}
-
-	}, [getPrivateDataEtag, get, navigate, isOnline, post, updatePrivateDataEtag, hasPendingUpload, clearPendingUpload, privateDataManager]);
-
 	const updateShowWelcome = useCallback((showWelcome: boolean): void => {
 		if (sessionState) {
 			setSessionState((prevState) => ({
@@ -430,45 +280,6 @@ export function useApi({
 		}
 	}, [setSessionState, fetchInitialData, isOnline]);
 
-	const updatePrivateData = useCallback(async (
-		newPrivateData: EncryptedContainer,
-	): Promise<void> => {
-		try {
-			// Cleared only once the upload succeeds, so offline writes, conflicts
-			// and failures all leave it set for the next sync.
-			markPendingUpload();
-			if (!isOnline) {
-				logger.debug("Cannot write to remote keystore while offline");
-				return;
-			}
-			const updateResp = updatePrivateDataEtag(
-				await post('/user/session/private-data', serializePrivateData(newPrivateData)),
-			);
-			if (updateResp.status === 204) {
-				clearPendingUpload();
-				return;
-			} else {
-				logger.error("Failed to update private data", updateResp.status, updateResp);
-				return Promise.reject(updateResp);
-			}
-		} catch (e) {
-			// The app can still think it's online right after the backend
-			// goes away. Treat that like offline, so the caller still stores
-			// the change locally; the pending upload syncs it later.
-			if (isAxiosError(e) && !e.response) {
-				logger.debug("Backend unreachable, keeping the write for the next sync");
-				return;
-			}
-			logger.error("Failed to update private data", e, e?.response?.status);
-			if ((e?.response?.status === 412 && (e?.headers ?? {})['x-private-data-etag']) || (e.cause === 'x-private-data-etag')) {
-				logger.error("Private data version conflict", { cause: 'x-private-data-etag' });
-				await syncPrivateData(userHandle);
-				return;
-			}
-			throw e;
-		}
-	}, [post, updatePrivateDataEtag, userHandle, syncPrivateData, isOnline, markPendingUpload, clearPendingUpload]);
-
 	const getAllVerifiers = useCallback(async (): Promise<Verifier[]> => {
 		try {
 			const result = await getExternalEntity('/verifier/all', undefined, true);
@@ -509,7 +320,6 @@ export function useApi({
 	}, [post]);
 
 	const loginWebauthn = useCallback(async (
-		keystore: LocalStorageKeystore,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		webauthnHints: string[],
 		userId: string | undefined,
@@ -562,12 +372,10 @@ export function useApi({
 			}) as PublicKeyCredential;
 			const response = credential.response as AuthenticatorAssertionResponse;
 
-			// Finish the ceremony and load the user's private data. Online, the
-			// finish response only establishes the session cookie; private data is
-			// fetched separately using a freshly-minted access token (which also
-			// validates that the new session works end-to-end).
+			// Finish the ceremony and fetch the server copy. Offline there is no
+			// server copy, and the account details come from the known user.
 			let userRecord: any;
-			let privateData: EncryptedContainer;
+			let serverCopy: ServerPrivateData | null = null;
 
 			if (isOnline) {
 				const finishResult = await authServer.loginFinish(
@@ -577,24 +385,27 @@ export function useApi({
 					oidcIdToken,
 				);
 				await authTokens.forceRefreshBackendToken();
-				const privateDataResp = updatePrivateDataEtag(
-					await authedRequest.get('/user/session/private-data'),
-				);
-				const serializedPrivateData: Uint8Array = privateDataResp.data.privateData;
-				privateData = await parsePrivateData(serializedPrivateData);
+				const privateDataResp = await authedRequest.get('/user/session/private-data');
+				serverCopy = {
+					data: privateDataResp.data.privateData,
+					etag: privateDataResp.headers['x-private-data-etag'] ?? null,
+				};
 				userRecord = {
 					uuid: finishResult.uuid,
 					displayName: finishResult.displayName,
 					tenantId: finishResult.tenantId,
 					tenantDisplayName: finishResult.tenantDisplayName,
-					privateData: serializedPrivateData,
 				};
 			} else {
-				const userId = UserId.fromUserHandle(response.userHandle);
-				userRecord = await getItem("users", userId.id);
-				const localCopy = await keystore.readLocalCopy(toBase64Url(response.userHandle));
-				if (!userRecord || !localCopy) throw new Error('No local copy to log in with offline');
-				privateData = localCopy;
+				const offlineUserId = UserId.fromUserHandle(response.userHandle).id;
+				const knownUser = getKnownUser(window.localStorage, offlineUserId);
+				if (!knownUser) throw new Error('No known user to log in with offline');
+				userRecord = {
+					uuid: knownUser.userId,
+					displayName: knownUser.displayName,
+					tenantId: knownUser.tenant?.id,
+					tenantDisplayName: knownUser.tenant?.displayName,
+				};
 			}
 
 			const knownUser = getKnownUser(window.localStorage, userRecord.uuid);
@@ -612,35 +423,19 @@ export function useApi({
 				lastUsedAt: Date.now(),
 			});
 
-			const passkeys = await privateDataManager.passkeysForPrompt(userRecord.uuid);
-			const privateDataUpdate = await keystore.unlockPrf(
-				privateData,
+			const passkeys = await privateData.passkeysForPrompt(userRecord.uuid);
+			let passkey: PasskeyPrf | null = null;
+			await getPrfKey(
 				passkeys,
 				credential,
 				promptForPrfRetry,
-				{
-					...userRecord,
-					userHandle: new Uint8Array(response.userHandle),
+				async (credentialId, prfInput, prfOutput) => {
+					passkey = { credentialId, prfInput, prfOutput };
 				},
-				async (credId, _input, output) => privateDataManager.unlock(
-					userRecord.uuid,
-					credId,
-					output,
-				),
 			);
-			if (privateDataUpdate) {
-				const [newPrivateData, keystoreCommit] = privateDataUpdate;
-				try {
-					await updatePrivateData(newPrivateData);
-					await keystoreCommit();
-				} catch (e) {
-					logger.error("Failed to upgrade PRF key", e, e.status);
-					if (e?.cause === 'x-private-data-etag') {
-						return err('x-private-data-etag');
-					}
-					return err('loginKeystoreFailed');
-				}
-			}
+			if (!passkey) throw new Error('No PRF output from the passkey');
+
+			await privateData.open(userRecord.uuid, passkey, serverCopy);
 
 			// Store the tenant from response, falling back to 'default' if not provided
 			// This ensures we always have a valid tenant context
@@ -679,21 +474,22 @@ export function useApi({
 			}
 			return err('passkeyLoginFailedServerError');
 		}
-	}, [authServer, authTokens, authedRequest, updatePrivateDataEtag, updatePrivateData, setSession, isOnline, privateDataManager]);
+	}, [authServer, authTokens, authedRequest, setSession, isOnline, privateData]);
 
 	const signupWebauthn = useCallback(async (
 		name: string,
-		keystore: LocalStorageKeystore,
 		promptForPrfRetry: () => Promise<boolean | AbortSignal>,
 		webauthnHints: string[],
 		retryFrom?: SignupWebauthnRetryParams,
 		tenantId?: string,
 		inviteCode?: string,
 		oidcIdToken?: string,
+		tenantDisplayName?: string,
 	): Promise<Result<void, SignupWebauthnError>> => {
 		// Registration uses the global endpoint with tenantId in request body
 		// This ensures the passkey's userHandle encodes the tenant for proper isolation
 		const storedTenant = tenantId || getTenantFromUrlPath();
+		const userName = passkeyUserName(name, tenantDisplayName);
 
 		try {
 			const beginData = retryFrom?.beginData || await authServer.registerBegin(
@@ -711,8 +507,8 @@ export function useApi({
 						...beginData.createOptions.publicKey,
 						user: {
 							...beginData.createOptions.publicKey.user,
-							name,
-							displayName: name,
+							name: userName,
+							displayName: userName,
 						},
 						extensions: {
 							prf: {
@@ -729,51 +525,38 @@ export function useApi({
 				logger.debug("created", credential);
 
 				try {
-					let created: Awaited<ReturnType<PrivateDataManager['create']>> | undefined;
-
-					const privateData = await keystore.initPrf(
+					let passkey: PasskeyPrf | null = null;
+					await initPrf(
 						credential,
 						prfSalt,
 						promptForPrfRetry,
-						{ displayName: name, userHandle: beginData.createOptions.publicKey.user.id },
-						async (credId, input, output) => {
-							created = await privateDataManager.create(credId, input, output);
-						}
+						async (credentialId, prfInput, prfOutput) => {
+							passkey = { credentialId, prfInput, prfOutput };
+						},
+					);
+					if (!passkey) throw new Error('No PRF output from the passkey');
+
+					const registration = await privateData.prepare(
+						UserId.fromUserHandle(beginData.createOptions.publicKey.user.id).id,
+						passkey,
 					);
 
-					if (!created) throw new Error('No chain created');
-
 					try {
-						const serializedPrivateData = serializePrivateData(privateData);
 						const finishResult = await authServer.registerFinish(
 							beginData.challengeId,
 							credential,
 							name,
-							serializedPrivateData,
-							created.firstStep,
+							registration.initialData,
+							registration.firstStep,
 							storedTenant,
 							oidcIdToken,
 						);
 						await authTokens.forceRefreshBackendToken();
 
-						// Seed the private-data etag after signup.
-						// We want to do this here to ensure the private-data etag is set
-						// immediately after signup, avoiding potential race conditions.
-						try {
-							updatePrivateDataEtag(
-								await authedRequest.get('/user/session/private-data')
-							);
-						} catch (e) {
-							logger.error('Failed to seed private-data etag after signup');
-							logger.debug('Error details:', e);
-						}
-
 						// Store the tenant from the response, falling back to 'default' if not provided
 						// This ensures we always have a valid tenant context
 						const tenantToStore = finishResult.tenantId ?? 'default';
 						setStoredTenant(tenantToStore);
-
-						const userHandleB64u = toBase64Url(beginData.createOptions.publicKey.user.id);
 
 						writeKnownUser(window.localStorage, {
 							displayName: finishResult.displayName,
@@ -790,15 +573,13 @@ export function useApi({
 							lastUsedAt: Date.now(),
 						});
 
-						await created.activate(finishResult.uuid);
-						await keystore.storeSessionCopy(userHandleB64u);
+						await privateData.activate(finishResult.uuid);
 
 						await setSession(
 							{
 								uuid: finishResult.uuid,
 								displayName: finishResult.displayName,
 								tenantId: finishResult.tenantId,
-								privateData: serializedPrivateData,
 							},
 							credential,
 							'signup',
@@ -839,7 +620,7 @@ export function useApi({
 			if (errorMsg === 'invite_invalid') return err('inviteInvalid');
 			return err('passkeySignupFinishFailedServerError');
 		}
-	}, [authServer, authTokens, authedRequest, setSession, updatePrivateDataEtag, privateDataManager]);
+	}, [authServer, authTokens, setSession, privateData]);
 
 	const addEventListener = useCallback((type: ApiEventType, listener: EventListener, options?: boolean | AddEventListenerOptions): void => {
 		events.addEventListener(type, listener, options);
@@ -886,13 +667,10 @@ export function useApi({
 
 		loginWebauthn,
 		signupWebauthn,
-		updatePrivateData,
-		updatePrivateDataEtag,
 
 		addEventListener,
 		removeEventListener,
 
-		syncPrivateData,
 	}), [
 		del,
 		get,
@@ -913,13 +691,9 @@ export function useApi({
 
 		loginWebauthn,
 		signupWebauthn,
-		updatePrivateData,
-		updatePrivateDataEtag,
 
 		addEventListener,
 		removeEventListener,
-
-		syncPrivateData,
 	]);
 
 	return {
@@ -935,7 +709,6 @@ export function useApi({
 export function useTokenRequest(
 	authTokens: AuthTokens,
 	tokenKind: keyof typeof AuthTokens.MANIFEST,
-	getPrivateDataEtag?: () => string,
 ) {
 	const authHeaders = useCallback(async (
 		headers: Record<string, string> = {},
@@ -948,16 +721,6 @@ export function useTokenRequest(
 			Authorization: `Bearer ${token.token()}`,
 		};
 	}, [authTokens, tokenKind]);
-
-	const mutationHeaders = useCallback(async (
-		headers: Record<string, string> = {},
-	): Promise<Record<string, string>> => {
-		const etag = getPrivateDataEtag?.();
-		return {
-			...(etag ? { 'X-Private-Data-If-Match': etag } : {}),
-			...(await authHeaders(headers)),
-		};
-	}, [authHeaders, getPrivateDataEtag]);
 
 	const withTokenRejection = useCallback(async <T>(send: () => Promise<T>): Promise<T> => {
 		const tryRequest = async (send: () => Promise<T>) => {
@@ -1000,38 +763,24 @@ export function useTokenRequest(
 		body: object,
 		headers: Record<string, string> = {},
 	): Promise<AxiosResponse> => withTokenRejection(async () => {
-		try {
-			return await axios.post(`${walletBackendUrl}${path}`, body, {
-				headers: { 'Content-Type': 'application/json', ...(await mutationHeaders(headers)) },
-				withCredentials: true,
-				transformRequest: (data) => jsonStringifyTaggedBinary(data),
-				transformResponse: transformTaggedResponse,
-			});
-		} catch (e: any) {
-			if (e?.response?.status === 412 && (e?.response?.headers ?? {})['x-private-data-etag']) {
-				return Promise.reject({ cause: 'x-private-data-etag' });
-			}
-			throw e;
-		}
-	}), [withTokenRejection, mutationHeaders]);
+		return axios.post(`${walletBackendUrl}${path}`, body, {
+			headers: { 'Content-Type': 'application/json', ...(await authHeaders(headers)) },
+			withCredentials: true,
+			transformRequest: (data) => jsonStringifyTaggedBinary(data),
+			transformResponse: transformTaggedResponse,
+		});
+	}), [withTokenRejection, authHeaders]);
 
 	const del = useCallback(async (
 		path: string,
 		headers: Record<string, string> = {},
 	): Promise<AxiosResponse> => withTokenRejection(async () => {
-		try {
-			return await axios.delete(`${walletBackendUrl}${path}`, {
-				headers: await mutationHeaders(headers),
-				withCredentials: true,
-				transformResponse: transformTaggedResponse,
-			});
-		} catch (e: any) {
-			if (e?.response?.status === 412 && (e?.response?.headers ?? {})['x-private-data-etag']) {
-				return Promise.reject({ cause: 'x-private-data-etag' });
-			}
-			throw e;
-		}
-	}), [withTokenRejection, mutationHeaders]);
+		return axios.delete(`${walletBackendUrl}${path}`, {
+			headers: await authHeaders(headers),
+			withCredentials: true,
+			transformResponse: transformTaggedResponse,
+		});
+	}), [withTokenRejection, authHeaders]);
 
 	const put = useCallback(async (
 		path: string,

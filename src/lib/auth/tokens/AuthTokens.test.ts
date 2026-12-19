@@ -154,6 +154,32 @@ describe('AuthTokens', () => {
 			expect(client.requestAccessToken).toHaveBeenCalledTimes(2);
 			expect(fresh.isExpired()).toBe(false);
 		});
+
+		it('fails with session_expired instead of recovering when asked not to', async () => {
+			client.requestAccessToken.mockRejectedValue(sessionExpiredError());
+			const auth = makeAuthTokens();
+			const listener = vi.fn(async () => {});
+			auth.onSessionExpired(listener);
+
+			await expect(
+				auth.ensureBackendToken({ recoverSession: false }),
+			).rejects.toMatchObject({ code: 'session_expired' });
+			expect(listener).not.toHaveBeenCalled();
+		});
+
+		it('recovers the session by default and retries', async () => {
+			client.requestAccessToken
+				.mockRejectedValueOnce(sessionExpiredError())
+				.mockResolvedValueOnce(tokenResponse(makeJwt()));
+			const auth = makeAuthTokens();
+			const listener = vi.fn(async () => {});
+			auth.onSessionExpired(listener);
+
+			const token = await auth.ensureBackendToken();
+
+			expect(listener).toHaveBeenCalledOnce();
+			expect(token.isExpired()).toBe(false);
+		});
 	});
 
 	describe('fromStorage', () => {
@@ -311,3 +337,12 @@ describe('AuthTokens', () => {
 		});
 	});
 });
+
+function sessionExpiredError() {
+	return {
+		response: {
+			status: 401,
+			data: { error: 'invalid or expired session' },
+		},
+	};
+}

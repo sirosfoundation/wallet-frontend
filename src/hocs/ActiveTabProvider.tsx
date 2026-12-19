@@ -6,11 +6,6 @@ import { AuthTokens } from '@/lib/auth';
 import { getTenantFromUrlPath, SESSION_TENANT_KEY } from '@/lib/tenant';
 import { logger } from '@/logger';
 import {
-	SESSION_UNLOCKED_KEY,
-	SESSION_TAB_ID_KEY,
-	SESSION_USER_HANDLE_KEY,
-} from '@/services/LocalStorageKeystore';
-import {
 	PERMIT_UPLOAD_PENDING_KEY,
 	SESSION_STATE_KEY as PRIVATE_DATA_SESSION_STATE_KEY,
 } from '@/lib/private-data';
@@ -23,12 +18,10 @@ import {
 	useSyncExternalStore,
 } from 'react';
 
-// The login session and keystore; tokens are left out so the new tab mints fresh ones.
+// The login session and the private-data session; tokens are left out so the
+// new tab mints fresh ones.
 const SESSION_KEYS = [
 	SESSION_STATE_KEY,
-	SESSION_USER_HANDLE_KEY,
-	SESSION_UNLOCKED_KEY,
-	SESSION_TAB_ID_KEY,
 	SESSION_TENANT_KEY,
 	PRIVATE_DATA_SESSION_STATE_KEY,
 	PERMIT_UPLOAD_PENDING_KEY,
@@ -69,10 +62,10 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 		}
 
 		// Never switch users through a hand-over; a different user must log in.
-		const ownUserHandle = sessionStorage.getItem(SESSION_USER_HANDLE_KEY);
+		const ownUserId = userIdOf(sessionStorage.getItem(SESSION_STATE_KEY));
 		if (
-			ownUserHandle !== null &&
-			ownUserHandle !== session[SESSION_USER_HANDLE_KEY]
+			ownUserId !== null &&
+			ownUserId !== userIdOf(session[SESSION_STATE_KEY])
 		) {
 			sessionStorage.clear();
 			return;
@@ -135,3 +128,14 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 			return children;
 	}
 };
+
+function userIdOf(sessionState: string | undefined | null): string | null {
+	if (!sessionState) return null;
+
+	try {
+		const parsed = JSON.parse(sessionState);
+		return typeof parsed?.uuid === 'string' ? parsed.uuid : null;
+	} catch {
+		return null;
+	}
+}

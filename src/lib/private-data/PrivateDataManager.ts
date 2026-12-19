@@ -38,6 +38,12 @@ export class PrivateDataManager {
 		this.#worker = new WorkerClient<WorkerMessage, WorkerResponse>({
 			createWorker: () => new Worker(),
 			timeoutMs: 5000,
+			startup: {
+				message: {
+					action: 'ping'
+				},
+				timeoutMs: 10_000,
+			},
 			isFatal: (e) => e.code === 'wasm_panic' || e.code === 'wasm_init_failed',
 			restore: this.#restoreWorker.bind(this),
 		});
@@ -120,21 +126,18 @@ export class PrivateDataManager {
 	}
 
 	public async lock() {
-		const permitHash = this.#sessionState?.permitHash;
+		const permitHash = this.#sessionState?.permitHash
+			?? PrivateDataSessionState.fromStorage(this.#sessionStorage)?.permitHash;
+
 		try {
 			await this.#worker.send({ action: 'reset' });
 		} finally {
 			this.#sessionState = null;
+
+			if (permitHash) await this.#deletePermit(permitHash);
+
 			PrivateDataSessionState.clear(this.#sessionStorage);
 			this.#sessionStorage.removeItem(PERMIT_UPLOAD_PENDING_KEY);
-		}
-
-		if (permitHash) {
-			try {
-				await this.#apiClient.deletePermit(toBase64Url(permitHash));
-			} catch (e) {
-				logger.warn('Failed to delete permit', e);
-			}
 		}
 	}
 
@@ -298,6 +301,14 @@ export class PrivateDataManager {
 
 	public dispose() {
 		this.#worker.dispose();
+	}
+
+	async #deletePermit(permitHash: Uint8Array): Promise<void> {
+		try {
+			await this.#apiClient.deletePermit(toBase64Url(permitHash));
+		} catch (e) {
+			logger.warn('Failed to delete permit', e);
+		}
 	}
 
 	async #loadChain(

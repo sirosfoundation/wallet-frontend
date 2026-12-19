@@ -24,7 +24,7 @@ import { toBase64Url } from '@/lib/utils';
 
 const Login = () => {
 	const { isOnline, updateOnlineStatus, blockUpdates } = useContext(StatusContext);
-	const { api, keystore, forgetUser } = useContext(SessionContext);
+	const { api, forgetUser } = useContext(SessionContext);
 	const { urlTenantId, buildPath } = useTenant();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -53,7 +53,6 @@ const Login = () => {
 	const onLogin = useCallback(
 		async (hints: string[], knownUser?: KnownUser) => {
 			const result = await api.loginWebauthn(
-				keystore,
 				prf.promptForPrfRetry,
 				hints,
 				knownUser?.userId,
@@ -94,10 +93,6 @@ const Login = () => {
 						setError(t('oidcGate.errorExpired'));
 						break;
 
-					case 'x-private-data-etag':
-						setError(t('loginSignup.privateDataConflict'));
-						break;
-
 					case 'unsupportedVersion':
 						setError(t('loginSignup.unsupportedVersion'));
 						break;
@@ -108,7 +103,7 @@ const Login = () => {
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[api, keystore, urlTenantId, gate.idToken, gate.reset, prf.promptForPrfRetry, t],
+		[api, urlTenantId, gate.idToken, gate.reset, prf.promptForPrfRetry, t],
 	);
 
 	const runLogin = async (tag: string, hints: string[], knownUser?: KnownUser) => {

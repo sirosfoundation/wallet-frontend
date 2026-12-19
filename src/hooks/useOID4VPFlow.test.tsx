@@ -12,6 +12,11 @@ const mocks = vi.hoisted(() => ({
 	reportNoMatchingCredentials: vi.fn(),
 	releaseFlow: vi.fn(),
 	transport: { transportType: 'websocket' as string },
+	privateData: { privateData: { recordPresentation: vi.fn() }, state: null },
+}));
+
+vi.mock('./usePrivateData', () => ({
+	usePrivateData: () => mocks.privateData,
 }));
 
 vi.mock('@/lib/services/CredentialMatchingService', () => ({
@@ -28,7 +33,7 @@ vi.mock('@/context/OIDFlowTransportContext', () => ({
 
 vi.mock('@/context/SessionContext', async () => {
 	const { createContext } = await vi.importActual<typeof import('react')>('react');
-	return { default: createContext({ keystore: {}, api: {} }) };
+	return { default: createContext({ api: {} }) };
 });
 
 vi.mock('@/context/CredentialsContext', async () => {

@@ -1,4 +1,18 @@
 import '@/types/webauthn';
+import { isMultiTenant } from '@/lib/tenant';
+
+/**
+ * Includes the tenant in tenant mode, so that passkeys for the same name in
+ * different tenants can be told apart in a passkey manager.
+ */
+export function passkeyUserName(
+	accountName: string,
+	tenantDisplayName?: string,
+): string {
+	if (!isMultiTenant() || !tenantDisplayName) return accountName;
+
+	return `${accountName} (${tenantDisplayName})`;
+}
 
 
 export function withHintsFromAllowCredentials(publicKey: PublicKeyCredentialRequestOptions): PublicKeyCredentialRequestOptions {

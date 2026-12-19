@@ -1,3 +1,5 @@
+import type { JWK } from "jose";
+
 export type WalletStateContainerGeneric = WalletStateContainer<WalletState, WalletSessionEvent>;
 export interface WalletStateContainer<S extends WalletState, E extends WalletSessionEvent> {
 	events: E[];
@@ -31,4 +33,12 @@ export interface WalletStateOperations<S extends WalletState, E extends WalletSe
 
 export class UnsupportedSchemaVersionError extends Error {
 	name = "UnsupportedSchemaVersionError";
+}
+
+export type CredentialKeyPair = {
+	kid: string,
+	did: string,
+	alg: string,
+	publicKey: JWK,
+	privateKey: JWK,
 }

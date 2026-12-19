@@ -9,7 +9,6 @@
 
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
-import SessionContext from '@/context/SessionContext';
 import CredentialsContext, { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { matchCredentials, type CredentialsMatchedResult } from '@/lib/services/CredentialMatchingService';
 import type {
@@ -24,12 +23,12 @@ import { applySelectiveDisclosure } from '@/lib/verifiable-credentials';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
 import { DCAPIRequest, DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
-import { LocalStorageKeystore } from '@/services/LocalStorageKeystore';
-import { BackendApi } from '@/api';
 import { parseClientIdScheme } from 'wallet-common';
 import type { KeyMaterial } from '@sirosfoundation/authzen-client';
 import { logger } from '@/logger';
 import { ConformantCredentials } from '@/components/flows/PresentCredentialsFlow';
+import { usePrivateData } from './usePrivateData';
+import type { Presentation, PrivateData } from '@/lib/private-data';
 
 export interface OID4VPErrorActions {
 	/**
@@ -121,7 +120,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	const { onProgress, onError } = options;
 
 	const transportContext = useOIDFlowTransportSafe();
-	const { keystore, api } = useContext(SessionContext);
+	const { privateData, state } = usePrivateData();
 	const { vcEntityList } = useContext(CredentialsContext);
 	const { signPresentation } = useOIDFlowSignHandler();
 
@@ -320,10 +319,9 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			const selected: OID4VPSelectedCredential[] = [];
 			for (const [descriptorId, batchId] of selectionMap.entries()) {
 				// Pick least-used instance for unlinkability
-				const walletState = keystore?.getCalculatedWalletState();
-				if (!walletState) throw new OIDFlowError({ code: 'WALLET_STATE_UNAVAILABLE', message: 'Wallet state not available' });
+				if (!state) throw new OIDFlowError({ code: 'WALLET_STATE_UNAVAILABLE', message: 'Wallet state not available' });
 
-				const instance = await getLeastUsedCredentialInstance(batchId, credentials, walletState);
+				const instance = await getLeastUsedCredentialInstance(batchId, credentials, state);
 				if (!instance) continue;
 
 				selected.push({
@@ -375,7 +373,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			setIsLoading(false);
 		}
 	}, [
-		keystore,
+		state,
 		options,
 		waitForCredentials,
 		reportError,
@@ -404,8 +402,12 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					});
 
 					// Record presentation history for sigCount tracking
-					if (keystore) {
-						await recordPresentationHistory(keystore, api, selectedCredentials, verifierAudienceRef.current);
+					if (privateData) {
+						await recordPresentations(
+							privateData,
+							selectedCredentials,
+							verifierAudienceRef.current,
+						);
 					}
 
 					if (!result.success) {
@@ -448,7 +450,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [transportType, transport, onProgress, reportError, keystore, api]);
+	}, [transportType, transport, onProgress, reportError, privateData]);
 
 	/**
 	 * Handle DC API request - parse URL, match credentials, store session
@@ -559,15 +561,16 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 				})),
 			});
 
-			if (keystore) {
-				await recordPresentationHistory(keystore, api, selectedCredentials, audience);
-			}
-
 			if (!signResponse.vpToken) {
 				throw new OIDFlowError({ code: 'SIGNING_FAILED', message: 'Failed to generate VP token' });
 			}
 
 			await session.sendResponse(JSON.parse(signResponse.vpToken));
+
+			if (privateData) {
+				await recordPresentations(privateData, selectedCredentials, audience);
+			}
+
 			return { success: true };
 		} catch (err) {
 			const error = err instanceof OIDFlowError
@@ -582,7 +585,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [signPresentation, keystore, api, reportError]);
+	}, [signPresentation, privateData, reportError]);
 
 	return {
 		handleAuthorizationRequest,
@@ -636,15 +639,30 @@ function buildConformantCredentialsMap(
 	return result;
 }
 
+async function recordPresentations(
+	privateData: PrivateData,
+	selectedCredentials: OID4VPSelectedCredential[],
+	audience: string,
+): Promise<void> {
+	try {
+		const presentations = await gatherPresentations(
+			selectedCredentials,
+			audience,
+		);
+
+		await privateData.recordPresentation(presentations);
+	} catch (error) {
+		logger.error('Failed to record the presentation', error);
+	}
+}
+
 /**
  * Record presentation history for sigCount tracking
  */
-async function recordPresentationHistory(
-	keystore: LocalStorageKeystore,
-	api: BackendApi,
+async function gatherPresentations(
 	selectedCredentials: OID4VPSelectedCredential[],
 	audience: string
-): Promise<void> {
+): Promise<Presentation[]> {
 	const transactionId = crypto.getRandomValues(new Uint32Array(1))[0];
 	const presentations = await Promise.all(selectedCredentials.map(async (cred) => ({
 		transactionId,
@@ -652,7 +670,6 @@ async function recordPresentationHistory(
 		usedCredentialIds: [Number.parseInt(cred.walletCredentialRef)],
 		audience,
 	})));
-	const [, newPrivateData, keystoreCommit] = await keystore.addPresentations(presentations);
-	await api.updatePrivateData(newPrivateData);
-	await keystoreCommit();
+
+	return presentations;
 }

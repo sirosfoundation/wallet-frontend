@@ -6,6 +6,7 @@ import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
+import { usePrivateData } from '@/hooks/usePrivateData';
 import { notify } from '@/context/notifier';
 import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
 import CredentialsContext from '@/context/CredentialsContext';
@@ -84,7 +85,8 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 	const { onProgress, onError, onIssuanceWarnings } = options;
 
 	const { credentialEngine } = useContext(CredentialsContext);
-	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	const { oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	const { privateData } = usePrivateData();
 	const transportContext = useOIDFlowTransportSafe();
 
 	const abortRef = useRef<AbortController>(new AbortController());
@@ -457,11 +459,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			}
 
 			assertNotAborted();
-			const [, privateData, commit] = await keystore.addCredentials(credentialsToStore);
-
-			assertNotAborted();
-			await api.updatePrivateData(privateData);
-			await commit();
+			await privateData.storeIssuedCredentials(credentialsToStore);
 
 			notify('newCredential');
 
@@ -487,7 +485,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		} finally {
 			setIsLoading(false);
 		}
-	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport]);
+	}, [privateData, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport]);
 
 	return {
 		handleCredentialOffer,

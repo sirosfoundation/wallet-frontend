@@ -17,13 +17,17 @@ import type {
 	PrivateDataOptions,
 	UnverifiedPasskey,
 	PrivateDataSession,
-	TrustedPasskey,
+	OnDecrypt,
+	OnEncrypt,
+	OnEncryptForSession,
 } from './types';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
 import {
-	PRIVATE_DATA_AAD,
+	isCannotDecrypt,
+	isPermitExpired,
+	privateDataAad,
 	PrivateDataError,
 	PrivateDataNetworkError,
 } from './resources';
@@ -31,14 +35,12 @@ import {
 	applyAction,
 	decryptContainer,
 	encryptContainer,
-	encryptForPasskeys,
-	encryptNewContainer,
 	exportToWscdContainer,
 	openContainers,
-	parseContainer,
 	uploadContainers,
 } from './container';
 import { notify } from '@/context/notifier';
+import { AuthError } from '@/lib/auth';
 import { logger } from '@/logger';
 
 /**
@@ -52,6 +54,8 @@ export class PrivateData {
 	#apiClient: PrivateDataApiClient;
 
 	#session: PrivateDataSession | null = null;
+
+	#needsPasskey = false;
 
 	#listeners: Set<() => void> = new Set();
 
@@ -71,6 +75,14 @@ export class PrivateData {
 
 	public get state(): CurrentSchema.WalletState | null {
 		return this.#session?.state ?? null;
+	}
+
+	/**
+	 * True when the server copy is not encrypted for this session, so that
+	 * only a login with a passkey can merge it. Opening again clears it.
+	 */
+	public get needsPasskey(): boolean {
+		return this.#needsPasskey;
 	}
 
 	public subscribe(listener: () => void): () => void {
@@ -129,13 +141,13 @@ export class PrivateData {
 				trustedPasskey.prfOutput,
 			);
 
-			const passkeys = await this.#manager.addPasskey(
+			await this.#manager.addPasskey(
 				passkey.credentialId,
 				passkey.prfInput,
 				passkey.prfOutput,
 			);
 
-			await this.#encryptForPasskeys(session, passkeys);
+			await this.#encryptForPasskeys(session);
 		});
 
 		void this.#settled(this.#flushUpload());
@@ -157,7 +169,7 @@ export class PrivateData {
 				trustedPasskey.prfOutput,
 			);
 
-			const passkeys = await this.#manager.removePasskey(credentialId);
+			await this.#manager.removePasskey(credentialId);
 
 			// Removing this session's own passkey locks the manager.
 			if (!this.#manager.userId) {
@@ -166,7 +178,7 @@ export class PrivateData {
 				return;
 			}
 
-			await this.#encryptForPasskeys(session, passkeys);
+			await this.#encryptForPasskeys(session);
 		});
 
 		void this.#settled(this.#flushUpload());
@@ -197,10 +209,15 @@ export class PrivateData {
 	}
 
 	/**
-	 * Split from `activate`, because the user ID is assigned after the first
+	 * Split from `activate`, because the account exists only after the first
 	 * step and the initial data are registered.
+	 *
+	 * @param userId is known from the user handle before the account exists.
 	 */
-	public async prepare(passkey: PasskeyPrf): Promise<RegistrationData> {
+	public async prepare(
+		userId: string,
+		passkey: PasskeyPrf,
+	): Promise<RegistrationData> {
 		return await this.#enqueue(async () => {
 			const created = await this.#manager.create(
 				passkey.credentialId,
@@ -211,10 +228,10 @@ export class PrivateData {
 			const events =
 				CurrentSchema.WalletStateOperations.initialWalletStateContainer();
 
-			const initialData = await encryptNewContainer(
+			const initialData = await encryptContainer(
+				userId,
 				events,
-				passkey,
-				this.#encrypt.bind(this),
+				this.#encryptFor(userId),
 			);
 
 			this.#pendingActivation = {
@@ -242,9 +259,9 @@ export class PrivateData {
 			await pending.activate(userId);
 
 			const container = await encryptContainer(
-				parseContainer(pending.initialData),
+				userId,
 				pending.events,
-				this.#encryptForSession.bind(this),
+				this.#encryptForSessionFor(userId),
 			);
 
 			// The registration does not return the etag, and without it the
@@ -281,10 +298,11 @@ export class PrivateData {
 
 			const local = await this.#localStore.readLocal(userId);
 			const opened = await openContainers({
+				userId,
 				serverCopy: serverCopy?.data ?? null,
 				local,
-				decrypt: this.#decrypt.bind(this),
-				encryptForSession: this.#encryptForSession.bind(this),
+				decrypt: this.#decryptFor(userId),
+				encryptForSession: this.#encryptForSessionFor(userId),
 			});
 
 			await this.#localStore.writeLocal(userId, {
@@ -297,6 +315,7 @@ export class PrivateData {
 			});
 
 			this.#setSession(userId, opened.events);
+			this.#setNeedsPasskey(false);
 
 			if (opened.unsynced.length > 0) notify('offlineChangesWaiting');
 			if (opened.pendingUpload) void this.#settled(this.#flushUpload());
@@ -317,14 +336,66 @@ export class PrivateData {
 				return;
 			}
 
-			const decrypted = await decryptContainer(
+			const events = await decryptContainer(
 				local.container,
-				this.#decrypt.bind(this),
+				this.#decryptFor(userId),
 			);
 
-			this.#setSession(userId, decrypted.events);
+			this.#setSession(userId, events);
 
-			if (local.pendingUpload) void this.#settled(this.#flushUpload());
+			// Also publishes a permit still pending from an offline login.
+			void this.#settled(this.#flushUpload());
+		});
+	}
+
+	/**
+	 * Merges changes made on other devices.
+	 *
+	 * @todo Remove with the move to Yrs, where the worker keeps the document
+	 * in sync on its own.
+	 */
+	public async refresh(): Promise<void> {
+		await this.#enqueue(async () => {
+			const session = this.#session;
+			if (!session) return;
+
+			try {
+				// First, so that other devices encrypt for this session too.
+				await this.#uploadPendingPermit();
+
+				const local = await this.#localStore.readLocal(session.userId);
+				if (!local) return;
+
+				const server = await this.#apiClient.getPrivateData();
+
+				// An unchanged copy has nothing to merge, but a failed upload
+				// leaves the etag unchanged too, so it is retried here.
+				if (!server || server.etag === local.etag) {
+					if (local.pendingUpload) void this.#settled(this.#flushUpload());
+					return;
+				}
+
+				const merged = await openContainers({
+					userId: session.userId,
+					serverCopy: server.data,
+					local,
+					decrypt: this.#decryptFor(session.userId),
+					encryptForSession: this.#encryptForSessionFor(session.userId),
+				});
+
+				await this.#localStore.writeLocal(session.userId, {
+					container: merged.container,
+					etag: server.etag,
+					pendingUpload: merged.pendingUpload,
+					unsynced: merged.unsynced,
+				});
+
+				this.#setSession(session.userId, merged.events);
+
+				if (merged.pendingUpload) void this.#settled(this.#flushUpload());
+			} catch (error) {
+				this.#handleSyncError(error, 'Private data refresh failed');
+			}
 		});
 	}
 
@@ -337,6 +408,7 @@ export class PrivateData {
 				await this.#manager.lock();
 			} finally {
 				this.#session = null;
+				this.#needsPasskey = false;
 
 				this.#notifyListeners();
 			}
@@ -351,9 +423,16 @@ export class PrivateData {
 
 	/**
 	 * The upload is not awaited, so that offline does not fail the action.
+	 * An expired permit still fails it, but also asks for a passkey, so that
+	 * the user can sign in and try again.
 	 */
 	async #apply(action: PrivateDataAction): Promise<void> {
-		await this.#enqueue(() => this.#save(action));
+		try {
+			await this.#enqueue(() => this.#save(action));
+		} catch (error) {
+			if (isPermitExpired(error)) this.#setNeedsPasskey(true);
+			throw error;
+		}
 	}
 
 	/**
@@ -384,9 +463,9 @@ export class PrivateData {
 		const events = await applyAction(session.events, session.state, action);
 
 		const container = await encryptContainer(
-			parseContainer(local.container),
+			session.userId,
 			events,
-			this.#encryptForSession.bind(this),
+			this.#encryptForSessionFor(session.userId),
 		);
 
 		await this.#localStore.writeLocal(session.userId, {
@@ -401,26 +480,22 @@ export class PrivateData {
 	}
 
 	/**
-	 * Re-encrypts the local data for the new set of passkeys, and marks it for
-	 * upload, so that the server copy follows.
+	 * Re-encrypts the local data, so that it follows the new set of passkeys,
+	 * and marks it for upload, so that the server copy follows too.
 	 *
 	 * @todo Remove with the move to Yrs, where access extensions add passkeys
 	 * without encrypting everything again.
 	 */
-	async #encryptForPasskeys(
-		session: PrivateDataSession,
-		passkeys: TrustedPasskey[],
-	): Promise<void> {
+	async #encryptForPasskeys(session: PrivateDataSession): Promise<void> {
 		const local = await this.#localStore.readLocal(session.userId);
 		if (!local) {
 			throw new PrivateDataError('no_local_data', 'No local data to update');
 		}
 
-		const container = await encryptForPasskeys(
-			local.container,
+		const container = await encryptContainer(
+			session.userId,
 			session.events,
-			passkeys,
-			this.#encryptForSession.bind(this),
+			this.#encryptForSessionFor(session.userId),
 		);
 
 		await this.#localStore.writeLocal(session.userId, {
@@ -462,18 +537,19 @@ export class PrivateData {
 			if (!session) return;
 
 			const local = await this.#localStore.readLocal(session.userId);
-			if (!local?.pendingUpload) return;
 
 			try {
 				await this.#uploadPendingPermit();
+				if (!local?.pendingUpload) return;
 
 				const uploaded = await uploadContainers({
+					userId: session.userId,
 					apiClient: this.#apiClient,
 					local,
 					events: session.events,
-					decrypt: this.#decrypt.bind(this),
-					encrypt: this.#encrypt.bind(this),
-					encryptForSession: this.#encryptForSession.bind(this),
+					decrypt: this.#decryptFor(session.userId),
+					encrypt: this.#encryptFor(session.userId),
+					encryptForSession: this.#encryptForSessionFor(session.userId),
 				});
 
 				await this.#localStore.writeLocal(session.userId, uploaded.local);
@@ -482,10 +558,45 @@ export class PrivateData {
 					this.#setSession(session.userId, uploaded.events);
 				}
 			} catch (error) {
-				// Nothing awaits the upload, so the error would be lost otherwise.
-				logger.error('Private data upload failed', error);
+				this.#handleSyncError(error, 'Private data upload failed');
 			}
 		});
+	}
+
+	/**
+	 * Nothing awaits a sync, so its errors are reported here instead of being
+	 * thrown. A server copy this session cannot open needs a passkey.
+	 */
+	#handleSyncError(error: unknown, message: string): void {
+		if (error instanceof PrivateDataNetworkError) return;
+
+		if (isCannotDecrypt(error) || isPermitExpired(error)) {
+			this.#setNeedsPasskey(true);
+			return;
+		}
+
+		if (error instanceof AuthError && error.code === 'session_expired') {
+			void this.#settled(this.#recoverSessionAndSync());
+			return;
+		}
+
+		logger.error(message, error);
+	}
+
+	/**
+	 * Runs outside the queue, because the recovery login opens the private
+	 * data again, which needs the queue. The changes stay pending until then.
+	 */
+	async #recoverSessionAndSync(): Promise<void> {
+		await this.#apiClient.recoverSession();
+		await this.#flushUpload();
+	}
+
+	#setNeedsPasskey(needsPasskey: boolean): void {
+		if (this.#needsPasskey === needsPasskey) return;
+
+		this.#needsPasskey = needsPasskey;
+		this.#notifyListeners();
 	}
 
 	/**
@@ -501,20 +612,23 @@ export class PrivateData {
 		}
 	}
 
-	#decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {
-		return this.#manager.decrypt(ciphertext, PRIVATE_DATA_AAD);
+	#decryptFor(userId: string): OnDecrypt {
+		return (ciphertext) =>
+			this.#manager.decrypt(ciphertext, privateDataAad(userId));
 	}
 
-	#encrypt(plaintext: Uint8Array): Promise<Uint8Array> {
-		return this.#manager.encrypt(plaintext, PRIVATE_DATA_AAD);
+	#encryptFor(userId: string): OnEncrypt {
+		return (plaintext) =>
+			this.#manager.encrypt(plaintext, privateDataAad(userId));
 	}
 
 	/**
 	 * Encrypts for this session and the trusted passkeys only, so that a
 	 * passkey can open the local copy at an offline login.
 	 */
-	#encryptForSession(plaintext: Uint8Array): Promise<Uint8Array> {
-		return this.#manager.encryptForSession(plaintext, PRIVATE_DATA_AAD);
+	#encryptForSessionFor(userId: string): OnEncryptForSession {
+		return (plaintext) =>
+			this.#manager.encryptForSession(plaintext, privateDataAad(userId));
 	}
 
 	/**

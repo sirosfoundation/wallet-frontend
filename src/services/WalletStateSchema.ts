@@ -8,7 +8,7 @@ import * as SchemaV4 from "./WalletStateSchemaVersion4";
 import * as CurrentSchema from "./WalletStateSchemaVersion4";
 import { WalletSessionEvent, WalletState, WalletStateContainerGeneric, WalletStateOperations } from "./WalletStateSchemaCommon";
 import { WalletStateUtils } from "./WalletStateUtils";
-import { CredentialKeyPair } from "./keystore";
+import { CredentialKeyPair } from "./WalletStateSchemaCommon";
 import { JWK } from "jose";
 
 export * as SchemaV1 from "./WalletStateSchemaVersion1";

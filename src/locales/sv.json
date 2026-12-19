@@ -167,7 +167,6 @@
 		"passkeySignupPrfNotSupported": "Denna webbläsare eller säkerhetsnyckel stöds inte. Se till att din webbläsare stöder WebAuthn PRF-tillägget och att din säkerhetsnyckel, om tillämpligt, stöder tillägget \"hmac-secret\". <docLink>Läs mer här</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Läs mer om webbläsare och säkerhetsnycklar som stöds",
 		"passkeySignupPrfRetryFailed": "Skapande av passkey misslyckades efter nytt försök. Försök igen.",
-		"privateDataConflict": "En annan session för detta konto störde inloggningsförsöket. Försök igen.",
 		"reachedLengthLimit": "Längdgränsen överskriden",
 		"signUp": "Registrera",
 		"signUpSubmit": "Registrera",
@@ -575,6 +574,7 @@
 		},
 		"unlockSensitive": "Lås upp känsliga åtgärder",
 		"unlockSensitiveTitle": "Klicka för att låsa upp känsliga åtgärder",
+		"unlockingSensitive": "Följ anvisningarna för att låsa upp...",
 		"walletCompanion": {
 			"description": "Att registrera denna plånbok med Wallet Companion möjliggör intygspresentationer via Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} upptäckt",

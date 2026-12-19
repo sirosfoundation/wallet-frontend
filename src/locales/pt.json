@@ -167,7 +167,6 @@
 		"passkeySignupPrfNotSupported": "Este navegador ou a chave de segurança não são suportados. Por favor, assegure-se que o seu navegador suporta a extensão WebAuthn PRF e que a sua chave de segurança, caso exista, suporta a extensão \"hmac-secret\". <docLink>Saiba mais aqui</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Saiba mais sobre navegadores suportados ou chaves de segurança.",
 		"passkeySignupPrfRetryFailed": "A criação da chave de acesso falhou após nova tentativa. Por favor, tente novamente.",
-		"privateDataConflict": "Outra sessão associada a esta conta interrompeu a tentativa de início de sessão. Por favor, tente novamente.",
 		"reachedLengthLimit": "Tamanho máximo excedido",
 		"signUp": "Registar",
 		"signUpSubmit": "Registar",
@@ -575,6 +574,7 @@
 		},
 		"unlockSensitive": "Desbloquear ações sensíveis",
 		"unlockSensitiveTitle": "Clique para desbloquear ações sensíveis",
+		"unlockingSensitive": "Siga as instruções para desbloquear...",
 		"walletCompanion": {
 			"description": "Registar esta carteira no Wallet Companion permite apresentações de credenciais através da Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} detetado",

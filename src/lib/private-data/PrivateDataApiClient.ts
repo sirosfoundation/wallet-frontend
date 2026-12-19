@@ -12,20 +12,28 @@ import {
 	PrivateDataNetworkError,
 	ServerPrivateDataSchema,
 } from './resources';
-import type { ServerPrivateData } from './types';
+import type { GetAuthToken, ServerPrivateData } from './types';
 
 export type PrivateDataApiClientOptions = {
 	httpClient: HttpClient;
-	getAuthToken: () => Promise<string>;
+	getAuthToken: GetAuthToken;
 };
 
 export class PrivateDataApiClient {
 	#httpClient: HttpClient;
-	#getAuthToken: () => Promise<string>;
+	#getAuthToken: GetAuthToken;
 
 	constructor({ httpClient, getAuthToken }: PrivateDataApiClientOptions) {
 		this.#httpClient = httpClient;
 		this.#getAuthToken = getAuthToken;
+	}
+
+	/**
+	 * Recovers an ended login session, interactively if needed. Requests never
+	 * do this themselves.
+	 */
+	public async recoverSession(): Promise<void> {
+		await this.#getAuthToken({ recoverSession: true });
 	}
 
 	public async getChainSteps(): Promise<Uint8Array[]> {
@@ -107,7 +115,7 @@ export class PrivateDataApiClient {
 		const fullUrl = joinUrl(BACKEND_URL, '/user/session/private-data/', path);
 		let token: string;
 		try {
-			token = await this.#getAuthToken();
+			token = await this.#getAuthToken({ recoverSession: false });
 		} catch (error) {
 			// Axios errors without a response never reached the server.
 			if (isAxiosError(error) && !error.response) {

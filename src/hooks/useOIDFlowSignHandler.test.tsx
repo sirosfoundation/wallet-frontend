@@ -1,9 +1,6 @@
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
-import SessionContext from '@/context/SessionContext';
-import StatusContext from '@/context/StatusContext';
 
 import {
 	useOIDFlowSignHandler,
@@ -44,6 +41,18 @@ vi.mock('./useWscdManagerClient', () => ({
 	useWscdManagerClient: () => wscdMock,
 }));
 
+const { privateDataMock } = vi.hoisted(() => ({
+	privateDataMock: { isOpen: true },
+}));
+
+vi.mock('./usePrivateData', () => ({
+	usePrivateData: () => privateDataMock,
+}));
+
+beforeEach(() => {
+	privateDataMock.isOpen = true;
+});
+
 vi.mock('@/context/SessionContext', async () => {
 	const { createContext } =
 		await vi.importActual<typeof import('react')>('react');
@@ -80,7 +89,6 @@ vi.mock('@/context/SessionContext', async () => {
 
 	return {
 		default: createContext({
-			keystore: {},
 			authTokens: { ensureBackendToken: async () => ({ raw: 'test-token' }) },
 			oidFlowClientAuthMaterialManager,
 		}),
@@ -368,18 +376,6 @@ const ldpVcdm2 = JSON.stringify({
 	},
 });
 
-function renderSignHandlerWithKeystore(keystore: unknown) {
-	const wrapper = ({ children }: { children: React.ReactNode }) => (
-		<StatusContext.Provider value={{ isOnline: true } as any}>
-			<SessionContext.Provider value={{ keystore } as any}>
-				{children}
-			</SessionContext.Provider>
-		</StatusContext.Provider>
-	);
-
-	return renderHook(() => useOIDFlowSignHandler(), { wrapper });
-}
-
 const baseParams = {
 	nonce: 'n-1',
 	audience: 'https://verifier.example',
@@ -396,7 +392,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('routes an enveloped VCDM 2.0 credential to signVcdm2Presentation', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		const response = await result.current.signPresentation({
 			...baseParams,
@@ -424,7 +420,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('parses a Data Integrity credential into an object before presenting it', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await result.current.signPresentation({
 			...baseParams,
@@ -446,7 +442,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('ignores disclosedClaims, which VCDM 2.0 cannot honour', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await result.current.signPresentation({
 			...baseParams,
@@ -466,7 +462,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('still routes SD-JWT credentials to the SD-JWT signer', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 		const sdJwt = `${enc({ alg: 'ES256', typ: 'dc+sd-jwt' })}.${enc({ vct: 'x' })}.sig~`;
 
 		await result.current.signPresentation({
@@ -481,7 +477,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('presents several credentials, keyed by their query ids', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		const response = await result.current.signPresentation({
 			...baseParams,
@@ -507,7 +503,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('rejects a credential format it cannot present', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.signPresentation({
@@ -524,7 +520,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('requires a nonce and an audience', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.signPresentation({
@@ -554,7 +550,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('requires at least one credential', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.signPresentation({
@@ -565,7 +561,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('reports a credential that is missing from the cache', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.signPresentation({
@@ -576,7 +572,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('reports a credential with no query id', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.signPresentation({
@@ -588,8 +584,9 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 		).rejects.toThrow(/Missing credentialQueryId for credential: c9/);
 	});
 
-	it('refuses to sign at all without a keystore', async () => {
-		const { result } = renderSignHandlerWithKeystore(undefined);
+	it('refuses to sign at all while private data is closed', async () => {
+		privateDataMock.isOpen = false;
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.handleSignRequest({
@@ -606,11 +603,11 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 					],
 				},
 			}),
-		).rejects.toThrow(/Keystore not available/);
+		).rejects.toThrow(/Private data not open/);
 	});
 
 	it('dispatches sign_presentation through handleSignRequest', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		const response = await result.current.handleSignRequest({
 			flowId: 'flow-1',
@@ -632,7 +629,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 presentation', () => {
 	});
 
 	it('rejects an unknown sign action', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await expect(
 			result.current.handleSignRequest({
@@ -666,7 +663,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 carried in an SD-JWT', () => {
 	});
 
 	it('presents it as a VCDM 2.0 presentation, not through the SD-JWT signer', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		const response = await result.current.signPresentation({
 			...baseParams,
@@ -685,7 +682,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 carried in an SD-JWT', () => {
 	});
 
 	it('hands over the raw SD-JWT unchanged, so it can be enveloped', async () => {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 
 		await result.current.signPresentation({
 			...baseParams,
@@ -708,7 +705,7 @@ describe('useOIDFlowSignHandler — VCDM 2.0 carried in an SD-JWT', () => {
 	it('still routes a dc+sd-jwt credential to the SD-JWT signer', async () => {
 		// The other side of the line: an IETF SD-JWT VC keeps its key-binding
 		// presentation, which is what its own spec defines.
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 		const sdJwtVc = `${enc({ alg: 'ES256', typ: 'dc+sd-jwt' })}.${enc({ vct: 'urn:eduid' })}.sig~`;
 
 		await result.current.signPresentation({
@@ -742,7 +739,7 @@ describe('useOIDFlowSignHandler - mdoc presentation', () => {
 		params: Record<string, unknown>,
 		disclosedClaims: unknown = [['org.iso.18013.5.1', 'family_name']],
 	) {
-		const { result } = renderSignHandlerWithKeystore({});
+		const { result } = renderSignHandler();
 		return result.current.signPresentation({
 			...baseParams,
 			...params,

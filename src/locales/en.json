@@ -167,7 +167,6 @@
 		"passkeySignupPrfNotSupported": "This browser or security key is not supported. Please make sure that your browser supports the WebAuthn PRF extension and your security key, if any, supports the \"hmac-secret\" extension. <docLink>Learn more here</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Learn more about supported browsers or security keys",
 		"passkeySignupPrfRetryFailed": "Passkey creation failed after retrying. Please try again.",
-		"privateDataConflict": "Another session for this account disrupted the login attempt. Please try again.",
 		"reachedLengthLimit": "Length limit exceeded",
 		"signUp": "Sign Up",
 		"signUpSubmit": "Sign Up",
@@ -575,6 +574,7 @@
 		},
 		"unlockSensitive": "Unlock sensitive actions",
 		"unlockSensitiveTitle": "Click to unlock sensitive actions",
+		"unlockingSensitive": "Follow the prompts to unlock...",
 		"walletCompanion": {
 			"description": "Registering this wallet with Wallet Companion enables credential presentations via the Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} detected",

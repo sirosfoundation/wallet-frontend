@@ -27,7 +27,7 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 }) => {
 	const { description } = message || {};
 	const { t } = useTranslation();
-	const { api, keystore } = useContext(SessionContext);
+	const { api } = useContext(SessionContext);
 	const [error, setError] = useState('');
 	const { effectiveTenantId } = useTenant();
 
@@ -37,7 +37,6 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 		async (knownUser: KnownUser) => {
 			// Pass the tenantId from URL path to ensure proper tenant-scoped login
 			const result = await api.loginWebauthn(
-				keystore,
 				async () => false,
 				[],
 				knownUser?.userId,
@@ -79,10 +78,6 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 						setError(t('oidcGate.errorExpired'));
 						break;
 
-					case 'x-private-data-etag':
-						setError(t('loginSignup.privateDataConflict'));
-						break;
-
 					case 'unsupportedVersion':
 						setError(t('loginSignup.unsupportedVersion'));
 						break;
@@ -93,7 +88,7 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 				}
 			}
 		},
-		[api, keystore, t, effectiveTenantId, onSuccess],
+		[api, t, effectiveTenantId, onSuccess],
 	);
 
 	const onLoginKnownUser = async (knownUser: KnownUser) => {

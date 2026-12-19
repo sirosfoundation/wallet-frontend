@@ -82,8 +82,8 @@ const Signup = () => {
 	const navigate = useNavigate();
 	const [name, setName] = useState('');
 	const { isOnline, updateOnlineStatus, blockUpdates } = useContext(StatusContext);
-	const { api, keystore } = useContext(SessionContext);
-	const { urlTenantId, buildPath } = useTenant();
+	const { api } = useContext(SessionContext);
+	const { urlTenantId, buildPath, tenantConfig } = useTenant();
 	const location = useLocation();
 	const { hasPolicyLinks } = usePolicyLinks();
 
@@ -110,13 +110,13 @@ const Signup = () => {
 	const onSignup = async (hints: string[]) => {
 		const result = await api.signupWebauthn(
 			name,
-			keystore,
 			retrySignupFrom ? () => Promise.resolve(true) : prf.promptForPrfRetry,
 			hints,
 			retrySignupFrom,
 			urlTenantId || 'default',
 			inviteCode,
 			gate.idToken || undefined,
+			tenantConfig?.display_name || tenantConfig?.name,
 		);
 		if (result.ok === false) {
 		switch (result.error) {

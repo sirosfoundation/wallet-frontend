@@ -16,7 +16,7 @@ import { getKnownUserByHandle } from '@/lib/known-users';
 const WebauthnLogin = ({
 	filteredUser,
 }) => {
-	const { api, keystore } = useContext(SessionContext);
+	const { api } = useContext(SessionContext);
 	const [error, setError] = useState('');
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -29,7 +29,7 @@ const WebauthnLogin = ({
 	const onLogin = useCallback(
 		async (knownUser) => {
 			// Pass the tenantId from URL path to ensure proper tenant-scoped login
-			const result = await api.loginWebauthn(keystore, async () => false, [], knownUser?.userId, effectiveTenantId);
+			const result = await api.loginWebauthn(async () => false, [], knownUser?.userId, effectiveTenantId);
 			if (result.ok === true) {
 				const params = new URLSearchParams(from);
 				params.append('authenticated', 'true');
@@ -69,10 +69,6 @@ const WebauthnLogin = ({
 						setError(t('oidcGate.errorExpired'));
 						break;
 
-					case 'x-private-data-etag':
-						setError(t('loginSignup.privateDataConflict'));
-						break;
-
 					case 'unsupportedVersion':
 						setError(t('loginSignup.unsupportedVersion'));
 						break;
@@ -83,7 +79,7 @@ const WebauthnLogin = ({
 				}
 			}
 		},
-		[api, keystore, navigate, t, from, effectiveTenantId],
+		[api, navigate, t, from, effectiveTenantId],
 	);
 
 	const onLoginKnownUser = async (knownUser) => {

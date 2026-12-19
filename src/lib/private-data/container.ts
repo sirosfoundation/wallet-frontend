@@ -15,39 +15,29 @@ import type {
 	ExportedWscdContainer,
 	WscdContainer,
 } from '@/lib/wscd-manager';
+import type { CredentialKeyPair } from '@/services/WalletStateSchemaCommon';
+import { createDidFromJwk } from '@/lib/utils/did';
 import {
-	createDidFromJwk,
-	openPrivateData,
-	parsePrivateData,
-	PLACEHOLDER_JWE,
-	serializePrivateData,
-	toSessionCopy,
-	type CredentialKeyPair,
-	type EncryptedContainer,
-	type OnDecrypt,
-	type OnEncrypt,
-	type OnEncryptForSession,
-} from '@/services/keystore';
-import {
+	EncryptedContainerSchema,
 	isCannotDecrypt,
 	PrivateDataError,
 	PrivateDataNetworkError,
 	type LocalData,
 } from './resources';
 import type {
-	DecryptedContainer,
 	DecryptedLocalData,
+	EncryptedContainer,
 	IssuedCredential,
+	OnDecrypt,
+	OnEncryptForSession,
 	OpenContainersOptions,
 	MergedLocalData,
-	PasskeyPrf,
 	Presentation,
 	PrivateDataAction,
-	TrustedPasskey,
 	UploadContainersOptions,
 	UploadedLocalData,
 } from './types';
-import { jsonParseTaggedBinary } from '../utils';
+import { jsonParseTaggedBinary, jsonStringifyTaggedBinary } from '../utils';
 
 // TODO: Remove with the move to Yrs, where the worker owns the document.
 
@@ -85,15 +75,11 @@ export async function uploadContainers(
  * Returns `null` on a conflict.
  */
 async function uploadOnce(
-	{ apiClient, encrypt }: UploadContainersOptions,
+	{ userId, apiClient, encrypt }: UploadContainersOptions,
 	local: LocalData,
 	events: CurrentSchema.WalletStateContainer,
 ): Promise<UploadedLocalData | null> {
-	const serverCopy = await encryptContainer(
-		parseContainer(local.container),
-		events,
-		encrypt,
-	);
+	const serverCopy = await encryptContainer(userId, events, encrypt);
 
 	const result = await apiClient.updatePrivateData(serverCopy, local.etag);
 	if (!result.ok) return null;
@@ -105,6 +91,7 @@ async function uploadOnce(
 }
 
 async function mergeServerCopy({
+	userId,
 	apiClient,
 	local,
 	decrypt,
@@ -113,6 +100,7 @@ async function mergeServerCopy({
 	const server = await apiClient.getPrivateData();
 
 	const merged = await openContainers({
+		userId,
 		serverCopy: server?.data ?? null,
 		local,
 		decrypt,
@@ -136,6 +124,7 @@ async function mergeServerCopy({
  * session, so that it can be stored on this device.
  */
 export async function openContainers({
+	userId,
 	serverCopy,
 	local,
 	decrypt,
@@ -157,11 +146,7 @@ export async function openContainers({
 	const events = await mergeContainers(containers);
 	const pendingUpload = needsUpload(events, server, local);
 
-	const container = await encryptContainer(
-		containers[0].container,
-		events,
-		encryptForSession,
-	);
+	const container = await encryptContainer(userId, events, encryptForSession);
 
 	return { events, container, pendingUpload, unsynced };
 }
@@ -179,7 +164,7 @@ async function decryptLocal(
 		...(local?.unsynced ?? []),
 	].filter((container) => container !== null);
 
-	const decrypted: DecryptedContainer[] = [];
+	const decrypted: CurrentSchema.WalletStateContainer[] = [];
 	const unsynced: Uint8Array[] = [];
 
 	for (const container of containers) {
@@ -197,20 +182,50 @@ async function decryptLocal(
 export async function decryptContainer(
 	bytes: Uint8Array,
 	decrypt: OnDecrypt,
-): Promise<DecryptedContainer> {
-	const container = await parsePrivateData(bytes);
-	const [events] = await openPrivateData(container, decrypt);
+): Promise<CurrentSchema.WalletStateContainer> {
+	const { ciphertext } = EncryptedContainerSchema.parse(
+		jsonParseTaggedBinary(new TextDecoder().decode(bytes)),
+	);
 
-	return { container, events };
+	const events = jsonParseTaggedBinary(
+		new TextDecoder().decode(await decrypt(ciphertext)),
+	);
+	CurrentSchema.assertSupportedContainer(events);
+
+	return migrateV4Container(events);
+}
+
+/**
+ * Relabels v3 base states as the current version, because the two are
+ * compatible.
+ */
+function migrateV4Container(
+	events: CurrentSchema.WalletStateContainer,
+): CurrentSchema.WalletStateContainer {
+	return {
+		...events,
+		S: {
+			...events.S,
+			schemaVersion:
+				// v1/v2 base states keep their version until folded,
+				// relabelling crashes on pending v1/v2 events.
+				events.S.schemaVersion === 3
+					? CurrentSchema.SCHEMA_VERSION
+					: events.S.schemaVersion,
+			credentials: events.S.credentials.map(
+				CurrentSchema.withoutEmptyMetadata,
+			),
+		},
+	};
 }
 
 export async function mergeContainers(
-	containers: DecryptedContainer[],
+	containers: CurrentSchema.WalletStateContainer[],
 ): Promise<CurrentSchema.WalletStateContainer> {
-	let merged = containers[0].events;
+	let merged = containers[0];
 
 	for (const container of containers.slice(1)) {
-		const result = await mergeEventHistories(merged, container.events);
+		const result = await mergeEventHistories(merged, container);
 		CurrentSchema.assertSupportedContainer(result);
 
 		merged = result;
@@ -220,76 +235,57 @@ export async function mergeContainers(
 }
 
 /**
- * Compares event counts, because a merge only ever adds events.
+ * Compares event IDs and the newest event, because a merge can both add
+ * events that sort before the server's newest one, and drop events, like an
+ * older settings change. A pending flag covers changes that keep the events,
+ * like a new set of passkeys.
  */
 function needsUpload(
 	events: CurrentSchema.WalletStateContainer,
-	server: DecryptedContainer | null,
+	server: CurrentSchema.WalletStateContainer | null,
 	local: LocalData | null,
 ): boolean {
-	if (server) return events.events.length > server.events.events.length;
 	if (local?.pendingUpload) return true;
+	if (!server) return false;
 
-	return false;
+	const serverEventIds = new Set(server.events.map((event) => event.eventId));
+	const hasNewEvents = events.events.some(
+		(event) => !serverEventIds.has(event.eventId),
+	);
+
+	return hasNewEvents || headOf(events) !== headOf(server);
 }
 
 /**
- * Lists the passkey in `prfKeys` and adds a placeholder `jwe`, because the
- * backend checks ownership through that shape until it uses the chain.
+ * `lastEventHash` is the hash before the events, so it stays the same
+ * through a merge. The newest event's parent hash covers the chain before it.
  */
-export async function encryptNewContainer(
-	events: CurrentSchema.WalletStateContainer,
-	passkey: PasskeyPrf,
-	encrypt: OnEncrypt,
-): Promise<Uint8Array> {
-	const base: EncryptedContainer = {
-		prfKeys: [{
-			credentialId: passkey.credentialId,
-			prfSalt: passkey.prfInput,
-		}],
-		jwe: PLACEHOLDER_JWE,
-		ciphertext: new Uint8Array(),
-	};
+function headOf(events: CurrentSchema.WalletStateContainer): string {
+	const newest = events.events.at(-1);
+	if (!newest) return events.lastEventHash;
 
-	return encryptContainer(base, events, encrypt);
+	return `${newest.eventId}:${newest.parentHash}`;
 }
 
 /**
- * Lists the trusted passkeys in `prfKeys`, because the backend checks
- * ownership through it, and encrypts again, so that a new passkey can open
- * the data.
+ * Labels the data with the user, because the backend refuses data that is
+ * labelled with another user.
  */
-export async function encryptForPasskeys(
-	bytes: Uint8Array,
-	events: CurrentSchema.WalletStateContainer,
-	passkeys: TrustedPasskey[],
-	encrypt: OnEncryptForSession,
-): Promise<Uint8Array> {
-	const base: EncryptedContainer = {
-		...parseContainer(bytes),
-		prfKeys: passkeys.map(({ credentialId, prfInput }) => ({
-			credentialId,
-			prfSalt: prfInput,
-		})),
-	};
-
-	return encryptContainer(base, events, encrypt);
-}
-
 export async function encryptContainer(
-	base: EncryptedContainer,
+	userId: string,
 	events: CurrentSchema.WalletStateContainer,
 	encrypt: OnEncryptForSession,
 ): Promise<Uint8Array> {
-	const container = await toSessionCopy(base, events, encrypt);
+	const plaintext = new TextEncoder().encode(
+		jsonStringifyTaggedBinary(events),
+	);
 
-	return serializePrivateData(container);
-}
+	const container: EncryptedContainer = {
+		userId,
+		ciphertext: await encrypt(plaintext),
+	};
 
-export function parseContainer(
-	bytes: Uint8Array,
-): EncryptedContainer {
-	return jsonParseTaggedBinary(new TextDecoder().decode(bytes));
+	return new TextEncoder().encode(jsonStringifyTaggedBinary(container));
 }
 
 /**

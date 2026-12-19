@@ -1,16 +1,33 @@
 import { WalletPrivateDataErrorCode } from "@sirosfoundation/wallet-private-data";
 import type { CurrentSchema } from '@/services/WalletStateSchema';
-import type {
-	EncryptedContainer,
-	OnDecrypt,
-	OnEncrypt,
-	OnEncryptForSession,
-} from '@/services/keystore';
 import type { LocalData } from './resources';
 import type { ExportedWscdContainer } from '@/lib/wscd-manager';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
+
+export type OnEncrypt = (plaintext: Uint8Array) => Promise<Uint8Array>;
+
+/**
+ * Encrypts for this session and the trusted passkeys only.
+ */
+export type OnEncryptForSession = (
+	plaintext: Uint8Array,
+) => Promise<Uint8Array>;
+
+export type OnDecrypt = (ciphertext: Uint8Array) => Promise<Uint8Array>;
+
+/**
+ * Returns a backend token. `recoverSession` decides whether an ended login
+ * session may be recovered interactively.
+ */
+export type GetAuthToken = (
+	options: GetAuthTokenOptions,
+) => Promise<string>;
+
+export type GetAuthTokenOptions = {
+	recoverSession: boolean,
+};
 
 /**
  * Messages sent to the TPC worker.
@@ -359,13 +376,19 @@ export type PrivateDataSession = {
 	state: CurrentSchema.WalletState,
 }
 
-export type DecryptedContainer = {
-	container: EncryptedContainer,
-	events: CurrentSchema.WalletStateContainer,
+/**
+ * The backend checks `userId` against the account, so that one user's data
+ * cannot be stored for another.
+ *
+ * @todo Remove with the move to Yrs.
+ */
+export type EncryptedContainer = {
+	userId: string,
+	ciphertext: Uint8Array,
 }
 
 export type DecryptedLocalData = {
-	decrypted: DecryptedContainer[],
+	decrypted: CurrentSchema.WalletStateContainer[],
 	unsynced: Uint8Array[],
 }
 
@@ -389,6 +412,7 @@ export type ServerPrivateData = {
 }
 
 export type OpenContainersOptions = {
+	userId: string,
 	serverCopy: Uint8Array | null,
 	local: LocalData | null,
 	decrypt: OnDecrypt,
@@ -403,6 +427,7 @@ export type MergedLocalData = {
 }
 
 export type UploadContainersOptions = {
+	userId: string,
 	apiClient: PrivateDataApiClient,
 	local: LocalData,
 	events: CurrentSchema.WalletStateContainer,
