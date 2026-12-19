@@ -93,6 +93,8 @@ export class PrivateDataManager {
 		credentialId: Uint8Array,
 		prfOutput: Uint8Array,
 	) {
+		const previousPermitHash = this.#sessionState?.permitHash;
+
 		await this.#worker.send({ action: 'reset' });
 
 		const chain = await this.#loadChain(userId, credentialId, prfOutput);
@@ -103,6 +105,8 @@ export class PrivateDataManager {
 			chain.headHash,
 			chain.trustedPasskeys,
 		);
+
+		if (previousPermitHash) await this.#deletePermit(previousPermitHash);
 	}
 
 	public async authorize(credentialId: Uint8Array, prfOutput: Uint8Array) {
@@ -231,12 +235,12 @@ export class PrivateDataManager {
 		const userId = this.#sessionState?.userId;
 		if (!userId) throw new WorkerError('no_session', 'No active session');
 
-		// The session would lose access in the middle of the change.
-		if (byteArrayEquals(credentialId, this.#sessionState.credentialId)) {
-			throw new WorkerError('active_passkey', 'Cannot remove own passkey');
-		}
-
 		try {
+			// The session would lose access in the middle of the change.
+			if (byteArrayEquals(credentialId, this.#sessionState.credentialId)) {
+				throw new WorkerError('active_passkey', 'Cannot remove own passkey');
+			}
+
 			const step = await this.#worker.send({
 				action: 'chain.next_step_remove',
 				credentialId,

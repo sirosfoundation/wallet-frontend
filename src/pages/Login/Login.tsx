@@ -33,7 +33,11 @@ const Login = () => {
 	const gate = useOIDCGate({ purpose: 'login', redirectUri: window.location.origin + buildPath('/oidc/cb') });
 	const prf = usePrfRetry();
 	const [inProgress, setInProgress] = useState(false);
-	const [error, setError] = useState<React.ReactNode>('');
+	const [error, setError] = useState<React.ReactNode>(
+		() => location.state?.error === 'accountCreatedLoginRequired'
+			? t('loginSignup.accountCreatedLoginRequired')
+			: '',
+	);
 
 	const readKnownUsers = useCallback(
 		() => filterUsersByTenantID(urlTenantId, allKnownUsers(window.localStorage))

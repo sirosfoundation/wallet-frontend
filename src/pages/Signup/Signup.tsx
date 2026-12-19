@@ -125,7 +125,10 @@ const Signup = () => {
 								break;
 
 							case 'accountCreatedLoginRequired':
-								setError(t('loginSignup.accountCreatedLoginRequired'));
+								setRetrySignupFrom(null);
+								navigate(buildPath('login') + location.search, {
+									state: { error: 'accountCreatedLoginRequired' },
+								});
 								break;
 
 							case 'passkeySignupFailedTryAgain':

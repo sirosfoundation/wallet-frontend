@@ -192,13 +192,23 @@ export class PrivateData {
 	// ===========================================================================
 
 	/**
-	 * Only reads what is stored about the account, because nothing is open
-	 * before login.
+	 * Fetches the chain when online, so that passkeys added on other devices
+	 * are included, and falls back to what is stored on this device.
 	 */
 	public async passkeysForPrompt(
 		userId: string,
 	): Promise<UnverifiedPasskey[]> {
-		return this.#manager.passkeysForPrompt(userId);
+		try {
+			return await this.#manager.passkeysForPrompt(userId);
+		} catch (error) {
+			if (!(error instanceof AuthError) || error.code !== 'session_expired') {
+				throw error;
+			}
+
+			await this.#apiClient.recoverSession();
+
+			return await this.#manager.passkeysForPrompt(userId);
+		}
 	}
 
 	/**
