@@ -17,29 +17,14 @@ const CHAINS_STORE = 'chains';
  * transaction.
  */
 export class PrivateDataLocalStore {
-	#db: IDBDatabase;
-
-	private constructor(db: IDBDatabase) {
-		this.#db = db;
-	}
+	#db: Promise<IDBDatabase>;
 
 	/**
-	 * Opens the database. The object stores are created on the first open,
-	 * because IndexedDB allows that only during a version upgrade.
+	 * Starts opening the database right away, so that the store can be
+	 * created without waiting; every read and write waits for it instead.
 	 */
-	public static async open(
-		indexedDb: IDBFactory,
-	): Promise<PrivateDataLocalStore> {
-		try {
-			const db = await PrivateDataLocalStore.#openDatabase(indexedDb);
-			return new PrivateDataLocalStore(db);
-		} catch (error) {
-			throw new PrivateDataStoreError(
-				'open_failed',
-				`Could not open ${DB_NAME}`,
-				{ cause: error },
-			);
-		}
+	constructor(indexedDb: IDBFactory) {
+		this.#db = this.#openDatabase(indexedDb);
 	}
 
 	public async readLocal(userId: string): Promise<LocalData | null> {
@@ -78,23 +63,39 @@ export class PrivateDataLocalStore {
 		});
 	}
 
-	static #openDatabase(indexedDb: IDBFactory): Promise<IDBDatabase> {
-		const request = indexedDb.open(DB_NAME, DB_VERSION);
+	public async close(): Promise<void> {
+		const db = await this.#db;
 
-		request.onupgradeneeded = () => {
-			request.result.createObjectStore(LOCAL_STORE);
-			request.result.createObjectStore(CHAINS_STORE);
-		};
+		db.close();
+	}
 
-		return PrivateDataLocalStore.#requestDone(request);
+	async #openDatabase(indexedDb: IDBFactory): Promise<IDBDatabase> {
+		try {
+			const request = indexedDb.open(DB_NAME, DB_VERSION);
+
+			request.onupgradeneeded = () => {
+				request.result.createObjectStore(LOCAL_STORE);
+				request.result.createObjectStore(CHAINS_STORE);
+			};
+
+			return await this.#requestDone(request);
+		} catch (error) {
+			throw new PrivateDataStoreError(
+				'open_failed',
+				`Could not open ${DB_NAME}`,
+				{ cause: error },
+			);
+		}
 	}
 
 	async #read(store: string, key: string): Promise<unknown> {
+		const db = await this.#db;
+
 		try {
-			const transaction = this.#db.transaction(store);
+			const transaction = db.transaction(store);
 			const request = transaction.objectStore(store).get(key);
 
-			return await PrivateDataLocalStore.#requestDone(request);
+			return await this.#requestDone(request);
 		} catch (error) {
 			throw new PrivateDataStoreError(
 				'read_failed',
@@ -104,7 +105,7 @@ export class PrivateDataLocalStore {
 		}
 	}
 
-	static #requestDone<T>(request: IDBRequest<T>): Promise<T> {
+	#requestDone<T>(request: IDBRequest<T>): Promise<T> {
 		return new Promise((resolve, reject) => {
 			request.onsuccess = () => resolve(request.result);
 			request.onerror = () => reject(request.error);
@@ -133,8 +134,10 @@ export class PrivateDataLocalStore {
 		stores: string[],
 		write: (transaction: IDBTransaction) => void,
 	): Promise<void> {
+		const db = await this.#db;
+
 		try {
-			const transaction = this.#db.transaction(stores, 'readwrite');
+			const transaction = db.transaction(stores, 'readwrite');
 			write(transaction);
 
 			await this.#transactionDone(transaction);

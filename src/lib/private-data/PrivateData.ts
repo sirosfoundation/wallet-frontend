@@ -11,16 +11,22 @@ import type {
 	PasskeyPrf,
 	PendingActivation,
 	RegistrationData,
+	ServerPrivateData,
 	Presentation,
 	PrivateDataAction,
 	PrivateDataOptions,
+	UnverifiedPasskey,
 	PrivateDataSession,
 	TrustedPasskey,
 } from './types';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
-import { PRIVATE_DATA_AAD, PrivateDataError } from './resources';
+import {
+	PRIVATE_DATA_AAD,
+	PrivateDataError,
+	PrivateDataNetworkError,
+} from './resources';
 import {
 	applyAction,
 	decryptContainer,
@@ -33,6 +39,7 @@ import {
 	uploadContainers,
 } from './container';
 import { notify } from '@/context/notifier';
+import { logger } from '@/logger';
 
 /**
  * Owns the user's wallet data for the current session. Callers change the
@@ -40,11 +47,6 @@ import { notify } from '@/context/notifier';
  * in one place and cannot be skipped.
  */
 export class PrivateData {
-	/**
-	 * Shared, because a new array per read makes React render forever.
-	 */
-	static readonly #EMPTY: readonly never[] = Object.freeze<never[]>([]);
-
 	#manager: PrivateDataManager;
 	#localStore: PrivateDataLocalStore;
 	#apiClient: PrivateDataApiClient;
@@ -67,29 +69,10 @@ export class PrivateData {
 	// Reads
 	// ===========================================================================
 
-	public get isOpen(): boolean {
-		return this.#session !== null;
+	public get state(): CurrentSchema.WalletState | null {
+		return this.#session?.state ?? null;
 	}
 
-	public get credentials(): readonly CurrentSchema.WalletStateCredential[] {
-		return this.#session?.state.credentials ?? PrivateData.#EMPTY;
-	}
-
-	public get presentations(): readonly CurrentSchema.WalletStatePresentation[] {
-		return this.#session?.state.presentations ?? PrivateData.#EMPTY;
-	}
-
-	public get settings(): CurrentSchema.WalletStateSettings | null {
-		return this.#session?.state.settings ?? null;
-	}
-
-	public get keypairs(): readonly CurrentSchema.WalletStateKeypair[] {
-		return this.#session?.state.keypairs ?? PrivateData.#EMPTY;
-	}
-
-	/**
-	 * For `useSyncExternalStore`.
-	 */
 	public subscribe(listener: () => void): () => void {
 		this.#listeners.add(listener);
 
@@ -190,7 +173,7 @@ export class PrivateData {
 	}
 
 	public exportToWscdContainer(): WscdContainer {
-		return exportToWscdContainer(this.keypairs);
+		return exportToWscdContainer(this.#session?.state.keypairs ?? []);
 	}
 
 	public async importFromWscdContainer(
@@ -202,6 +185,16 @@ export class PrivateData {
 	// ===========================================================================
 	// Session management
 	// ===========================================================================
+
+	/**
+	 * Only reads what is stored about the account, because nothing is open
+	 * before login.
+	 */
+	public async passkeysForPrompt(
+		userId: string,
+	): Promise<UnverifiedPasskey[]> {
+		return this.#manager.passkeysForPrompt(userId);
+	}
 
 	/**
 	 * Split from `activate`, because the user ID is assigned after the first
@@ -254,10 +247,16 @@ export class PrivateData {
 				this.#encryptForSession.bind(this),
 			);
 
+			// The registration does not return the etag, and without it the
+			// first upload would have to open the server copy first.
+			// @todo Not ideal: this fetches the whole copy just for its etag.
+			// Have register-finish return `X-Private-Data-ETag` instead.
+			const server = await this.#apiClient.getPrivateData();
+
 			await this.#localStore.writeLocal(userId, {
 				container,
 				pendingUpload: false,
-				etag: null,
+				etag: server?.etag ?? null,
 				unsynced: [],
 			});
 
@@ -271,7 +270,7 @@ export class PrivateData {
 	public async open(
 		userId: string,
 		passkey: PasskeyPrf,
-		serverCopy: Uint8Array | null,
+		serverCopy: ServerPrivateData | null,
 	): Promise<void> {
 		await this.#enqueue(async () => {
 			await this.#manager.unlock(
@@ -282,7 +281,7 @@ export class PrivateData {
 
 			const local = await this.#localStore.readLocal(userId);
 			const opened = await openContainers({
-				serverCopy,
+				serverCopy: serverCopy?.data ?? null,
 				local,
 				decrypt: this.#decrypt.bind(this),
 				encryptForSession: this.#encryptForSession.bind(this),
@@ -290,7 +289,9 @@ export class PrivateData {
 
 			await this.#localStore.writeLocal(userId, {
 				container: opened.container,
-				etag: local?.etag ?? null,
+				// The merge includes the server copy, so its etag is the one the
+				// next upload must match.
+				etag: serverCopy?.etag ?? local?.etag ?? null,
 				pendingUpload: opened.pendingUpload,
 				unsynced: opened.unsynced,
 			});
@@ -463,21 +464,41 @@ export class PrivateData {
 			const local = await this.#localStore.readLocal(session.userId);
 			if (!local?.pendingUpload) return;
 
-			const uploaded = await uploadContainers({
-				apiClient: this.#apiClient,
-				local,
-				events: session.events,
-				decrypt: this.#decrypt.bind(this),
-				encrypt: this.#encrypt.bind(this),
-				encryptForSession: this.#encryptForSession.bind(this),
-			});
+			try {
+				await this.#uploadPendingPermit();
 
-			await this.#localStore.writeLocal(session.userId, uploaded.local);
+				const uploaded = await uploadContainers({
+					apiClient: this.#apiClient,
+					local,
+					events: session.events,
+					decrypt: this.#decrypt.bind(this),
+					encrypt: this.#encrypt.bind(this),
+					encryptForSession: this.#encryptForSession.bind(this),
+				});
 
-			if (uploaded.events !== session.events) {
-				this.#setSession(session.userId, uploaded.events);
+				await this.#localStore.writeLocal(session.userId, uploaded.local);
+
+				if (uploaded.events !== session.events) {
+					this.#setSession(session.userId, uploaded.events);
+				}
+			} catch (error) {
+				// Nothing awaits the upload, so the error would be lost otherwise.
+				logger.error('Private data upload failed', error);
 			}
 		});
+	}
+
+	/**
+	 * Publishes the permit of a session started offline before the data, so
+	 * that other devices also encrypt for this session. While offline it
+	 * stays pending for the next upload.
+	 */
+	async #uploadPendingPermit(): Promise<void> {
+		try {
+			await this.#manager.uploadPendingPermit();
+		} catch (error) {
+			if (!(error instanceof PrivateDataNetworkError)) throw error;
+		}
 	}
 
 	#decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {

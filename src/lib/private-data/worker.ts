@@ -482,28 +482,19 @@ function errorCode(err: unknown): WorkerErrorCode {
  * checked again against the remembered head, so a tampered cache is refused
  * like a tampered server.
  */
-let openedStore: PrivateDataLocalStore | null = null;
+const localStore = new PrivateDataLocalStore(indexedDB);
 
 async function readSteps(userId: string): Promise<Uint8Array[]> {
-	const store = await openLocalStore();
-	const steps = await store.readChain(userId);
+	const steps = await localStore.readChain(userId);
 	if (!steps) throw new WorkerError('no_cached_chain', 'No cached chain');
 
 	return steps;
 }
 
 async function writeSteps(userId: string, chain: TrustedPasskeyChain) {
-	const store = await openLocalStore();
-	await store.writeChain(userId, chain.steps());
+	await localStore.writeChain(userId, chain.steps());
 }
 
 async function deleteSteps(userId: string) {
-	const store = await openLocalStore();
-	await store.forgetUser(userId);
-}
-
-async function openLocalStore(): Promise<PrivateDataLocalStore> {
-	openedStore ??= await PrivateDataLocalStore.open(indexedDB);
-
-	return openedStore;
+	await localStore.forgetUser(userId);
 }
