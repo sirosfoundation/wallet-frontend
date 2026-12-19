@@ -1,4 +1,7 @@
-import type { ExportedWscdContainer } from '@/lib/wscd-manager';
+import type {
+	ExportedWscdContainer,
+	WscdContainer,
+} from '@/lib/wscd-manager';
 import {
 	CurrentSchema,
 	foldState,
@@ -12,6 +15,7 @@ import type {
 	PrivateDataAction,
 	PrivateDataOptions,
 	PrivateDataSession,
+	TrustedPasskey,
 } from './types';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
@@ -21,9 +25,12 @@ import {
 	applyAction,
 	decryptContainer,
 	encryptContainer,
+	encryptForPasskeys,
 	encryptNewContainer,
+	exportToWscdContainer,
 	openContainers,
 	parseContainer,
+	uploadContainers,
 } from './container';
 import { notify } from '@/context/notifier';
 
@@ -123,20 +130,73 @@ export class PrivateData {
 
 	/**
 	 * Not an `#apply`: the events stay the same, only their recipients change.
+	 *
+	 * @param trustedPasskey must already be trusted, because only a trusted passkey
+	 * can sign the change to the chain.
 	 */
-	public addPasskey(passkey: PasskeyPrf): Promise<void> {
-		throw new Error('not implemented');
+	public async addPasskey(
+		passkey: PasskeyPrf,
+		trustedPasskey: PasskeyPrf,
+	): Promise<void> {
+		await this.#enqueue(async () => {
+			const session = this.#requireSession();
+
+			await this.#manager.authorize(
+				trustedPasskey.credentialId,
+				trustedPasskey.prfOutput,
+			);
+
+			const passkeys = await this.#manager.addPasskey(
+				passkey.credentialId,
+				passkey.prfInput,
+				passkey.prfOutput,
+			);
+
+			await this.#encryptForPasskeys(session, passkeys);
+		});
+
+		void this.#settled(this.#flushUpload());
 	}
 
 	/**
-	 * Re-encrypts, so that the removed passkey cannot read later versions.
+	 * `trustedPasskey` must already be trusted, because only a trusted passkey
+	 * can sign the change to the chain.
 	 */
-	public removePasskey(credentialId: Uint8Array): Promise<void> {
-		throw new Error('not implemented');
+	public async removePasskey(
+		credentialId: Uint8Array,
+		trustedPasskey: PasskeyPrf,
+	): Promise<void> {
+		await this.#enqueue(async () => {
+			const session = this.#requireSession();
+
+			await this.#manager.authorize(
+				trustedPasskey.credentialId,
+				trustedPasskey.prfOutput,
+			);
+
+			const passkeys = await this.#manager.removePasskey(credentialId);
+
+			// Removing this session's own passkey locks the manager.
+			if (!this.#manager.userId) {
+				this.#session = null;
+				this.#notifyListeners();
+				return;
+			}
+
+			await this.#encryptForPasskeys(session, passkeys);
+		});
+
+		void this.#settled(this.#flushUpload());
 	}
 
-	public importWalletKeys(container: ExportedWscdContainer): Promise<void> {
-		throw new Error('not implemented');
+	public exportToWscdContainer(): WscdContainer {
+		return exportToWscdContainer(this.keypairs);
+	}
+
+	public async importFromWscdContainer(
+		container: ExportedWscdContainer,
+	): Promise<void> {
+		await this.#apply({ type: 'import_from_wscd_container', container });
 	}
 
 	// ===========================================================================
@@ -339,6 +399,36 @@ export class PrivateData {
 		void this.#settled(this.#flushUpload());
 	}
 
+	/**
+	 * Re-encrypts the local data for the new set of passkeys, and marks it for
+	 * upload, so that the server copy follows.
+	 *
+	 * @todo Remove with the move to Yrs, where access extensions add passkeys
+	 * without encrypting everything again.
+	 */
+	async #encryptForPasskeys(
+		session: PrivateDataSession,
+		passkeys: TrustedPasskey[],
+	): Promise<void> {
+		const local = await this.#localStore.readLocal(session.userId);
+		if (!local) {
+			throw new PrivateDataError('no_local_data', 'No local data to update');
+		}
+
+		const container = await encryptForPasskeys(
+			local.container,
+			session.events,
+			passkeys,
+			this.#encryptForSession.bind(this),
+		);
+
+		await this.#localStore.writeLocal(session.userId, {
+			...local,
+			container,
+			pendingUpload: true,
+		});
+	}
+
 	#setSession(
 		userId: string,
 		events: CurrentSchema.WalletStateContainer,
@@ -359,6 +449,37 @@ export class PrivateData {
 		return this.#session;
 	}
 
+	/**
+	 * Runs in the queue, so that no save runs between reading and writing
+	 * the local data.
+	 *
+	 * @todo Replace with the outbox.
+	 */
+	async #flushUpload(): Promise<void> {
+		await this.#enqueue(async () => {
+			const session = this.#session;
+			if (!session) return;
+
+			const local = await this.#localStore.readLocal(session.userId);
+			if (!local?.pendingUpload) return;
+
+			const uploaded = await uploadContainers({
+				apiClient: this.#apiClient,
+				local,
+				events: session.events,
+				decrypt: this.#decrypt.bind(this),
+				encrypt: this.#encrypt.bind(this),
+				encryptForSession: this.#encryptForSession.bind(this),
+			});
+
+			await this.#localStore.writeLocal(session.userId, uploaded.local);
+
+			if (uploaded.events !== session.events) {
+				this.#setSession(session.userId, uploaded.events);
+			}
+		});
+	}
+
 	#decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {
 		return this.#manager.decrypt(ciphertext, PRIVATE_DATA_AAD);
 	}
@@ -373,13 +494,6 @@ export class PrivateData {
 	 */
 	#encryptForSession(plaintext: Uint8Array): Promise<Uint8Array> {
 		return this.#manager.encryptForSession(plaintext, PRIVATE_DATA_AAD);
-	}
-
-	/**
-	 * @todo Replace with the outbox.
-	 */
-	async #flushUpload(): Promise<void> {
-		throw new Error('not implemented');
 	}
 
 	/**

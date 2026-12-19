@@ -188,7 +188,7 @@ export class PrivateDataManager {
 		credentialId: Uint8Array,
 		prfInput: Uint8Array,
 		prfOutput: Uint8Array,
-	) {
+	): Promise<TrustedPasskey[]> {
 		const userId = this.#sessionState?.userId;
 		if (!userId) throw new WorkerError('no_session', 'No active session');
 
@@ -212,6 +212,8 @@ export class PrivateDataManager {
 				})),
 				headHash: info.headHash,
 			}));
+
+			return info.trustedPasskeys;
 		} finally {
 			await this.#worker.send({
 				action: 'chain.deauthorize',
@@ -220,7 +222,9 @@ export class PrivateDataManager {
 		}
 	}
 
-	public async removePasskey(credentialId: Uint8Array) {
+	public async removePasskey(
+		credentialId: Uint8Array,
+	): Promise<TrustedPasskey[]> {
 		const userId = this.#sessionState?.userId;
 		if (!userId) throw new WorkerError('no_session', 'No active session');
 
@@ -248,6 +252,8 @@ export class PrivateDataManager {
 				credentialId,
 				this.#sessionState.credentialId,
 			);
+
+			return info.trustedPasskeys;
 		} finally {
 			if (removedOwnPasskey) {
 				await this.lock();

@@ -62,6 +62,15 @@ export const LocalDataSchema = z.object({
 
 export const ChainStepsSchema = z.array(bytes);
 
+/**
+ * The backend sends the server copy as tagged binary JSON.
+ *
+ * @todo Remove with the move to bundles and snapshots.
+ */
+export const ServerPrivateDataSchema = z.object({
+	privateData: z.object({ $b64u: z.string() }),
+});
+
 export class WorkerError extends Error {
 	constructor(
 		public readonly code: WorkerErrorCode,

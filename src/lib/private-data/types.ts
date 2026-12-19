@@ -3,9 +3,11 @@ import type { CurrentSchema } from '@/services/WalletStateSchema';
 import type {
 	EncryptedContainer,
 	OnDecrypt,
+	OnEncrypt,
 	OnEncryptForSession,
 } from '@/services/keystore';
 import type { LocalData } from './resources';
+import type { ExportedWscdContainer } from '@/lib/wscd-manager';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
@@ -287,6 +289,10 @@ export type PrivateDataAction =
 	| {
 		type: 'change_settings',
 		settings: Partial<CurrentSchema.WalletStateSettings>,
+	}
+	| {
+		type: 'import_from_wscd_container',
+		container: ExportedWscdContainer,
 	};
 
 export type PrivateDataStoreErrorCode =
@@ -374,6 +380,14 @@ export type RegistrationData = {
 	initialData: Uint8Array,
 }
 
+/**
+ * @todo Remove with the move to bundles and snapshots.
+ */
+export type ServerPrivateData = {
+	data: Uint8Array,
+	etag: string | null,
+}
+
 export type OpenContainersOptions = {
 	serverCopy: Uint8Array | null,
 	local: LocalData | null,
@@ -386,4 +400,18 @@ export type MergedLocalData = {
 	container: Uint8Array,
 	pendingUpload: boolean,
 	unsynced: Uint8Array[],
+}
+
+export type UploadContainersOptions = {
+	apiClient: PrivateDataApiClient,
+	local: LocalData,
+	events: CurrentSchema.WalletStateContainer,
+	decrypt: OnDecrypt,
+	encrypt: OnEncrypt,
+	encryptForSession: OnEncryptForSession,
+}
+
+export type UploadedLocalData = {
+	local: LocalData,
+	events: CurrentSchema.WalletStateContainer,
 }
