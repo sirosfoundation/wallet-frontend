@@ -11,9 +11,7 @@ import { OHTTP_KEY_CONFIG } from '@/config';
 import { logger } from '../logger';
 import useErrorDialog from '@/hooks/useErrorDialog';
 import { useOIDFlowClientAuthStore } from '@/hooks/useOIDFlowClientAuthStore';
-import { useAuthServerClient } from '@/hooks/useAuthServerClient';
-import { getTenantFromUrlPath } from '@/lib/tenant';
-import { AuthTokens } from '@/lib/auth';
+import { useAuthTokens } from '@/hooks/useAuthTokens';
 import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
 import { PrivateDataManager, PrivateDataApiClient, PRIVATE_DATA_AAD, isPermitExpired } from '@/lib/private-data';
 import { useHttpClient } from '@/hooks/useHttpClient';
@@ -23,17 +21,8 @@ import { fromBase64Url } from '@/lib/utils';
 
 export const SessionContextProvider = ({ children }: React.PropsWithChildren) => {
 	const { isOnline } = useContext(StatusContext);
-	const authServerClient = useAuthServerClient();
 	const httpClient = useHttpClient();
-	const tenantId = getTenantFromUrlPath();
-	const authTokens = useMemo(
-		() => AuthTokens.fromStorage({
-			authServerClient,
-			tenantId,
-			storage: window.sessionStorage,
-		}),
-		[authServerClient, tenantId],
-	);
+	const authTokens = useAuthTokens();
 	const backendRequest = useTokenRequest(authTokens, 'backend');
 	const backendRequestRef = useRef(backendRequest);
 	backendRequestRef.current = backendRequest;

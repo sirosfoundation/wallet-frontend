@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred } from '@/lib/utils/createDeferred';
 import SessionContext from './SessionContext';
 import { SessionContextProvider } from './SessionContextProvider';
+import { AuthTokensContext } from './AuthTokensContext';
+import type { AuthTokens } from '@/lib/auth';
 import { KeystoreEvent } from '@/services/LocalStorageKeystore';
 import keystoreEvents from '@/services/keystoreEvents';
 
@@ -30,9 +32,7 @@ vi.mock('../services/LocalStorageKeystore', () => ({
 	useLocalStorageKeystore: () => mocks.keystore,
 	KeystoreEvent: { CloseSessionTabLocal: 'keystore.closeSessionTabLocal' },
 }));
-vi.mock('@/lib/auth', () => ({
-	AuthTokens: { fromStorage: () => mocks.authTokens },
-}));
+vi.mock('@/lib/auth', () => ({}));
 vi.mock('@/hooks/useStorage', () => ({
 	useLocalStorage: () => [null],
 	useSessionStorage: () => [null],
@@ -64,7 +64,9 @@ describe('SessionContextProvider logout', () => {
 	afterEach(cleanup);
 
 	const wrapper = ({ children }: React.PropsWithChildren) => (
-		<SessionContextProvider>{children}</SessionContextProvider>
+		<AuthTokensContext.Provider value={mocks.authTokens as unknown as AuthTokens}>
+			<SessionContextProvider>{children}</SessionContextProvider>
+		</AuthTokensContext.Provider>
 	);
 
 	it.each(['before', 'during', 'after', 'without'] as const)(
