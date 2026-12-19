@@ -1,5 +1,11 @@
 import { WalletPrivateDataErrorCode } from "@sirosfoundation/wallet-private-data";
 import type { CurrentSchema } from '@/services/WalletStateSchema';
+import type {
+	EncryptedContainer,
+	OnDecrypt,
+	OnEncryptForSession,
+} from '@/services/keystore';
+import type { LocalData } from './resources';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
@@ -269,7 +275,9 @@ export type SerializedWorkerError = {
 }
 
 export type PrivateDataErrorCode =
-	| 'not_open';
+	| 'not_open'
+	| 'not_prepared'
+	| 'cannot_decrypt';
 
 export type PrivateDataStoreErrorCode =
 	| 'open_failed'
@@ -333,4 +341,39 @@ export type PrivateDataSession = {
 	 * the history on every call.
 	 */
 	state: CurrentSchema.WalletState,
+}
+
+export type DecryptedContainer = {
+	container: EncryptedContainer,
+	events: CurrentSchema.WalletStateContainer,
+}
+
+export type DecryptedLocalData = {
+	decrypted: DecryptedContainer[],
+	unsynced: Uint8Array[],
+}
+
+export type PendingActivation = {
+	activate: ActivateCreated,
+	events: CurrentSchema.WalletStateContainer,
+	initialData: Uint8Array,
+}
+
+export type RegistrationData = {
+	firstStep: Uint8Array,
+	initialData: Uint8Array,
+}
+
+export type OpenContainersOptions = {
+	serverCopy: Uint8Array | null,
+	local: LocalData | null,
+	decrypt: OnDecrypt,
+	encryptForSession: OnEncryptForSession,
+}
+
+export type MergedLocalData = {
+	events: CurrentSchema.WalletStateContainer,
+	container: Uint8Array,
+	pendingUpload: boolean,
+	unsynced: Uint8Array[],
 }

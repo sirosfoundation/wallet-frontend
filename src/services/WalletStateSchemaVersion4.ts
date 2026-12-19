@@ -62,7 +62,7 @@ const V1_TO_V3_EVENT_TYPES = new Set<string>(
 
 export function assertSupportedContainer(
 	container: WalletSchemaCommon.WalletStateContainerGeneric,
-): void {
+): asserts container is WalletStateContainer {
 	const stateVersion = container.S && 'schemaVersion' in container.S
 		? container.S.schemaVersion
 		: 1;

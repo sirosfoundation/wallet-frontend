@@ -38,8 +38,14 @@ export const SessionStateSchema = z.object({
  * so that the user can log in while offline.
  */
 export type LocalData = z.infer<typeof LocalDataSchema>;
+
+/**
+ * Not `z.instanceof`, because it narrows to `Uint8Array<ArrayBuffer>`.
+ */
+const bytes = z.custom<Uint8Array>((value) => value instanceof Uint8Array);
+
 export const LocalDataSchema = z.object({
-	container: z.instanceof(Uint8Array),
+	container: bytes,
 	etag: z.string().nullable(),
 	/**
 	 * True when `container` holds changes that are not yet on the server. It
@@ -51,10 +57,10 @@ export const LocalDataSchema = z.object({
 	 * Offline changes that could not be decrypted at the last login. They are
 	 * kept, so that a later login can still merge them.
 	 */
-	unsynced: z.array(z.instanceof(Uint8Array)),
+	unsynced: z.array(bytes),
 });
 
-export const ChainStepsSchema = z.array(z.instanceof(Uint8Array));
+export const ChainStepsSchema = z.array(bytes);
 
 export class WorkerError extends Error {
 	constructor(

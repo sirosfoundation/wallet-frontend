@@ -50,7 +50,7 @@ export type EncryptedContainer = {
 }
 
 // Placeholder JWE for now. WILL BE removed once backend doesn't require JWE.
-const PLACEHOLDER_JWE = "place.holder.jwe.until.removed";
+export const PLACEHOLDER_JWE = "place.holder.jwe.until.removed";
 
 export type WebauthnPrfSaltInfo = {
 	credentialId: Uint8Array,
@@ -100,7 +100,7 @@ export type WrappedPrivateKey = {
 
 export type PrivateData = WalletStateContainer;
 
-export async function parsePrivateData(privateData: BufferSource): Promise<EncryptedContainer> {
+export async function parsePrivateData(privateData: Uint8Array): Promise<EncryptedContainer> {
 	return jsonParseTaggedBinary(new TextDecoder().decode(privateData));
 }
 

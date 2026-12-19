@@ -43,6 +43,10 @@ export class PrivateDataManager {
 		});
 	}
 
+	public get userId() {
+		return this.#sessionState?.userId;
+	}
+
 	/**
 	 * Ping the worker to check if it's alive.
 	 */
