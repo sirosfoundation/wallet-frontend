@@ -1,11 +1,15 @@
 import type { ExportedWscdContainer } from '@/lib/wscd-manager';
-import { CurrentSchema, foldState } from '@/services/WalletStateSchema';
+import {
+	CurrentSchema,
+	foldState,
+} from '@/services/WalletStateSchema';
 import type {
 	IssuedCredential,
 	PasskeyPrf,
 	PendingActivation,
 	RegistrationData,
 	Presentation,
+	PrivateDataAction,
 	PrivateDataOptions,
 	PrivateDataSession,
 } from './types';
@@ -14,6 +18,7 @@ import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
 import type { PrivateDataApiClient } from './PrivateDataApiClient';
 import { PRIVATE_DATA_AAD, PrivateDataError } from './resources';
 import {
+	applyAction,
 	decryptContainer,
 	encryptContainer,
 	encryptNewContainer,
@@ -90,25 +95,31 @@ export class PrivateData {
 	// Actions
 	// ===========================================================================
 
-	public storeIssuedCredentials(
+	public async storeIssuedCredentials(
 		credentials: IssuedCredential[],
 	): Promise<void> {
-		throw new Error('not implemented');
+		await this.#apply({ type: 'store_credentials', credentials });
 	}
 
-	public deleteCredential(batchId: number): Promise<void> {
-		throw new Error('not implemented');
+	public async deleteCredential(batchId: number): Promise<void> {
+		await this.#apply({ type: 'delete_credential', batchId });
 	}
 
-	public recordPresentation(presentations: Presentation[]): Promise<void> {
-		throw new Error('not implemented');
+	public async recordPresentation(
+		presentations: Presentation[],
+	): Promise<void> {
+		await this.#apply({ type: 'record_presentation', presentations });
 	}
 
-	public changeSettings(
+	public async changeSettings(
 		settings: Partial<CurrentSchema.WalletStateSettings>,
 	): Promise<void> {
-		throw new Error('not implemented');
+		await this.#apply({ type: 'change_settings', settings });
 	}
+
+	// ===========================================================================
+	// Management
+	// ===========================================================================
 
 	/**
 	 * Not an `#apply`: the events stay the same, only their recipients change.
@@ -280,8 +291,8 @@ export class PrivateData {
 	/**
 	 * The upload is not awaited, so that offline does not fail the action.
 	 */
-	async #apply(events: CurrentSchema.WalletSessionEvent[]): Promise<void> {
-		await this.#enqueue(() => this.#save(events));
+	async #apply(action: PrivateDataAction): Promise<void> {
+		await this.#enqueue(() => this.#save(action));
 	}
 
 	/**
@@ -295,16 +306,37 @@ export class PrivateData {
 		return result;
 	}
 
-	async #save(events: CurrentSchema.WalletSessionEvent[]): Promise<void> {
+	/**
+	 * Replaces `#session` only after the write, so that memory never shows
+	 * data that was not saved.
+	 *
+	 * @todo Replace with the move to Yrs, where the worker saves changes.
+	 */
+	async #save(action: PrivateDataAction): Promise<void> {
 		const session = this.#requireSession();
 
-		// 1. Add the events and fold the new state.
-		// 2. Encrypt through the manager.
-		// 3. writeLocal with pendingUpload: true.
-		// 4. Replace `#session` only now, so that memory matches what is saved.
-		// 5. Notify the listeners.
-		// 6. Start `#flushUpload` without awaiting it.
-		throw new Error('not implemented');
+		const local = await this.#localStore.readLocal(session.userId);
+		if (!local) {
+			throw new PrivateDataError('no_local_data', 'No local data to update');
+		}
+
+		const events = await applyAction(session.events, session.state, action);
+
+		const container = await encryptContainer(
+			parseContainer(local.container),
+			events,
+			this.#encryptForSession.bind(this),
+		);
+
+		await this.#localStore.writeLocal(session.userId, {
+			...local,
+			container,
+			pendingUpload: true,
+		});
+
+		this.#setSession(session.userId, events);
+
+		void this.#settled(this.#flushUpload());
 	}
 
 	#setSession(

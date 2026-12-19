@@ -277,7 +277,17 @@ export type SerializedWorkerError = {
 export type PrivateDataErrorCode =
 	| 'not_open'
 	| 'not_prepared'
+	| 'no_local_data'
 	| 'cannot_decrypt';
+
+export type PrivateDataAction =
+	| { type: 'store_credentials', credentials: IssuedCredential[] }
+	| { type: 'delete_credential', batchId: number }
+	| { type: 'record_presentation', presentations: Presentation[] }
+	| {
+		type: 'change_settings',
+		settings: Partial<CurrentSchema.WalletStateSettings>,
+	};
 
 export type PrivateDataStoreErrorCode =
 	| 'open_failed'

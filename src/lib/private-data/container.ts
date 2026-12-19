@@ -1,7 +1,15 @@
 import {
+	addAlterSettingsEvent,
+	addDeleteCredentialEvent,
+	addDeleteKeypairEvent,
+	addDeletePresentationEvent,
+	addNewCredentialEvent,
+	addNewPresentationEvent,
+	foldOldEventsIntoBaseState,
 	mergeEventHistories,
 	CurrentSchema,
 } from '@/services/WalletStateSchema';
+import { PRESERVE_PRESENTATION_HISTORY } from '@/config';
 import {
 	openPrivateData,
 	parsePrivateData,
@@ -17,9 +25,12 @@ import { isCannotDecrypt, PrivateDataError, type LocalData } from './resources';
 import type {
 	DecryptedContainer,
 	DecryptedLocalData,
+	IssuedCredential,
 	OpenContainersOptions,
 	MergedLocalData,
 	PasskeyPrf,
+	Presentation,
+	PrivateDataAction,
 } from './types';
 import { jsonParseTaggedBinary } from '../utils';
 
@@ -163,4 +174,117 @@ export function parseContainer(
 	bytes: Uint8Array,
 ): EncryptedContainer {
 	return jsonParseTaggedBinary(new TextDecoder().decode(bytes));
+}
+
+/**
+ * Folds old events into the base state first, so that the history does not
+ * keep growing.
+ */
+export async function applyAction(
+	events: CurrentSchema.WalletStateContainer,
+	state: CurrentSchema.WalletState,
+	action: PrivateDataAction,
+): Promise<CurrentSchema.WalletStateContainer> {
+	const folded = await foldOldEventsIntoBaseState(events);
+
+	switch (action.type) {
+		case 'store_credentials':
+			return storeCredentials(folded, action.credentials);
+		case 'delete_credential':
+			return deleteCredential(folded, state, action.batchId);
+		case 'record_presentation':
+			return recordPresentation(folded, action.presentations);
+		case 'change_settings':
+			return addAlterSettingsEvent(folded, {
+				...state.settings,
+				...action.settings,
+			});
+	}
+}
+
+async function storeCredentials(
+	events: CurrentSchema.WalletStateContainer,
+	credentials: IssuedCredential[],
+): Promise<CurrentSchema.WalletStateContainer> {
+	let result = events;
+
+	for (const credential of credentials) {
+		result = await addNewCredentialEvent(
+			result,
+			credential.data,
+			credential.format,
+			credential.kid,
+			credential.batchId,
+			credential.credentialIssuerIdentifier,
+			credential.credentialConfigurationId,
+			credential.instanceId,
+			credential.credentialId,
+		);
+	}
+
+	return result;
+}
+
+/**
+ * Also deletes the credentials' keypairs, and their presentations unless the
+ * deployment keeps presentation history.
+ */
+async function deleteCredential(
+	events: CurrentSchema.WalletStateContainer,
+	state: CurrentSchema.WalletState,
+	batchId: number,
+): Promise<CurrentSchema.WalletStateContainer> {
+	const credentials = state.credentials.filter(
+		(credential) => credential.batchId === batchId,
+	);
+	const credentialIds = new Set(
+		credentials.map((credential) => credential.credentialId),
+	);
+
+	let result = events;
+
+	for (const credential of credentials) {
+		result = await addDeleteCredentialEvent(result, credential.credentialId);
+
+		if (credential.kid) {
+			result = await addDeleteKeypairEvent(result, credential.kid);
+		}
+	}
+
+	if (PRESERVE_PRESENTATION_HISTORY) return result;
+
+	const presentations = state.presentations.filter((presentation) =>
+		presentation.usedCredentialIds.some((id) => credentialIds.has(id)),
+	);
+
+	for (const presentation of presentations) {
+		result = await addDeletePresentationEvent(
+			result,
+			presentation.presentationId,
+		);
+	}
+
+	return result;
+}
+
+async function recordPresentation(
+	events: CurrentSchema.WalletStateContainer,
+	presentations: Presentation[],
+): Promise<CurrentSchema.WalletStateContainer> {
+	const timestampSeconds = Math.floor(Date.now() / 1000);
+
+	let result = events;
+
+	for (const presentation of presentations) {
+		result = await addNewPresentationEvent(
+			result,
+			presentation.transactionId,
+			presentation.data,
+			presentation.usedCredentialIds,
+			timestampSeconds,
+			presentation.audience,
+		);
+	}
+
+	return result;
 }
