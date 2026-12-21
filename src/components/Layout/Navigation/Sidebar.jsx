@@ -11,7 +11,7 @@ import TenantSelector from '@/components/TenantSelector';
 import ConnectionStatusIcon from './ConnectionStatusIcon';
 import CredentialsContext from '@/context/CredentialsContext';
 import CounterBadge from '@/components/Shared/CounterBadge';
-import { Bell, Building2Icon, CircleArrowRightIcon, History, LogOut, PlusCircle, Settings, ShieldHalf, UserCircle, Wallet, Users } from 'lucide-react';
+import { Bell, Building2Icon, CircleArrowRightIcon, History, LogOut, PlusCircle, Settings, ShieldHalf, UserCircle, Wallet, Users, Info, CircleHelp } from 'lucide-react';
 
 const NavItem = ({ icon: Icon, id, label, handleNavigate, location, path, alias, counter, notificationIcon, className = '' }) => {
 	const isActive = location.pathname === path || location.pathname === alias;
@@ -51,6 +51,7 @@ const Sidebar = ({ isOpen, toggle }) => {
 	const navigate = useNavigate();
 	const { t } = useTranslation();
 	const screenType = useScreenType();
+	const isNative = Boolean(window.nativeWrapper);
 
 	const handleLogout = async () => {
 		await logout();
@@ -69,23 +70,18 @@ const Sidebar = ({ isOpen, toggle }) => {
 
 	return (
 		<div
-			className={`${isOpen && screenType !== 'desktop'
-				? 'w-full flex flex-col justify-between fixed h-dvh z-30 bg-primary-dark dark:bg-primary-dark-hover  p-4 pb-24 md:pb-0 overflow-y-auto'
-				: 'hidden w-64 md:flex md:flex-col justify-between sticky top-0 bg-primary-dark dark:bg-primary-dark-hover  h-dvh py-8 px-8 overflow-y-auto border-r border-r-lm-gray-400 dark:border-r-dm-gray-600'
-				}`}
+			className={
+				screenType !== 'desktop'
+					? (isOpen
+						? 'w-full flex flex-col justify-between grow px-4 pb-24 bg-lm-gray-50 dark:bg-dm-gray-900 text-lm-gray-900 dark:text-white'
+						: 'hidden')
+					: (isOpen && screenType !== 'desktop'
+						? 'w-full flex flex-col justify-between fixed h-dvh z-30 bg-primary-dark dark:bg-primary-dark-hover p-4 pb-24 md:pb-0 overflow-y-auto'
+						: 'hidden w-64 md:flex md:flex-col justify-between sticky top-0 bg-primary-dark dark:bg-primary-dark-hover  h-dvh py-8 px-8 overflow-y-auto border-r border-r-lm-gray-400 dark:border-r-dm-gray-600')
+			}
 		>
 			{/* Header and Nav */}
 			<div style={{ display: 'flex', flexDirection: 'column' }} className="flex flex-col space-between">
-				<div className="md:hidden flex items-center justify-between mb-4">
-					<div className='flex items-center'>
-						<Logo aClassName='mr-2' imgClassName='w-10 h-auto' />
-						<a href={buildPath()}
-							className=" text-xl font-bold cursor-pointer"
-						>
-							{t('common.walletName')}
-						</a>
-					</div>
-				</div>
 				<div>
 					<div className="hidden md:flex md:gap-4 justify-between items-center mb-4">
 						<Logo aClassName='w-4/12' imgClassName='object-contain' />
@@ -100,25 +96,37 @@ const Sidebar = ({ isOpen, toggle }) => {
 
 					{/* User */}
 					<ul>
-						<div className='flex items-center space-x-2 mb-2 p-2 rounded-r-xl'>
-							<div className='pr-2 border-r border-r-lm-gray-400 dark:border-r-dm-gray-600'>
-								<ConnectionStatusIcon size='small' />
-							</div>
-							{ obliviousKeyConfig !== null && (
-								<ShieldHalf size={28} className="shrink-0 pr-2 border-r border-lm-gray-400 dark:border-dm-gray-600" title={t('sidebar.obliviousEnabled')}/>
-							)}
+						<div className="hidden md:block">
+							<div className='flex items-center space-x-2 mb-2 p-2 rounded-r-xl'>
+								<div className='pr-2 border-r border-r-lm-gray-400 dark:border-r-dm-gray-600'>
+									<ConnectionStatusIcon size='small' />
+								</div>
+								{ obliviousKeyConfig !== null && (
+									<ShieldHalf size={28} className="shrink-0 pr-2 border-r border-lm-gray-400 dark:border-dm-gray-600" title={t('sidebar.obliviousEnabled')}/>
+								)}
 
-							<UserCircle className="shrink-0" size={20} title={displayName || username} />
-							<span
-								className="text-overflow-ellipsis text-sm overflow-hidden whitespace-nowrap"
-								title={displayName || username}
-							>
-								{displayName || username}
-							</span>
+								<UserCircle className="shrink-0" size={20} title={displayName || username} />
+								<span
+									className="text-overflow-ellipsis text-sm overflow-hidden whitespace-nowrap"
+									title={displayName || username}
+								>
+									{displayName || username}
+								</span>
+							</div>
+							<hr className="my-2 border-t border-lm-gray-400 dark:border-dm-gray-600" />
 						</div>
-						<hr className="my-2 border-t border-lm-gray-400 dark:border-dm-gray-600" />
 
 						{/* Nav Menu */}
+						<NavItem
+							id="manage-credentials"
+							path={buildPath('credentials')}
+							location={location}
+							handleNavigate={handleNavigate}
+							icon={Wallet}
+							label="Manage Credentials"
+							className="md:hidden"
+						/>
+
 						<NavItem
 							id="home"
 							path={buildPath()}
@@ -150,13 +158,25 @@ const Sidebar = ({ isOpen, toggle }) => {
 							className="step-5 hidden md:flex"
 						/>
 
+						{isNative && (
+							<NavItem
+								id="share-in-person"
+								path={buildPath('share/in-person')}
+								location={location}
+								handleNavigate={handleNavigate}
+								icon={Users}
+								label={t("common.navItemShareInPerson")}
+							/>
+						)}
+
 						<NavItem
-							id="share-in-person"
-							path={buildPath('share/in-person')}
+							id="add-native"
+							path={buildPath('add')}
 							location={location}
 							handleNavigate={handleNavigate}
 							icon={Users}
-							label={t("common.navItemShareInPerson")}
+							label={t("common.navItemAddCredentials")}
+							className="md:hidden"
 						/>
 
 						<NavItem
@@ -182,6 +202,24 @@ const Sidebar = ({ isOpen, toggle }) => {
 								)
 							}
 							className="step-7"
+						/>
+
+						<NavItem
+							id="about"
+							location={location}
+							handleNavigate={() => {}}
+							icon={Info}
+							label="About"
+							className="md:hidden"
+						/>
+
+						<NavItem
+							id="faq"
+							location={location}
+							handleNavigate={() => {}}
+							icon={CircleHelp}
+							label="FAQ"
+							className="md:hidden"
 						/>
 
 						<hr className="my-2 border-t border-lm-gray-400 dark:border-dm-gray-600" />

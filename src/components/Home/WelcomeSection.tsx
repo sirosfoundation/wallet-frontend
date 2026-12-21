@@ -60,8 +60,8 @@ const WelcomeSection = () => {
 				<div className="grid grid-cols-2 gap-8">
 					<ActionTile
 						icon={Wallet}
-						label="Manage Credentials"
-						onClick={() => void navigate(buildPath('manage-credentials'))}
+						label="Credentials"
+						onClick={() => void navigate(buildPath('credentials'))}
 					/>
 					<ActionTile
 						icon={Users}
