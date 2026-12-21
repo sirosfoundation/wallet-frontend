@@ -114,6 +114,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "To receive real-time updates of <strong>Credentials, allow notifications permission and reload this page</strong>.",
+		"messageCredentialChanged_one": "A credential was updated. Take a look at what changed.",
+		"messageCredentialChanged_other": "{{count}} credentials were updated. Take a look at what changed.",
+		"messageCredentialChangedView": "View",
+		"messageRefreshNeeded_one": "A credential couldn't be renewed automatically and needs your attention.",
+		"messageRefreshNeeded_other": "{{count}} credentials couldn't be renewed automatically and need your attention.",
+		"messageRefreshNeededView": "View",
 		"messageOffline": "You are currently <strong>offline. Some features may not be available.</strong>",
 		"messageResetPermission": "Something <strong>not working properly with the notifications</strong>, please <reloadButton>reload this page</reloadButton>."
 	},

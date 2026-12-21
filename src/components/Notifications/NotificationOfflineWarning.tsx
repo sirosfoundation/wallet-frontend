@@ -3,56 +3,28 @@ import React, { useContext } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 
 import StatusContext from '@/context/StatusContext';
-import SessionContext from '@/context/SessionContext';
-import { useSessionStorage } from '@/hooks/useStorage';
-import { TriangleAlert, X } from 'lucide-react';
+import NotificationBanner from './NotificationBanner';
 
-function NotificationOfflineWarning(): React.ReactElement | null {
+function NotificationOfflineWarning({ onClose }: {
+	onClose?: () => void;
+}): React.ReactElement | null {
 	useTranslation(); // This ensures reactivity to language changes
 
 	const { isOnline } = useContext(StatusContext);
-	const { api } = useContext(SessionContext);
-	const [isMessageOfflineVisible, setIsMessageOfflineVisible,] = api.useClearOnClearSession(useSessionStorage('isMessageOfflineVisible', false));
 
-	const handleCloseMessageOffline = () => {
-		setIsMessageOfflineVisible(true);
-	};
-
-	const show = isOnline === false && isMessageOfflineVisible === false;
-	// if (!show) return null;
+	if (isOnline !== false) return null;
 
 	return (
-		show
-			? (
-				<div className="px-6 sm:px-12 w-full">
-					<div className="bg-lm-orange-bg dark:bg-dm-orange-bg text-lm-gray-900 shadow-sm p-4 rounded-lg mb-4 flex items-center">
-						<div className="mr-4 ">
-							<TriangleAlert size={24} />
-						</div>
-
-						{isOnline === false && isMessageOfflineVisible === false && (
-							<>
-								<div className="grow">
-									<p className='text-sm'>
-										<Trans
-											i18nKey="layout.messageOffline"
-											components={{ strong: <strong /> }}
-										/>
-									</p>
-								</div>
-								<button
-									id="close-message-offline"
-									className="ml-2"
-									onClick={handleCloseMessageOffline}
-								>
-									<X size={20} />
-								</button>
-							</>
-						)}
-					</div>
-				</div>
-			)
-			: <></>
+		<NotificationBanner
+			id="message-offline"
+			level="warning"
+			onClose={onClose}
+		>
+			<Trans
+				i18nKey="layout.messageOffline"
+				components={{ strong: <strong /> }}
+			/>
+		</NotificationBanner>
 	);
 }
 

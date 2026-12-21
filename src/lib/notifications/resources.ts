@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ClaimChangeSchema } from '@/lib/verifiable-credentials';
+import type { ReissueNotice } from '@/lib/openid-reissuance/resources';
 
 export enum NotificationType {
 	/**
@@ -22,10 +23,8 @@ export enum NotificationType {
 	 */
 	CREDENTIAL_ISSUED = 'credential-issued',
 	/**
-	 * Computed. Reissuer can't refresh on its own.
+	 * Computed from the reissuer notices. Reissuer can't refresh on its own.
 	 * Action: refresh.
-	 *
-	 * @todo produce from the reissuer notices.
 	 */
 	REFRESH_NEEDED = 'refresh-needed',
 	/**
@@ -83,8 +82,28 @@ export const CredentialChangedNotificationSchema = notificationSchema(
 	]),
 );
 
-export type Notification = z.infer<typeof NotificationSchema>;
-export const NotificationSchema = z.discriminatedUnion('type', [
+export type Notification = StoredNotification | ComputedNotification;
+
+/**
+ * Derived from current state, never stored. Can't be dismissed through the inbox.
+ */
+export type ComputedNotification = RefreshNeededNotification;
+
+export type RefreshNeededNotification = {
+	id: string;
+	type: NotificationType.REFRESH_NEEDED;
+	computed: true;
+	subject: {
+		kind: NotificationSubjectKind.CREDENTIAL;
+		id: string;
+	};
+	payload: {
+		reason: ReissueNotice;
+	};
+};
+
+export type StoredNotification = z.infer<typeof StoredNotificationSchema>;
+export const StoredNotificationSchema = z.discriminatedUnion('type', [
 	CredentialChangedNotificationSchema,
 ]);
 

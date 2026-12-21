@@ -114,6 +114,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "Para receber atualizações em tempo real de <strong>Credenciais, ative a permissão de notificações e recarregue esta página</strong>.",
+		"messageCredentialChanged_one": "Uma credencial foi atualizada. Veja o que mudou.",
+		"messageCredentialChanged_other": "{{count}} credenciais foram atualizadas. Veja o que mudou.",
+		"messageCredentialChangedView": "Ver",
+		"messageRefreshNeeded_one": "Não foi possível renovar uma credencial automaticamente e esta precisa da sua atenção.",
+		"messageRefreshNeeded_other": "Não foi possível renovar {{count}} credenciais automaticamente e estas precisam da sua atenção.",
+		"messageRefreshNeededView": "Ver",
 		"messageOffline": "Neste momento está <strong>offline. Algumas funcionalidades podem não estar disponíveis.</strong>",
 		"messageResetPermission": "Algo <strong>não está a funcionar corretamente com as notificações.</strong> Por favor, <reloadButton>recarregue esta página</reloadButton>."
 	},

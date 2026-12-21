@@ -1,5 +1,5 @@
 import type { NotificationInboxOptions, NotificationStorage } from './types';
-import type { Notification } from './resources';
+import type { StoredNotification } from './resources';
 import { sameEntries } from './utils';
 import { parseNotificationEntry } from '@/services/extensions/notifications';
 
@@ -10,7 +10,7 @@ export class NotificationInbox {
 	readonly #storage: NotificationStorage;
 	readonly #unsubscribeStorage: () => void;
 
-	#notifications: readonly Notification[] = [];
+	#notifications: readonly StoredNotification[] = [];
 	/**
 	 * Raw entries keyed by id, to skip parsing when nothing changed.
 	 */
@@ -36,7 +36,7 @@ export class NotificationInbox {
 	/**
 	 * return the same list until the notifications change.
 	 */
-	public getSnapshot(): readonly Notification[] {
+	public getSnapshot(): readonly StoredNotification[] {
 		return this.#notifications;
 	}
 
@@ -77,7 +77,7 @@ export class NotificationInbox {
 		);
 	}
 
-	#setNotifications(notifications: readonly Notification[]): void {
+	#setNotifications(notifications: readonly StoredNotification[]): void {
 		this.#notifications = notifications;
 		for (const listener of this.#listeners) listener();
 	}

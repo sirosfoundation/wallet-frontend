@@ -22,7 +22,7 @@ const lazyWithDelay = (importFunction, delay = 1000) => {
 };
 
 const PrivateRoute = React.lazy(() => import('./components/Auth/PrivateRoute'));
-const NotificationOfflineWarning = React.lazy(() => import('./components/Notifications/NotificationOfflineWarning'));
+const NotificationBanners = React.lazy(() => import('./components/Notifications/NotificationBanners'));
 const AddCredentials = React.lazy(() => import('./pages/AddCredentials/AddCredentials'));
 const ScanPhysicalID = React.lazy(() => import('./pages/AddCredentials/ScanPhysicalID'));
 const Credential = React.lazy(() => import('./pages/Home/Credential'));
@@ -50,7 +50,7 @@ const ProtectedRouteWrapper = ({ layout = true }) => {
 	const content = (
 		<Suspense fallback={<Spinner size='small' />}>
 			<FadeInContentTransition appear reanimateKey={location.pathname}>
-				<NotificationOfflineWarning />
+				{layout && <NotificationBanners />}
 				<Outlet />
 			</FadeInContentTransition>
 		</Suspense>

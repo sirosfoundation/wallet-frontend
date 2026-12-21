@@ -114,6 +114,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "Για να λαμβάνετε ενημερώσεις σε πραγματικό χρόνο για <strong>Πιστοποιητικά, επιτρέψτε την άδεια ειδοποιήσεων και ανανεώστε αυτήν τη σελίδα</strong>.",
+		"messageCredentialChanged_one": "Ένα πιστοποιητικό ενημερώθηκε. Δείτε τι άλλαξε.",
+		"messageCredentialChanged_other": "{{count}} πιστοποιητικά ενημερώθηκαν. Δείτε τι άλλαξε.",
+		"messageCredentialChangedView": "Προβολή",
+		"messageRefreshNeeded_one": "Ένα πιστοποιητικό δεν ήταν δυνατό να ανανεωθεί αυτόματα και χρειάζεται την προσοχή σας.",
+		"messageRefreshNeeded_other": "{{count}} πιστοποιητικά δεν ήταν δυνατό να ανανεωθούν αυτόματα και χρειάζονται την προσοχή σας.",
+		"messageRefreshNeededView": "Προβολή",
 		"messageOffline": "Είστε αυτή τη στιγμή <strong>εκτός σύνδεσης. Ορισμένες λειτουργίες ενδέχεται να μην είναι διαθέσιμες.</strong>",
 		"messageResetPermission": "Κάτι <strong>δεν λειτουργεί σωστά με τις ειδοποιήσεις</strong>, <reloadButton>ανανεώστε αυτή τη σελίδα</reloadButton>."
 	},

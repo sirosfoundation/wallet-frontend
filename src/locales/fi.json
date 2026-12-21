@@ -114,6 +114,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "Saadaksesi reaaliaikaiset päivitykset <strong>todistuksista, salli ilmoitukset ja lataa tämä sivu uudelleen</strong>.",
+		"messageCredentialChanged_one": "Todistus on päivitetty. Katso, mikä muuttui.",
+		"messageCredentialChanged_other": "{{count}} todistusta on päivitetty. Katso, mikä muuttui.",
+		"messageCredentialChangedView": "Näytä",
+		"messageRefreshNeeded_one": "Todistusta ei voitu uusia automaattisesti, ja se vaatii toimenpiteitäsi.",
+		"messageRefreshNeeded_other": "{{count}} todistusta ei voitu uusia automaattisesti, ja ne vaativat toimenpiteitäsi.",
+		"messageRefreshNeededView": "Näytä",
 		"messageOffline": "Olet tällä hetkellä <strong>offline. Jotkin toiminnot eivät ehkä ole käytettävissä.</strong>",
 		"messageResetPermission": "Jokin <strong>ei toimi oikein ilmoitusten kanssa</strong>, <reloadButton>lataa tämä sivu uudelleen</reloadButton>."
 	},

@@ -114,6 +114,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "För att ta emot realtidsuppdateringar av <strong>intyg, tillåt aviseringar och ladda om den här sidan</strong>.",
+		"messageCredentialChanged_one": "Ett intyg har uppdaterats. Se vad som har ändrats.",
+		"messageCredentialChanged_other": "{{count}} intyg har uppdaterats. Se vad som har ändrats.",
+		"messageCredentialChangedView": "Visa",
+		"messageRefreshNeeded_one": "Ett intyg kunde inte förnyas automatiskt och behöver din uppmärksamhet.",
+		"messageRefreshNeeded_other": "{{count}} intyg kunde inte förnyas automatiskt och behöver din uppmärksamhet.",
+		"messageRefreshNeededView": "Visa",
 		"messageOffline": "Du är för närvarande <strong>offline. Vissa funktioner kanske inte är tillgängliga.</strong>",
 		"messageResetPermission": "Något <strong>fungerar inte korrekt med aviseringarna</strong>, vänligen <reloadButton>ladda om den här sidan</reloadButton>."
 	},

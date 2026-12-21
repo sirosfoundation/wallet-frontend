@@ -22,6 +22,7 @@ import CredentialInfo from '../../components/Credentials/CredentialInfo';
 import HistoryList from '../../components/History/HistoryList';
 import CredentialDeleteButton from '../../components/Credentials/CredentialDeleteButton';
 import DeletePopup from '../../components/Popups/DeletePopup';
+import CredentialChangedPopup from '@/components/Popups/CredentialChangedPopup';
 import Button from '../../components/Buttons/Button';
 import CredentialLayout from '../../components/Credentials/CredentialLayout';
 import PopupLayout from '../../components/Popups/PopupLayout';

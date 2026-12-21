@@ -24,6 +24,10 @@ export class OpenIdReissuer {
 	#snapshot: OpenIdSnapshot = { notices: new Map() };
 	#timer?: ReturnType<typeof setTimeout>;
 	#failures: Map<number, { attempts: number; retryAt: Date }> = new Map();
+	/**
+	 * Reissued batches that are still in the credential list until its next update.
+	 */
+	#replaced: Set<number> = new Set();
 	#canRun = false;
 	#online = true;
 	#running = false;
@@ -37,6 +41,15 @@ export class OpenIdReissuer {
 
 	setCredentials(credentials: ExtendedVcEntity[]): void {
 		this.#credentials = credentials;
+
+		const present = new Set(credentials.map(({ batchId }) => batchId));
+		for (const batchId of this.#replaced) {
+			if (!present.has(batchId)) this.#replaced.delete(batchId);
+		}
+		for (const batchId of this.#failures.keys()) {
+			if (!present.has(batchId)) this.#failures.delete(batchId);
+		}
+
 		this.#update();
 	}
 
@@ -71,6 +84,7 @@ export class OpenIdReissuer {
 		this.#snapshot = { notices: new Map() };
 		this.#credentials = [];
 		this.#failures.clear();
+		this.#replaced.clear();
 	}
 
 	#update() {
@@ -84,6 +98,8 @@ export class OpenIdReissuer {
 		let earliest: Date | null = null;
 
 		for (const credential of this.#credentials) {
+			if (this.#replaced.has(credential.batchId)) continue;
+
 			const refreshEntry = this.#getRefreshEntry(credential.batchId);
 			const dueAt = reissueDueAt(credential, now, refreshEntry?.reusePolicy);
 			if (!dueAt) continue;
@@ -170,8 +186,12 @@ export class OpenIdReissuer {
 					batchId,
 					success ? 'reissued' : 'failed',
 				);
-				if (success) this.#failures.delete(batchId);
-				else this.#markFailed(batchId);
+				if (success) {
+					this.#failures.delete(batchId);
+					this.#replaced.add(batchId);
+				} else {
+					this.#markFailed(batchId);
+				}
 			});
 		} catch (error) {
 			logger.debug('[OpenId reissue] reissue threw for batch', batchId, error);
