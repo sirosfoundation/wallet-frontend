@@ -71,9 +71,18 @@ export type CredentialChangedNotification = z.infer<typeof CredentialChangedNoti
 export const CredentialChangedNotificationSchema = notificationSchema(
 	NotificationType.CREDENTIAL_CHANGED,
 	NotificationSubjectKind.CREDENTIAL,
-	z.object({
-		changes: z.array(ClaimChangeSchema),
-	}),
+	z.union([
+		z.object({
+			changes: z.array(ClaimChangeSchema),
+		}),
+		z.object({
+			/**
+			 * A `DiffError`, or 'parse-failed'.
+			 * Kept open so older clients still show new reasons.
+			 */
+			error: z.string(),
+		}),
+	]),
 );
 
 export type Notification = z.infer<typeof NotificationSchema>;
