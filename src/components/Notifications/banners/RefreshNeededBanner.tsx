@@ -6,10 +6,15 @@ import { useTenant } from '@/context/TenantContext';
 import type { RefreshNeededNotification } from '@/lib/notifications/resources';
 import NotificationBanner from '../NotificationBanner';
 
-export default function RefreshNeededBanner({ notifications, onClose }: {
+export type RefreshNeededBannerProps = {
 	notifications: readonly RefreshNeededNotification[];
 	onClose?: () => void;
-}): React.ReactElement | null {
+};
+
+export default function RefreshNeededBanner({
+	notifications,
+	onClose,
+}: RefreshNeededBannerProps): React.ReactElement | null {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();

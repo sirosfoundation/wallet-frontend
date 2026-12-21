@@ -6,10 +6,15 @@ import { useTenant } from '@/context/TenantContext';
 import type { CredentialChangedNotification } from '@/lib/notifications/resources';
 import NotificationBanner from '../NotificationBanner';
 
-export default function CredentialChangedBanner({ notifications, onClose }: {
+export type CredentialChangedBannerProps = {
 	notifications: readonly CredentialChangedNotification[];
 	onClose?: () => void;
-}): React.ReactElement | null {
+};
+
+export default function CredentialChangedBanner({
+	notifications,
+	onClose,
+}: CredentialChangedBannerProps): React.ReactElement | null {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();

@@ -3,6 +3,14 @@ import { CircleXIcon, InfoIcon, TriangleAlertIcon, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import Button from '@/components/Buttons/Button';
 
+export type NotificationBannerProps = {
+	id: string;
+	level: NotificationBannerLevel;
+	children: React.ReactNode;
+	onClose?: () => void;
+	action?: NotificationBannerAction;
+};
+
 export type NotificationBannerLevel = 'info' | 'warning' | 'error';
 
 export type NotificationBannerAction = { label: string; onClick: () => void };
@@ -36,13 +44,7 @@ export default function NotificationBanner({
 	children,
 	onClose,
 	action,
-}: {
-	id: string;
-	level: NotificationBannerLevel;
-	children: React.ReactNode;
-	onClose?: () => void;
-	action?: NotificationBannerAction;
-}): React.ReactElement {
+}: NotificationBannerProps): React.ReactElement {
 	const { Icon, panelClassName, iconClassName } = LEVEL_STYLES[level];
 
 	return (

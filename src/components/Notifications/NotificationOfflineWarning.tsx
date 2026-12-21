@@ -5,9 +5,13 @@ import { useTranslation, Trans } from 'react-i18next';
 import StatusContext from '@/context/StatusContext';
 import NotificationBanner from './NotificationBanner';
 
-function NotificationOfflineWarning({ onClose }: {
+export type NotificationOfflineWarningProps = {
 	onClose?: () => void;
-}): React.ReactElement | null {
+};
+
+function NotificationOfflineWarning({
+	onClose,
+}: NotificationOfflineWarningProps): React.ReactElement | null {
 	useTranslation(); // This ensures reactivity to language changes
 
 	const { isOnline } = useContext(StatusContext);

@@ -112,12 +112,12 @@ export default function CredentialChangedPopup({
 								) : (
 									<>
 										<td className="pt-1 pb-2 pr-1">
-											<span className="block px-2 py-0.5 rounded-sm font-mono wrap-break-word bg-lm-red/10 dark:bg-dm-red/10 text-lm-red dark:text-dm-red">
+											<span className="block px-2 py-0.5 rounded-sm font-mono italic wrap-break-word bg-lm-red/10 dark:bg-dm-red/10 text-lm-red dark:text-dm-red">
 												{formatValue(change.before)}
 											</span>
 										</td>
 										<td className="pt-1 pb-2 pl-1">
-											<span className="block px-2 py-0.5 rounded-sm font-mono wrap-break-word bg-lm-green/10 dark:bg-dm-green/10 text-lm-green dark:text-dm-green">
+											<span className="block px-2 py-0.5 rounded-sm font-mono font-semibold wrap-break-word bg-lm-green/10 dark:bg-dm-green/10 text-lm-green dark:text-dm-green">
 												{formatValue(change.after)}
 											</span>
 										</td>
