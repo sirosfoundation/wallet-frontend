@@ -4,4 +4,4 @@
 "wallet-common": minor
 ---
 
-Add IETF Token Status List checking, and "block" invalid or suspended credentials from presentation
+Add IETF Token Status List checking, and "block" expired, invalid or suspended credentials from presentation
