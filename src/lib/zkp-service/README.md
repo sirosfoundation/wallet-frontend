@@ -12,7 +12,7 @@ From the frontend root, run `pnpm wallet-prover` before `pnpm start`,
 local directory as the build context. The image build does not run Rust.
 
 The script builds a pinned Git revision in a temporary directory. It needs
-Git, tar, Python 3, Node, Clang, the core Rust toolchain with
+Git, tar, gzip, Python 3, Node, Clang, the core Rust toolchain with
 `wasm32-unknown-unknown`, wasm-bindgen-cli 0.2.129 and Binaryen's `wasm-opt`.
 To reuse local Git repositories containing the pinned commits, set
 `SIROS_WALLET_CORE_DIR` and/or `LONGFELLOW_DIR`. Uncommitted edits are ignored.
@@ -26,7 +26,10 @@ ZKP_PRESENTER_URL=/wallet-prover/siros_zkp_req_wasm.js
 Serve the generated `public/wallet-prover/` contents together on the wallet
 origin. Include any deployment path prefix in the URL. Keep the module,
 WASM, `systems.js` and `circuits/` in sync and allow HTTP revalidation on
-upgrades. The PWA skips precaching them. The catalogue advertises four
+upgrades. The included Nginx configuration serves the precompressed JS and
+WASM from `/wallet-prover/`. For a different prefix or server, enable gzip
+negotiation and keep the `application/wasm` content type. The PWA skips
+precaching these assets. The catalogue advertises four
 systems covering fixed and item layouts with pseudonym or age-only proofs.
 Rust selects a system and verifies its compressed archive before signing.
 Only the selected archive loads.
