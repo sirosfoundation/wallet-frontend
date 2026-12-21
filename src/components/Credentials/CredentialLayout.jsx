@@ -103,12 +103,7 @@ const CredentialLayout = ({ children, title = null, displayCredentialInfo = null
 			{/* LEFT COLUMN (always full width, shrinks on lg) */}
 			<div className="w-full lg:w-1/2 flex flex-col gap-4">
 				{credentialImageButton({ showRibbon: true, showOverlay: false, fixedRatioImage: false })}
-				{zeroSigCount !== null && sigTotal && (
-					<UsageStats zeroSigCount={zeroSigCount} sigTotal={sigTotal} screenType={screenType} t={t} />
-				)}
-
 				<CredentialStatusDetails vcEntity={vcEntity} />
-
 				{/* Show displayCredentialInfo inline when stacked */}
 				<div className="block lg:hidden">
 					{displayCredentialInfo}
