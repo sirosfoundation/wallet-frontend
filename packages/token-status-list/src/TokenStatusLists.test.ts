@@ -8,7 +8,6 @@ import type {
 	ITokenStatusListsSource,
 	ITokenStatusListStorage,
 	TokenEntity,
-	TokenId,
 } from './types';
 
 const A = 'https://issuer.example/lists/a';
@@ -345,7 +344,7 @@ function memoryStorage(): ITokenStatusListStorage {
 	};
 }
 
-function tokens(entries: [TokenId, TokenEntity][]) {
+function tokens(entries: [number, TokenEntity][]) {
 	return new Map(entries);
 }
 

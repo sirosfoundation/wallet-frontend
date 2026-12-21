@@ -26,7 +26,8 @@ export const CredentialJson: FC<{ parsedCredential?: ParsedCredential }> = ({
 
 		if (container) {
 			container.classList.remove('animate-quick-blur');
-			void container.offsetWidth;
+			// Force a synchronous reflow so re-adding the class restarts the animation.
+			container.getBoundingClientRect();
 			container.classList.add('animate-quick-blur');
 		}
 	};

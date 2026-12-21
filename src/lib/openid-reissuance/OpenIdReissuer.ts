@@ -1,4 +1,5 @@
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
+import type { OID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { reissueBlocker, reissueDueAt } from './rules';
 import {
 	OpenIdReissue,
@@ -20,14 +21,14 @@ export class OpenIdReissuer {
 	readonly #withLock: WithLock;
 
 	#credentials: ExtendedVcEntity[] = [];
-	#listeners: Set<() => void> = new Set();
+	readonly #listeners: Set<() => void> = new Set();
 	#snapshot: OpenIdSnapshot = { notices: new Map() };
 	#timer?: ReturnType<typeof setTimeout>;
-	#failures: Map<number, { attempts: number; retryAt: Date }> = new Map();
+	readonly #failures: Map<number, { attempts: number; retryAt: Date }> = new Map();
 	/**
 	 * Reissued batches that are still in the credential list until its next update.
 	 */
-	#replaced: Set<number> = new Set();
+	readonly #replaced: Set<number> = new Set();
 	#canRun = false;
 	#online = true;
 	#running = false;
@@ -92,54 +93,7 @@ export class OpenIdReissuer {
 		clearTimeout(this.#timer);
 
 		const now = new Date();
-		const queue: number[] = [];
-		const notices = new Map<number, ReissueNotice>();
-
-		let earliest: Date | null = null;
-
-		for (const credential of this.#credentials) {
-			if (this.#replaced.has(credential.batchId)) continue;
-
-			const refreshEntry = this.#getRefreshEntry(credential.batchId);
-			const dueAt = reissueDueAt(credential, now, refreshEntry?.reusePolicy);
-			if (!dueAt) continue;
-
-			const dueNow = dueAt <= now;
-
-			if (!dueNow && (!earliest || dueAt < earliest)) {
-				earliest = dueAt;
-			}
-
-			if (dueNow) {
-				const blocker = reissueBlocker(credential, refreshEntry);
-
-				if (blocker) {
-					notices.set(credential.batchId, blocker);
-					continue;
-				}
-
-				const failure = this.#failures.get(credential.batchId);
-
-				if (failure && failure.retryAt > now) {
-					notices.set(credential.batchId, ReissueNotice.REISSUE_FAILED);
-					if (!earliest || failure.retryAt < earliest) {
-						earliest = failure.retryAt;
-					}
-					continue;
-				}
-
-				if (!this.#online) {
-					notices.set(credential.batchId, ReissueNotice.OFFLINE);
-					continue;
-				}
-
-				if (failure) {
-					notices.set(credential.batchId, ReissueNotice.REISSUE_FAILED);
-				}
-
-				queue.push(credential.batchId);
-			}
-		}
+		const { queue, notices, earliest } = this.#plan(now);
 
 		if (!sameNotices(notices, this.#snapshot.notices)) {
 			logger.debug(
@@ -170,6 +124,78 @@ export class OpenIdReissuer {
 		if (this.#canRun && !this.#running && queue.length) {
 			void this.#run(queue[0]);
 		}
+	}
+
+	/**
+	 * Sort every credential into one of three buckets: ready to reissue now
+	 * (queue), held back for a reason worth showing (notices), or not due yet.
+	 * `earliest` is the next moment worth waking up for.
+	 */
+	#plan(now: Date): {
+		queue: number[];
+		notices: Map<number, ReissueNotice>;
+		earliest: Date | null;
+	} {
+		const queue: number[] = [];
+		const notices = new Map<number, ReissueNotice>();
+		let earliest: Date | null = null;
+
+		const noteEarliest = (at: Date) => {
+			if (!earliest || at < earliest) earliest = at;
+		};
+
+		for (const credential of this.#credentials) {
+			const { batchId } = credential;
+			if (this.#replaced.has(batchId)) continue;
+
+			const refreshEntry = this.#getRefreshEntry(batchId);
+			const dueAt = reissueDueAt(credential, now, refreshEntry?.reusePolicy);
+			if (!dueAt) continue;
+
+			if (dueAt > now) {
+				noteEarliest(dueAt);
+				continue;
+			}
+
+			const held = this.#heldBack(credential, refreshEntry, now);
+			if (held) {
+				notices.set(batchId, held.notice);
+				if (held.retryAt) noteEarliest(held.retryAt);
+				continue;
+			}
+
+			// A batch that failed before is retried, but keeps saying so until
+			// the retry succeeds.
+			if (this.#failures.has(batchId)) {
+				notices.set(batchId, ReissueNotice.REISSUE_FAILED);
+			}
+
+			queue.push(batchId);
+		}
+
+		return { queue, notices, earliest };
+	}
+
+	/**
+	 * Why this batch can't be reissued right now, if it can't. `retryAt` says
+	 * when the reason stops applying, when that is known.
+	 */
+	#heldBack(
+		credential: ExtendedVcEntity,
+		refreshEntry: OID4VCIRefreshEntry | null,
+		now: Date,
+	): { notice: ReissueNotice; retryAt?: Date } | null {
+		const blocker = reissueBlocker(credential, refreshEntry);
+		if (blocker) return { notice: blocker };
+
+		const failure = this.#failures.get(credential.batchId);
+		if (failure && failure.retryAt > now) {
+			return { notice: ReissueNotice.REISSUE_FAILED, retryAt: failure.retryAt };
+		}
+
+		if (!this.#online) return { notice: ReissueNotice.OFFLINE };
+
+		return null;
 	}
 
 	async #run(batchId: number): Promise<void> {

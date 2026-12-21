@@ -79,7 +79,7 @@ export const ToastProvider = ({ children }: React.PropsWithChildren) => {
 	// Register imperative bridge for non-React usage
 	useEffect(() => {
 		setToast((type, payload) => {
-			void toast(type, payload);
+			toast(type, payload);
 		});
 	}, [toast]);
 

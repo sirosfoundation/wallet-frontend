@@ -27,7 +27,7 @@ export default function CredentialChangedPopup({
 	batchId,
 	credentialName,
 	claims = [],
-}: CredentialChangedPopupProps): React.ReactElement | null {
+}: Readonly<CredentialChangedPopupProps>): React.ReactElement | null {
 	const { t, i18n } = useTranslation();
 	const inbox = useContext(NotificationContext)?.inbox;
 	const notifications = useNotifications().filter(
@@ -163,6 +163,7 @@ function formatValue(value: ClaimChange['before']): React.ReactNode {
 			.map((item) => {
 				if (item === null) return '-';
 				if (typeof item === 'string') return String(formatDate(item, 'date'));
+				if (typeof item === 'object') return JSON.stringify(item);
 				return String(item);
 			})
 			.join(', ');

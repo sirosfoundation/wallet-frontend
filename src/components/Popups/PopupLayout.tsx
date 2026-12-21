@@ -48,12 +48,17 @@ const PopupLayout = ({
 			</Modal>
 		);
 	}
+
+	const panelClassName = fullScreen
+		? 'flex flex-col space-between w-full h-full'
+		: `${SIZE_CLASS_NAMES[size]} max-h-[90vh] rounded-lg shadow-lg m-4`;
+
 	return (
 		<Modal
 			isOpen={isOpen}
 			aria={ariaLabelledBy ? { labelledby: ariaLabelledBy } : undefined}
 			onRequestClose={onClose ?? undefined}
-			className={`relative overflow-y-auto overflow-x-hidden bg-lm-gray-100 dark:bg-dm-gray-900 border border-lm-gray-400 dark:border-dm-gray-600 ${fullScreen ? 'flex flex-col space-between w-full h-full' : `${SIZE_CLASS_NAMES[size]} max-h-[90vh] rounded-lg shadow-lg m-4`}`}
+			className={`relative overflow-y-auto overflow-x-hidden bg-lm-gray-100 dark:bg-dm-gray-900 border border-lm-gray-400 dark:border-dm-gray-600 ${panelClassName}`}
 			overlayClassName={`fixed inset-0  flex items-center justify-center ${fullScreen ? 'z-50' : 'bg-lm-gray-900/50 dark:bg-dm-gray-500/50 backdrop-blur-xs z-50'}`}
 			bodyOpenClassName="overflow-hidden"
 			shouldCloseOnOverlayClick={shouldCloseOnOverlayClick}

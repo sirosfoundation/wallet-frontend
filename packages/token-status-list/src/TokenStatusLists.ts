@@ -3,7 +3,6 @@ import type {
 	ITokenStatusLists,
 	ITokenStatusListsSource,
 	ITokenStatusListStorage,
-	TokenId,
 	TokenEntity,
 	TokenStatusListsConfig,
 	TokenStatusListsListener,
@@ -20,11 +19,11 @@ export class TokenStatusLists implements ITokenStatusLists {
 
 	// For now, only the backend source is used.
 	// Potentially add more sources later.
-	#source: ITokenStatusListsSource;
+	readonly #source: ITokenStatusListsSource;
 
-	#tokens = new Map<TokenId, TokenEntity>();
-	#statuses = new Map<TokenId, TokenStatus>();
-	#subscribers = new Set<TokenStatusListsListener>();
+	readonly #tokens = new Map<number, TokenEntity>();
+	#statuses = new Map<number, TokenStatus>();
+	readonly #subscribers = new Set<TokenStatusListsListener>();
 
 	#schedule?: ReturnType<typeof setInterval>;
 	#inFlight: Promise<void> | null = null;
@@ -39,7 +38,7 @@ export class TokenStatusLists implements ITokenStatusLists {
 	readonly #BACKOFF_MAX = 1000 * 60 * 60;
 
 	// Lists that came back undetermined, by URI.
-	#backoff = new Map<string, { until: number; delay: number }>();
+	readonly #backoff = new Map<string, { until: number; delay: number }>();
 	#debounce?: ReturnType<typeof setTimeout>;
 	#disposed = false;
 
@@ -67,19 +66,19 @@ export class TokenStatusLists implements ITokenStatusLists {
 		clearTimeout(this.#debounce);
 	}
 
-	public addTokens(tokens: Map<TokenId, TokenEntity>): void {
+	public addTokens(tokens: Map<number, TokenEntity>): void {
 		for (const [id, ref] of tokens) this.#tokens.set(id, ref);
 
 		this.#queueRestart();
 	}
 
-	public removeTokens(ids: TokenId[]): void {
+	public removeTokens(ids: number[]): void {
 		for (const id of ids) this.#tokens.delete(id);
 
 		this.#queueRestart();
 	}
 
-	public setTokens(tokens: Map<TokenId, TokenEntity>): void {
+	public setTokens(tokens: Map<number, TokenEntity>): void {
 		const unchanged =
 			tokens.size === this.#tokens.size &&
 			[...tokens].every(([id, token]) => {
@@ -104,7 +103,7 @@ export class TokenStatusLists implements ITokenStatusLists {
 		return () => this.#subscribers.delete(listener);
 	}
 
-	public getStatuses(): ReadonlyMap<TokenId, TokenStatus> {
+	public getStatuses(): ReadonlyMap<number, TokenStatus> {
 		return this.#statuses;
 	}
 
@@ -153,10 +152,10 @@ export class TokenStatusLists implements ITokenStatusLists {
 	async #check(): Promise<void> {
 		const lists = new Map((await this.#storage.getAll()).map((l) => [l.uri, l]));
 		await this.#dropUnusedLists(lists);
-		const toFetch = await this.#findListsToFetch(lists);
+		const toFetch = this.#findListsToFetch(lists);
 		const res = await this.#fetchLists(toFetch);
 		await this.#handleFetchedLists(res, lists);
-		const current = await this.#readStatuses(lists);
+		const current = this.#readStatuses(lists);
 		this.#handleChangedStatuses(current);
 	}
 
@@ -180,7 +179,7 @@ export class TokenStatusLists implements ITokenStatusLists {
 	 * Pick lists that are missing, or past their expiry time when
 	 * refreshListOnExpiry is enabled. Lists backing off are skipped.
 	 */
-	async #findListsToFetch(storedLists: Map<string, CachedTokenStatusList>): Promise<{ uri: string; etag?: string }[]> {
+	#findListsToFetch(storedLists: Map<string, CachedTokenStatusList>): { uri: string; etag?: string }[] {
 		const cached = new Set(storedLists.keys());
 		const wanted = new Set(Array.from(this.#tokens.values(), ({ uri }) => uri));
 		const now = Date.now();
@@ -215,21 +214,35 @@ export class TokenStatusLists implements ITokenStatusLists {
 		for (let i = 0; i < toFetch.length; i += this.#LISTS_PER_REQUEST) {
 			if (!this.#source.isAvailable()) break;
 
-			const batch = toFetch.slice(i, i + this.#LISTS_PER_REQUEST);
-			try {
-				results.push(...(await this.#source.fetchLists(batch)));
-			} catch (err) {
-				if (err instanceof TokenStatusListsError) {
-					if (['rejected', 'malformed','untrusted'].includes(err.kind)) {
-						for (const { uri } of batch) this.#backOff(uri);
-					}
-				}
-
-				this.#onError?.(err);
-			}
+			results.push(
+				...(await this.#fetchBatch(
+					toFetch.slice(i, i + this.#LISTS_PER_REQUEST),
+				)),
+			);
 		}
 
 		return results;
+	}
+
+	/**
+	 * One batch. A failure is reported and swallowed so the remaining batches
+	 * still run; permanently bad lists are backed off first.
+	 */
+	async #fetchBatch(batch: { uri: string; etag?: string }[]): Promise<StatusList[]> {
+		try {
+			return await this.#source.fetchLists(batch);
+		} catch (err) {
+			const permanent =
+				err instanceof TokenStatusListsError &&
+				['rejected', 'malformed', 'untrusted'].includes(err.kind);
+
+			if (permanent) {
+				for (const { uri } of batch) this.#backOff(uri);
+			}
+
+			this.#onError?.(err);
+			return [];
+		}
 	}
 
 	/**
@@ -285,8 +298,8 @@ export class TokenStatusLists implements ITokenStatusLists {
 	 * Work out each token's status from its cached list. Tokens whose list is
 	 * missing are skipped, so they keep their last known status.
 	 */
-	async #readStatuses(storedLists: Map<string, CachedTokenStatusList>): Promise<Map<TokenId, TokenStatus>> {
-		const current = new Map<TokenId, TokenStatus>();
+	#readStatuses(storedLists: Map<string, CachedTokenStatusList>): Map<number, TokenStatus> {
+		const current = new Map<number, TokenStatus>();
 
 		for (const [id, token] of this.#tokens) {
 			const list = storedLists.get(token.uri);
@@ -320,8 +333,8 @@ export class TokenStatusLists implements ITokenStatusLists {
 	 * Compare with the previous statuses, save them in memory, and notify
 	 * subscribers of what changed. Removed tokens are reported as undefined.
 	 */
-	#handleChangedStatuses(current: Map<TokenId, TokenStatus>) {
-		const changes = new Map<TokenId, TokenStatus | undefined>();
+	#handleChangedStatuses(current: Map<number, TokenStatus>) {
+		const changes = new Map<number, TokenStatus | undefined>();
 		const next = new Map(this.#statuses);
 
 		for (const [id, status] of current) {
@@ -352,7 +365,7 @@ export class TokenStatusLists implements ITokenStatusLists {
 		this.#backoff.set(uri, { until: Date.now() + delay, delay });
 	}
 
-	#notifySubscribers(changes: Map<TokenId, TokenStatus | undefined>) {
+	#notifySubscribers(changes: Map<number, TokenStatus | undefined>) {
 		for (const sub of this.#subscribers) sub(changes);
 	}
 }

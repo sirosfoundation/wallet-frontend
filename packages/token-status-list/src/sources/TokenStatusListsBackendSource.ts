@@ -16,9 +16,9 @@ export type TokenStatusListsBackendSourceProps = {
  * Fetches status lists via the go-wallet-backend /status/v1/lists API.
  */
 export class TokenStatusListsBackendSource implements ITokenStatusListsSource {
-	#httpClient: HttpClient;
-	#getAuthToken: () => Promise<string>;
-	#backendUrl: string;
+	readonly #httpClient: HttpClient;
+	readonly #getAuthToken: () => Promise<string>;
+	readonly #backendUrl: string;
 
 	readonly #apiEndpoint = '/status/v1/lists';
 

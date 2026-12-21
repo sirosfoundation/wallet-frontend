@@ -9,7 +9,7 @@ export type CredentialImageProps = {
 	vcEntity: ExtendedVcEntity;
 	className?: string;
 	showOverlay?: boolean;
-	filter?: any | null;
+	filter?: any;
 	onLoad?: () => void;
 	fixedRatio?: boolean;
 };
@@ -55,25 +55,17 @@ const CredentialImage: FC<CredentialImageProps> = ({
 	}, [vcEntity, filter, onLoad]);
 
 
-	return (
-		<>
-			{vcEntity && imageSrc ? (
-				<>
-					<div className={`relative w-full overflow-visible ${fixedRatio ? 'aspect-[1.6]' : ''}`}>
-						<img
-							src={imageSrc}
-							alt="Credential"
-							className={`w-full h-full object-cover object-top ${className ?? ''}`}
-						/>
-						{showOverlay && (
-							<CredentialImageStatusOverlay vcEntity={vcEntity} />
-						)}
-					</div>
-				</>
-			) : (
-				<CredentialCardSkeleton />
-			)}
-		</>
+	return vcEntity && imageSrc ? (
+		<div className={`relative w-full overflow-visible ${fixedRatio ? 'aspect-[1.6]' : ''}`}>
+			<img
+				src={imageSrc}
+				alt="Credential"
+				className={`w-full h-full object-cover object-top ${className ?? ''}`}
+			/>
+			{showOverlay && <CredentialImageStatusOverlay vcEntity={vcEntity} />}
+		</div>
+	) : (
+		<CredentialCardSkeleton />
 	);
 };
 

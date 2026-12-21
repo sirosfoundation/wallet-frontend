@@ -349,7 +349,7 @@ export async function addDeleteBatchEvents(
 	}
 
 	const refreshEntries = state.extensions?.[WalletStateExtension.OID4VCI_REFRESH];
-	if (refreshEntries && Object.prototype.hasOwnProperty.call(refreshEntries, String(batchId))) {
+	if (refreshEntries && Object.hasOwn(refreshEntries, String(batchId))) {
 		container = await addSetExtensionEvent(
 			container,
 			WalletStateExtension.OID4VCI_REFRESH,

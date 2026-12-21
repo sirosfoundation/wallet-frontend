@@ -11,7 +11,7 @@ export type NotificationOfflineWarningProps = {
 
 function NotificationOfflineWarning({
 	onClose,
-}: NotificationOfflineWarningProps): React.ReactElement | null {
+}: Readonly<NotificationOfflineWarningProps>): React.ReactElement | null {
 	useTranslation(); // This ensures reactivity to language changes
 
 	const { isOnline } = useContext(StatusContext);

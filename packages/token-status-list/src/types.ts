@@ -3,11 +3,6 @@ import type { GenericStore } from 'wallet-common';
 import { StatusList, TokenStatus, TokenStatusListsError } from './resources';
 
 /**
- * Token identifier.
- */
-export type TokenId = number;
-
-/**
  * Reference to a token that has a reference in a list.
  */
 export type TokenEntity = {
@@ -53,7 +48,7 @@ export type CachedTokenStatusList = {
 };
 
 export type TokenStatusListsListener = (
-	changes: Map<TokenId, TokenStatus | undefined>,
+	changes: Map<number, TokenStatus | undefined>,
 ) => void;
 
 /**
@@ -91,15 +86,15 @@ export interface ITokenStatusLists {
 	/**
 	 * Add new tokens to the map.
 	 */
-	addTokens(tokens: Map<TokenId, TokenEntity>): void;
+	addTokens(tokens: Map<number, TokenEntity>): void;
 	/**
 	 * Remove tokens from the map and clears unused lists.
 	 */
-	removeTokens(ids: TokenId[]): void;
+	removeTokens(ids: number[]): void;
 	/**
 	 * Replace all tokens with the given ones. Checks and removes unused lists.
 	 */
-	setTokens(tokens: Map<TokenId, TokenEntity>): void;
+	setTokens(tokens: Map<number, TokenEntity>): void;
 	/**
 	 * Subscribe to status changes.
 	 *
@@ -110,7 +105,7 @@ export interface ITokenStatusLists {
 	/**
 	 * Current status of every watched token.
 	 */
-	getStatuses(): ReadonlyMap<TokenId, TokenStatus>;
+	getStatuses(): ReadonlyMap<number, TokenStatus>;
 	/**
 	 * Clean up resources and stop any background tasks.
 	 */

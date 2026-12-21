@@ -19,12 +19,12 @@ export function isUsedUp(
 	return vcEntity.isReuseForbidden && !vcEntity.instances.some(isUsableInstance);
 }
 
-export async function getLeastUsedCredentialInstance(
+export function getLeastUsedCredentialInstance(
 	batchId: number,
 	cList: ExtendedVcEntity[],
 	walletState: WalletState,
-): Promise<WalletStateCredential | null> {
-	const credByBatchId = cList.filter((c) => c.batchId === batchId)[0];
+): WalletStateCredential | null {
+	const credByBatchId = cList.find((c) => c.batchId === batchId);
 	if (!credByBatchId) return null;
 	const instances = credByBatchId.instances.filter((i) =>
 		credByBatchId.isReuseForbidden ? isUsableInstance(i) : !TokenStatus.isBlocked(i.status),
@@ -33,9 +33,9 @@ export async function getLeastUsedCredentialInstance(
 	const leastUsedInstance = instances[0];
 	if (!leastUsedInstance) return null;
 	const { instanceId } = leastUsedInstance;
-	const credential = walletState.credentials.filter(
+	const credential = walletState.credentials.find(
 		(c) => c.batchId === batchId && c.instanceId === instanceId,
-	)[0];
+	);
 	if (!credential) {
 		return null;
 	}

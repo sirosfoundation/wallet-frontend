@@ -20,7 +20,7 @@ export async function decompressStatusListToArray(
 
 		return statuses;
 	} catch (e) {
-		throw new TokenStatusListsError('malformed');
+		throw new TokenStatusListsError('malformed', undefined, { cause: e });
 	}
 }
 

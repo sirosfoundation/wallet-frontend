@@ -10,7 +10,11 @@ import { ReissueNotice } from './resources';
 type ReuseOption = CredentialReusePolicy['options'][number];
 
 // Method D (per-relying-party) is not supported.
-const SUPPORTED_REUSE_METHODS = ['once_only', 'limited_time', 'rotating-batch'];
+const SUPPORTED_REUSE_METHODS = new Set([
+	'once_only',
+	'limited_time',
+	'rotating-batch',
+]);
 
 /**
  * When the batch should be reissued: now if it is running out of instances,
@@ -36,7 +40,7 @@ function selectReuseOption(
 ): ReuseOption | undefined {
 	return reusePolicy?.options.find(({ details }) =>
 		details?.length &&
-		details.every((method) => SUPPORTED_REUSE_METHODS.includes(method)),
+		details.every((method) => SUPPORTED_REUSE_METHODS.has(method)),
 	);
 }
 

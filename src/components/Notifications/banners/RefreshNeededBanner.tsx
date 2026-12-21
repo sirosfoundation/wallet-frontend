@@ -14,7 +14,7 @@ export type RefreshNeededBannerProps = {
 export default function RefreshNeededBanner({
 	notifications,
 	onClose,
-}: RefreshNeededBannerProps): React.ReactElement | null {
+}: Readonly<RefreshNeededBannerProps>): React.ReactElement | null {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();

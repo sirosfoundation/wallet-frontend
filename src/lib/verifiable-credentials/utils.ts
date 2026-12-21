@@ -113,17 +113,15 @@ export async function deriveHolderKidFromCredential(
 /**
  * Get token status list entity from credential.
  */
-export function getTokenStatusListEntity(data: string, format: string) {
-	function toTokenEntity(
-		status: unknown,
-		iat: number | undefined,
-	): TokenEntity | undefined {
-		const ref = extractStatusListReference(status);
-		return (
-			ref && { ...ref, iat: iat !== undefined ? Math.floor(iat) : undefined }
-		);
-	}
+function toTokenEntity(
+	status: unknown,
+	iat: number | undefined,
+): TokenEntity | undefined {
+	const ref = extractStatusListReference(status);
+	return ref && { ...ref, iat: iat !== undefined ? Math.floor(iat) : undefined };
+}
 
+export function getTokenStatusListEntity(data: string, format: string) {
 	try {
 		switch (format) {
 			case VerifiableCredentialFormat.MSO_MDOC: {
@@ -163,7 +161,7 @@ export function inferFormatFromCredential(
 		const jwtPart = credential.split('~')[0];
 		const headerB64 = jwtPart.split('.')[0];
 		const header = JSON.parse(
-			atob(headerB64.replace(/-/g, '+').replace(/_/g, '/')),
+			atob(headerB64.replaceAll('-', '+').replaceAll('_', '/')),
 		);
 
 		if (header.typ === 'dc+sd-jwt') return VerifiableCredentialFormat.DC_SDJWT;
@@ -178,8 +176,8 @@ export function inferFormatFromCredential(
 
 	try {
 		const bytes = Uint8Array.from(
-			atob(credential.replace(/-/g, '+').replace(/_/g, '/')),
-			(c) => c.charCodeAt(0),
+			atob(credential.replaceAll('-', '+').replaceAll('_', '/')),
+			(c) => c.codePointAt(0) ?? 0,
 		);
 		if (
 			(bytes[0] === 0xa2 && bytes[1] === 0x6a) ||

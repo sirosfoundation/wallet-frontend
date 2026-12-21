@@ -12,7 +12,7 @@ import { getTenantFromUrlPath } from '@/lib/tenant';
 import { useHttpClient } from '@/hooks/useHttpClient';
 import { createDeferred } from '@/lib/utils/createDeferred';
 import { useTokenStatusLists } from '@/hooks/useTokenStatusLists';
-import { deriveTokenBatchStatus, TokenEntity, TokenId } from '@sirosfoundation/token-status-list';
+import { deriveTokenBatchStatus, TokenEntity } from '@sirosfoundation/token-status-list';
 import { getTokenStatusListEntity, isUsableInstance } from '@/lib/verifiable-credentials';
 import { forbidsReuse } from '@/lib/openid-reissuance/rules';
 import { parseOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
@@ -58,7 +58,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 
 	useEffect(() => {
 		if (!vcEntityList) return;
-		const tokens = new Map<TokenId, TokenEntity>();
+		const tokens = new Map<number, TokenEntity>();
 		for (const cred of vcEntityList) {
 			for (const instance of cred.instances) {
 				if (instance.statusList) tokens.set(

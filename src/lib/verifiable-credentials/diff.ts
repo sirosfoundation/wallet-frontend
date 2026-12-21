@@ -149,7 +149,7 @@ function toReportedValue(value: unknown): ClaimChange['before'] {
 
 	if (Array.isArray(value)) {
 		const items = value.map(toReportedValue);
-		if (items.some((item) => item === undefined)) return undefined;
+		if (items.includes(undefined)) return undefined;
 
 		return JSON.stringify(items).length <= MAX_REPORTED_LENGTH
 			? items as NonNullable<ClaimChange['before']>[]

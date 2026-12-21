@@ -90,21 +90,7 @@ function runMatch(
 		}
 	}
 
-	// Shaping and matching fail silently otherwise: the caller only sees a
-	// generic selection error, with nothing saying which credential was
-	// rejected or why. These make a failed match self-explanatory in the
-	// console without having to reproduce it against a local build.
-	logger.debug('DCQL query requested:', JSON.stringify(dcqlQuery));
-	logger.debug('DCQL shaped credentials:', shaped.map((c) => {
-		const r = c as Record<string, unknown>;
-		return {
-			credential_format: r.credential_format,
-			vct: r.vct,
-			type: r.type,
-			doctype: r.doctype,
-			batchId: r._batchId,
-		};
-	}));
+	logShapedCredentials(dcqlQuery, shaped);
 
 	if (shaped.length === 0) {
 		logger.error('DCQL: no credentials could be shaped', {
@@ -127,6 +113,51 @@ function runMatch(
 	}
 
 	// 3. Map results back to CredentialMatch format
+	const { matches, unmatched } = collectMatches(dcqlQuery, result, shaped, credentialMap);
+
+	if (!result.can_be_satisfied) {
+		return unsatisfiedResult(dcqlQuery, matches, unmatched);
+	}
+
+	return { matches };
+}
+
+/**
+ * Shaping and matching fail silently otherwise: the caller only sees a
+ * generic selection error, with nothing saying which credential was
+ * rejected or why. These make a failed match self-explanatory in the
+ * console without having to reproduce it against a local build.
+ */
+function logShapedCredentials(
+	dcqlQuery: DcqlQuery.Input,
+	shaped: (DcqlCredential & { _batchId?: number })[],
+): void {
+	logger.debug('DCQL query requested:', JSON.stringify(dcqlQuery));
+	logger.debug('DCQL shaped credentials:', shaped.map((c) => {
+		const r = c as Record<string, unknown>;
+		return {
+			credential_format: r.credential_format,
+			vct: r.vct,
+			type: r.type,
+			doctype: r.doctype,
+			batchId: r._batchId,
+		};
+	}));
+}
+
+/**
+ * Turn the dcql result back into CredentialMatch entries, keeping the query
+ * entries that nothing satisfied so the caller can name what was missing.
+ */
+function collectMatches(
+	dcqlQuery: DcqlQuery.Input,
+	result: DcqlQueryResult,
+	shaped: (DcqlCredential & { _batchId?: number })[],
+	credentialMap: ExtendedVcEntity[],
+): {
+	matches: CredentialMatch[];
+	unmatched: DcqlQuery.Input['credentials'][number][];
+} {
 	const matches: CredentialMatch[] = [];
 	const unmatched: DcqlQuery.Input['credentials'][number][] = [];
 
@@ -163,20 +194,28 @@ function runMatch(
 		}
 	}
 
-	if (!result.can_be_satisfied) {
-		const base: CredentialsMatchedResult = matches.length > 0
-			? { matches: [], code: 'INSUFFICIENT_CREDENTIALS', no_match_reason: 'Not all required credentials are available' }
-			: { matches: [], code: 'NO_MATCHING_CREDENTIALS', no_match_reason: 'No credentials match DCQL query' };
+	return { matches, unmatched };
+}
 
-		// With credential_sets, an unmatched entry may be an alternative the user does not need.
-		const missing_types = dcqlQuery.credential_sets
-			? []
-			: [...new Set(unmatched.map(typeLabel).filter((type): type is string => !!type))];
+/**
+ * The query could not be satisfied: say whether nothing matched at all or
+ * only part of the request, and name the missing types where that is useful.
+ */
+function unsatisfiedResult(
+	dcqlQuery: DcqlQuery.Input,
+	matches: CredentialMatch[],
+	unmatched: DcqlQuery.Input['credentials'][number][],
+): CredentialsMatchedResult {
+	const base: CredentialsMatchedResult = matches.length > 0
+		? { matches: [], code: 'INSUFFICIENT_CREDENTIALS', no_match_reason: 'Not all required credentials are available' }
+		: { matches: [], code: 'NO_MATCHING_CREDENTIALS', no_match_reason: 'No credentials match DCQL query' };
 
-		return missing_types.length > 0 ? { ...base, missing_types } : base;
-	}
+	// With credential_sets, an unmatched entry may be an alternative the user does not need.
+	const missing_types = dcqlQuery.credential_sets
+		? []
+		: [...new Set(unmatched.map(typeLabel).filter((type): type is string => !!type))];
 
-	return { matches };
+	return missing_types.length > 0 ? { ...base, missing_types } : base;
 }
 
 /**

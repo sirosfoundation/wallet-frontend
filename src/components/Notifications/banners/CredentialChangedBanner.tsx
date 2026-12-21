@@ -14,7 +14,7 @@ export type CredentialChangedBannerProps = {
 export default function CredentialChangedBanner({
 	notifications,
 	onClose,
-}: CredentialChangedBannerProps): React.ReactElement | null {
+}: Readonly<CredentialChangedBannerProps>): React.ReactElement | null {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();

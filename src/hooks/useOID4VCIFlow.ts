@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { JWK } from 'jose';
 import { z } from 'zod';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
 import { CredentialOfferSchema, CredentialReusePolicySchema } from 'wallet-common';
@@ -96,6 +97,92 @@ export interface UseOID4VCIFlowReturn {
 	 * Clear the last error
 	 */
 	clearError: () => void;
+}
+
+/**
+ * The refresh-token extensions to store alongside a freshly issued batch, or
+ * none when there is no refresh token, or when the DPoP key it was bound to is
+ * no longer held — renewal cannot work in that case, so storing the token
+ * would only promise something the wallet can't deliver.
+ */
+async function buildRefreshExtensions({
+	refresh,
+	credentialIssuer,
+	plannedBatches,
+	exportAuthMaterial,
+	fetchIssuerMetadata,
+}: {
+	refresh: Pick<OID4VCIFlowResult, 'refreshToken' | 'dpopJwk' | 'dpopKeyId'>;
+	credentialIssuer: string;
+	plannedBatches: { batchId: number; configurationId: string }[];
+	exportAuthMaterial: () => Promise<SerializedClientAuthMaterial | undefined>;
+	fetchIssuerMetadata: (
+		id: string,
+	) => Promise<{ credential_configurations_supported?: Record<string, unknown> } | undefined>;
+}): Promise<{ namespace: string, key: string, value: string }[]> {
+	if (!refresh.refreshToken) return [];
+
+	// Client-held key: only in memory, so store it with the token.
+	const clientKey = refresh.dpopKeyId ? await exportAuthMaterial() : undefined;
+
+	if (refresh.dpopKeyId && clientKey?.dpopKeyId !== refresh.dpopKeyId) {
+		logger.warn('DPoP key for refresh token not found, renewal will not be possible');
+		return [];
+	}
+
+	// Without metadata the reissuer falls back to its defaults.
+	// @todo set a short timeout once HttpClient supports it (#422),
+	// this must not hold up storing.
+	const issuerMetadata = credentialIssuer
+		? await fetchIssuerMetadata(credentialIssuer)
+		: undefined;
+
+	return refreshExtensionsForBatches({
+		plannedBatches,
+		issuerMetadata,
+		credentialIssuer,
+		refreshToken: refresh.refreshToken,
+		dpopJwk: clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk)),
+	});
+}
+
+/**
+ * One refresh-token entry per stored batch, so each batch can be renewed on
+ * its own. The issuer's reuse policy is copied in where it publishes one;
+ * without it the reissuer falls back to its own defaults.
+ */
+function refreshExtensionsForBatches({
+	plannedBatches,
+	issuerMetadata,
+	credentialIssuer,
+	refreshToken,
+	dpopJwk,
+}: {
+	plannedBatches: { batchId: number; configurationId: string }[];
+	issuerMetadata: { credential_configurations_supported?: Record<string, unknown> } | undefined;
+	credentialIssuer: string;
+	refreshToken: string;
+	dpopJwk?: JWK;
+}): { namespace: string, key: string, value: string }[] {
+	return plannedBatches.map(({ batchId, configurationId }) => {
+		const reusePolicy = ConfigurationReusePolicySchema.safeParse(
+			issuerMetadata?.credential_configurations_supported?.[configurationId],
+		).data?.credential_metadata.credential_reuse_policy;
+
+		logger.debug('Stored refresh token with batchId', batchId);
+
+		return {
+			namespace: WalletStateExtension.OID4VCI_REFRESH,
+			key: String(batchId),
+			value: serializeOID4VCIRefreshEntry({
+				refreshToken,
+				dpopJwk,
+				credentialIssuerIdentifier: credentialIssuer,
+				credentialConfigurationId: configurationId,
+				reusePolicy,
+			}),
+		};
+	});
 }
 
 /**
@@ -489,61 +576,32 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			const credentialsToStore = prepared.flatMap(b => b.credentialsToStore);
 			const warnings = prepared.flatMap(b => b.warnings);
 
-			if (warnings.length > 0) {
-				if (DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
-					const consent = await onIssuanceWarnings(warnings);
-					if (!consent) throw new Error('User declined to store credential due to warnings');
-				}
+			if (warnings.length > 0 && DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
+				const consent = await onIssuanceWarnings(warnings);
+				if (!consent) throw new Error('User declined to store credential due to warnings');
 			}
 
 			assertNotAborted();
 			signal?.throwIfAborted();
 
 			const extensions: { namespace: string, key: string, value: string }[] = [];
-			if (refresh?.refreshToken) {
-				// Client-held key: only in memory, so store it with the token.
-				const clientKey = refresh.dpopKeyId
-					? await oidFlowClientAuthMaterialManager.exportAuthMaterial()
-					: undefined;
 
-				if (refresh.dpopKeyId && clientKey?.dpopKeyId !== refresh.dpopKeyId) {
-					logger.warn('DPoP key for refresh token not found, renewal will not be possible');
-				} else {
-					// Without metadata the reissuer falls back to its defaults.
-					// @todo set a short timeout once HttpClient supports it (#422),
-					// this must not hold up storing.
-					const issuerMetadata = credentialIssuer
-						? (await getCredentialIssuerMetadata(credentialIssuer, true))?.metadata
-						: undefined;
-
-					for (const { batchId, configurationId } of plannedBatches) {
-						const reusePolicy = ConfigurationReusePolicySchema.safeParse(
-							issuerMetadata?.credential_configurations_supported?.[configurationId],
-						).data?.credential_metadata.credential_reuse_policy;
-
-						extensions.push({
-							namespace: WalletStateExtension.OID4VCI_REFRESH,
-							key: String(batchId),
-							value: serializeOID4VCIRefreshEntry({
-								refreshToken: refresh.refreshToken,
-								dpopJwk: clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk)),
-								credentialIssuerIdentifier: credentialIssuer,
-								credentialConfigurationId: configurationId,
-								reusePolicy,
-							}),
-						});
-						logger.debug('Stored refresh token with batchId', batchId);
-					}
-				}
+			if (refresh) {
+				extensions.push(...(await buildRefreshExtensions({
+					refresh,
+					credentialIssuer,
+					plannedBatches,
+					exportAuthMaterial: () => oidFlowClientAuthMaterialManager.exportAuthMaterial(),
+					fetchIssuerMetadata: async (id) =>
+						(await getCredentialIssuerMetadata(id, true))?.metadata,
+				})));
 			}
 
 			if (replacesBatchId !== undefined) {
-				const oldCredential = keystore
-					.getCalculatedWalletState()
-					?.credentials.find((c) => c.batchId === replacesBatchId);
-
 				const notification = await credentialChangedNotification({
-					oldCredential,
+					oldCredential: keystore
+						.getCalculatedWalletState()
+						?.credentials.find((c) => c.batchId === replacesBatchId),
 					newBatchId: plannedBatches[0].batchId,
 					newCredential: {
 						format: prepared[0].credentialsToStore[0].format,
