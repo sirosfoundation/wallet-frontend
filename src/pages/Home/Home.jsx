@@ -50,7 +50,7 @@ const Home = () => {
 		setMobileVcHomeView(v);
 	};
 
-	if (window.nativeWrapper) {
+	if (screenType !== 'desktop') {
 		return <NativeHome />;
 	}
 

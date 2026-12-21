@@ -33,7 +33,7 @@ const HistoryDetail = React.lazy(() => import('./pages/History/HistoryDetail'));
 const Home = React.lazy(() => import('./pages/Home/Home'));
 const ShareCredentials = React.lazy(() => import('./pages/ShareCredentials/ShareCredentials'));
 const ShareInPerson = React.lazy(() => import('./pages/ShareInPerson/ShareInPerson'));
-const ManageCredentials = React.lazy(() => import('./pages/ManageCredentials/ManageCredentials'));
+const Credentials = React.lazy(() => import('./pages/Credentials/Credentials'));
 const Settings = React.lazy(() => import('./pages/Settings/Settings'));
 const VerificationResult = React.lazy(() => import('./pages/VerificationResult/VerificationResult'));
 const OpenIDFlowCallback = React.lazy(() => import('./pages/OpenIDFlowCallback/OpenIDFlowCallback'));
@@ -45,7 +45,7 @@ const LoginState = lazyWithDelay(() => import('./pages/Login/LoginState'), 400);
 const NotFound = lazyWithDelay(() => import('./pages/NotFound/NotFound'), 400);
 const OIDCCallback = lazyWithDelay(() => import('./pages/OIDCCallback/OIDCCallback'), 400);
 
-const ProtectedRouteWrapper = ({ layout = true }) => {
+const ProtectedRouteWrapper = ({ layout = true, showBottomNav = true }) => {
 	const location = useLocation();
 
 	const content = (
@@ -59,7 +59,7 @@ const ProtectedRouteWrapper = ({ layout = true }) => {
 
 	return (
 		<PrivateRoute>
-			{layout ? <Layout>{content}</Layout> : content}
+			{layout ? <Layout showBottomNav={showBottomNav}>{content}</Layout> : content}
 		</PrivateRoute>
 	);
 };
@@ -119,9 +119,14 @@ function App() {
 							<Route path="add/digital-id" element={<ScanPhysicalID />} />
 							<Route path="share" element={<ShareCredentials />} />
 							<Route path="share/in-person" element={<ShareInPerson />} />
-							<Route path="manage-credentials" element={<ManageCredentials />} />
+							<Route path="credentials" element={<Credentials />} />
 							<Route path="verification/result" element={<VerificationResult />} />
 						</Route>
+
+						<Route element={<ProtectedRouteWrapper showBottomNav={false} />}>
+							{/* The Scan Qr page, Tap Device page and Show Qr page will go here in a future pr. */}
+						</Route>
+
 						{/**
 						 * Public routes, used for login and OIDC gate callback.
 						 */}

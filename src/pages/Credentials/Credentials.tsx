@@ -17,7 +17,7 @@ const filters: { id: Filter; label: string }[] = [
 	{ id: 'needs-attention', label: 'Needs Attention' }
 ];
 
-const ManageCredentials = () => {
+const Credentials = () => {
 	const [activeFilter, setActiveFilter] = useState<Filter>('all');
 	const { vcEntityList, latestCredentials } = useContext(CredentialsContext);
 	const count = vcEntityList?.length;
@@ -26,7 +26,7 @@ const ManageCredentials = () => {
 
 	return (
 		<div className="px-6 sm:px-12 w-full">
-			<H1 heading="Manage Credentials" />
+			<H1 heading="Credentials" />
 			<div className="my-4">
 				<SearchInput placeholder="Search credentials..." searchCallback={() => {}}/>
 			</div>
@@ -68,4 +68,4 @@ const ManageCredentials = () => {
 	);
 };
 
-export default ManageCredentials;
+export default Credentials;
