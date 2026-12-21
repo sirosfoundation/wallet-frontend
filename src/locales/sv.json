@@ -53,6 +53,16 @@
 		"tryAgain": "Försök igen",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "Efter",
+		"before": "Före",
+		"changed": "Ändrad",
+		"couldNotCompare": "<em>{{credentialName}}</em> har förnyats, men vi kunde inte kontrollera vilka uppgifter som har ändrats. Om något ser fel ut, kontakta den utfärdande myndigheten.",
+		"description": "<em>{{credentialName}}</em> har förnyats och vissa uppgifter har ändrats. Granska ändringarna nedan. Om något ser fel ut, kontakta den utfärdande myndigheten.",
+		"dismiss": "Avfärda och stäng",
+		"title": "Intygets uppgifter har ändrats",
+		"unnamedCredential": "Det här intyget"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Attributförklaring",
 		"legendRequested": "Begärt av verifierare",

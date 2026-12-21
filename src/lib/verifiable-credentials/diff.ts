@@ -2,14 +2,21 @@ import { err, ok, type Result } from '@sirosfoundation/result';
 import type {
 	ParsedCredential,
 } from 'wallet-common';
+import {
+	isPlainList,
+	isPlainObject,
+	sameKindOrMissing,
+	sameList,
+	sameValue,
+} from '@/lib/utils';
 import type { ClaimPath, DiffError, DiffInput } from './types';
 import type { ClaimChange } from './resources';
 import { getUserClaims } from './utils';
 
 /**
- * Longer strings (e.g. base64 images) are reported without their values.
+ * Longer strings and lists (e.g. base64 images) are reported without their values.
  */
-const MAX_REPORTED_STRING_LENGTH = 256;
+const MAX_REPORTED_LENGTH = 256;
 
 /**
  * Compare the user data of two versions of a credential.
@@ -80,6 +87,19 @@ function diffValues(
 	after: unknown,
 	changes: ClaimChange[],
 ): void {
+	// Compared as a whole, so an insert doesn't show every later item as changed.
+	if (sameKindOrMissing(before, after, isPlainList)) {
+		if (!sameList(before, after)) {
+			changes.push({
+				path,
+				before: toReportedValue(before),
+				after: toReportedValue(after),
+			});
+		}
+
+		return;
+	}
+
 	if (sameKindOrMissing(before, after, Array.isArray)) {
 		const beforeList = (before ?? []) as unknown[];
 		const afterList = (after ?? []) as unknown[];
@@ -115,58 +135,26 @@ function diffValues(
 }
 
 /**
- * Whether at least one side is of the kind, and the other is too or missing.
- */
-function sameKindOrMissing(
-	a: unknown,
-	b: unknown,
-	is: (value: unknown) => boolean,
-): boolean {
-	return (
-		(is(a) || is(b)) && (a === undefined || is(a)) && (b === undefined || is(b))
-	);
-}
-
-function isPlainObject(value: unknown): boolean {
-	return (
-		typeof value === 'object' &&
-		value !== null &&
-		!Array.isArray(value) &&
-		!(value instanceof Date) &&
-		!ArrayBuffer.isView(value)
-	);
-}
-
-function sameValue(a: unknown, b: unknown): boolean {
-	if (a instanceof Date && b instanceof Date)
-		return a.getTime() === b.getTime();
-
-	if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) return sameBytes(a, b);
-
-	return Object.is(a, b);
-}
-
-function sameBytes(a: ArrayBufferView, b: ArrayBufferView): boolean {
-	if (a.byteLength !== b.byteLength) return false;
-
-	const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-	const y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-
-	return x.every((byte, i) => byte === y[i]);
-}
-
-/**
  * A small JSON value to store in the change, or undefined to report the path only.
  */
 function toReportedValue(value: unknown): ClaimChange['before'] {
 	if (value instanceof Date) return value.toISOString();
 
 	if (typeof value === 'string')
-		return value.length <= MAX_REPORTED_STRING_LENGTH ? value : undefined;
+		return value.length <= MAX_REPORTED_LENGTH ? value : undefined;
 
 	if (typeof value === 'number' || typeof value === 'boolean') return value;
 
 	if (value === null) return null;
+
+	if (Array.isArray(value)) {
+		const items = value.map(toReportedValue);
+		if (items.some((item) => item === undefined)) return undefined;
+
+		return JSON.stringify(items).length <= MAX_REPORTED_LENGTH
+			? items as NonNullable<ClaimChange['before']>[]
+			: undefined;
+	}
 
 	return undefined;
 }

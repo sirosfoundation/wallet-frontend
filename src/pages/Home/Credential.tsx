@@ -366,6 +366,14 @@ const Credential = () => {
 					loading={loading}
 				/>
 			)}
+
+			{batchId && (
+				<CredentialChangedPopup
+					batchId={batchId}
+					credentialName={credentialName}
+					claims={vcEntity?.parsedCredential?.metadata?.credential?.TypeMetadata?.claims}
+				/>
+			)}
 		</CredentialLayout>
 	);
 };

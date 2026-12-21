@@ -53,6 +53,16 @@
 		"tryAgain": "Yritä uudelleen",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "Jälkeen",
+		"before": "Ennen",
+		"changed": "Muutettu",
+		"couldNotCompare": "<em>{{credentialName}}</em> on uusittu, mutta emme voineet tarkistaa, mitkä tiedot muuttuivat. Jos jokin näyttää väärältä, ota yhteyttä myöntäjään.",
+		"description": "<em>{{credentialName}}</em> on uusittu, ja joitakin tietoja on muutettu. Tarkista muutokset alta. Jos jokin näyttää väärältä, ota yhteyttä myöntäjään.",
+		"dismiss": "Kuittaa ja sulje",
+		"title": "Todistuksen tiedot muuttuivat",
+		"unnamedCredential": "Tämä todistus"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Attribuuttien selite",
 		"legendRequested": "Todentajan pyytämä",

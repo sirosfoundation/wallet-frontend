@@ -53,6 +53,16 @@
 		"tryAgain": "Tentar novamente",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "Depois",
+		"before": "Antes",
+		"changed": "Alterado",
+		"couldNotCompare": "<em>{{credentialName}}</em> foi renovada, mas não foi possível verificar que dados foram alterados. Se algo parecer incorreto, contacte a entidade emissora.",
+		"description": "<em>{{credentialName}}</em> foi renovada e alguns dados foram alterados. Reveja as alterações abaixo. Se algo parecer incorreto, contacte a entidade emissora.",
+		"dismiss": "Ignorar e fechar",
+		"title": "Os dados da credencial foram alterados",
+		"unnamedCredential": "Esta credencial"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Legenda de atributos",
 		"legendRequested": "Solicitado pelo verificador",

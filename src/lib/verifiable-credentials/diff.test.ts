@@ -214,44 +214,97 @@ describe('diffCredentials', () => {
 	});
 
 	describe('arrays', () => {
-		it('compares list items by index', () => {
+		it('reports a changed list of plain values as a whole', () => {
 			expect(changesOf(
 				sdJwt({ nationalities: ['SE', 'FI'] }),
 				sdJwt({ nationalities: ['SE', 'NO'] }),
 			)).toEqual([
-				{ path: ['nationalities', 1], before: 'FI', after: 'NO' },
+				{ path: ['nationalities'], before: ['SE', 'FI'], after: ['SE', 'NO'] },
 			]);
 		});
 
-		it('reports added list items', () => {
-			expect(changesOf(
-				sdJwt({ nationalities: ['SE'] }),
-				sdJwt({ nationalities: ['SE', 'FI'] }),
-			)).toEqual([
-				{ path: ['nationalities', 1], before: undefined, after: 'FI' },
-			]);
-		});
-
-		it('reports removed list items', () => {
+		it('reports an insert at the start as one change', () => {
 			expect(changesOf(
 				sdJwt({ nationalities: ['SE', 'FI'] }),
-				sdJwt({ nationalities: ['SE'] }),
+				sdJwt({ nationalities: ['NO', 'SE', 'FI'] }),
 			)).toEqual([
-				{ path: ['nationalities', 1], before: 'FI', after: undefined },
+				{ path: ['nationalities'], before: ['SE', 'FI'], after: ['NO', 'SE', 'FI'] },
 			]);
 		});
 
-		it('reports every item of an added list', () => {
+		it('reports a reordered list', () => {
+			expect(changesOf(
+				sdJwt({ nationalities: ['SE', 'FI'] }),
+				sdJwt({ nationalities: ['FI', 'SE'] }),
+			)).toEqual([
+				{ path: ['nationalities'], before: ['SE', 'FI'], after: ['FI', 'SE'] },
+			]);
+		});
+
+		it('reports an added list with only the new value', () => {
 			expect(changesOf(
 				sdJwt({}),
 				sdJwt({ nationalities: ['SE', 'FI'] }),
 			)).toEqual([
-				{ path: ['nationalities', 0], before: undefined, after: 'SE' },
-				{ path: ['nationalities', 1], before: undefined, after: 'FI' },
+				{ path: ['nationalities'], before: undefined, after: ['SE', 'FI'] },
 			]);
 		});
 
-		it('reports changes inside objects in a list', () => {
+		it('reports a removed list with only the old value', () => {
+			expect(changesOf(
+				sdJwt({ nationalities: ['SE', 'FI'] }),
+				sdJwt({}),
+			)).toEqual([
+				{ path: ['nationalities'], before: ['SE', 'FI'], after: undefined },
+			]);
+		});
+
+		it('reports an emptied list', () => {
+			expect(changesOf(
+				sdJwt({ nationalities: ['SE'] }),
+				sdJwt({ nationalities: [] }),
+			)).toEqual([
+				{ path: ['nationalities'], before: ['SE'], after: [] },
+			]);
+		});
+
+		it('compares dates in a list by time and reports them as ISO strings', () => {
+			expect(changesOf(
+				sdJwt({ dates: [new Date('2020-01-01T00:00:00Z')] }),
+				sdJwt({ dates: [new Date('2020-01-01T00:00:00Z')] }),
+			)).toEqual([]);
+
+			expect(changesOf(
+				sdJwt({ dates: [new Date('2020-01-01T00:00:00Z')] }),
+				sdJwt({ dates: [new Date('2021-01-01T00:00:00Z')] }),
+			)).toEqual([
+				{
+					path: ['dates'],
+					before: ['2020-01-01T00:00:00.000Z'],
+					after: ['2021-01-01T00:00:00.000Z'],
+				},
+			]);
+		});
+
+		it('reports a list with a long string by path only', () => {
+			expect(changesOf(
+				sdJwt({ notes: ['short'] }),
+				sdJwt({ notes: ['x'.repeat(300)] }),
+			)).toEqual([
+				{ path: ['notes'], before: ['short'], after: undefined },
+			]);
+		});
+
+		it('reports a list longer than 256 characters as JSON by path only', () => {
+			expect(changesOf(
+				sdJwt({ codes: [] }),
+				sdJwt({ codes: Array.from({ length: 60 }, (_, i) => `c${i}`) }),
+			)).toEqual([
+				{ path: ['codes'], before: [], after: undefined },
+			]);
+		});
+
+		it('reports changes inside objects in a list by index', () => {
 			expect(changesOf(
 				sdJwt({ places: [{ city: 'Stockholm' }, { city: 'Oslo' }] }),
 				sdJwt({ places: [{ city: 'Stockholm' }, { city: 'Bergen' }] }),
@@ -265,7 +318,7 @@ describe('diffCredentials', () => {
 				sdJwt({ nationalities: ['SE'] }),
 				sdJwt({ nationalities: { primary: 'SE' } }),
 			)).toEqual([
-				{ path: ['nationalities'], before: undefined, after: undefined },
+				{ path: ['nationalities'], before: ['SE'], after: undefined },
 			]);
 		});
 	});

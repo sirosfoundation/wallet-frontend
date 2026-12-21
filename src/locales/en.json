@@ -53,6 +53,16 @@
 		"tryAgain": "Try again",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "After",
+		"before": "Before",
+		"changed": "Changed",
+		"couldNotCompare": "<em>{{credentialName}}</em> has been refreshed, but we couldn't check which details changed. If anything looks wrong, contact the issuing authority.",
+		"description": "<em>{{credentialName}}</em> has been refreshed, and some details have changed. Review the changes below. If anything looks wrong, contact the issuing authority.",
+		"dismiss": "Dismiss and close",
+		"title": "Credential details changed",
+		"unnamedCredential": "This credential"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Claim legend",
 		"legendRequested": "Requested by verifier",
