@@ -835,7 +835,13 @@ async function prepareBatch(
 		}))
 	);
 
-	return { credentialsToStore, warnings: parsedCredentials[0].warnings ?? [] };
+	const parsedCredential = parsedCredentials[0];
+
+	return {
+		credentialsToStore,
+		parsedCredential,
+		warnings: parsedCredential.warnings ?? [],
+	};
 }
 
 /**
