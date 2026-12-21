@@ -408,9 +408,9 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 					}
 					break;
 				case 'direct':
-					// Direct transport not yet implemented
-					// Will be added when ecosystem supports CORS
-					break;
+					// Local Wallet.issue owns this flow. Its fetch and trust ports are
+					// account-scoped, so no remote flow transport is created here.
+					return { transport: nullOIDFlowTransport, transportType: 'direct' as const };
 			}
 		}
 
@@ -457,7 +457,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const value = useMemo(() => ({
 		transport,
 		transportType,
-		isConnected: transportType === 'websocket' ? isConnected : transportType === 'http_proxy',
+		isConnected: transportType === 'websocket' ? isConnected : transportType === 'http_proxy' || transportType === 'direct',
 		reconnect,
 		availableTransports,
 		lastError,

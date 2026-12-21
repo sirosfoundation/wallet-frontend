@@ -35,6 +35,7 @@
 !/.gitignore
 !/.htaccess
 !/.pre-commit-config.yaml
+!/.siros-wallet-core-rev
 !/CHANGELOG.md
 !/Dockerfile
 !/Dockerfile.e2e

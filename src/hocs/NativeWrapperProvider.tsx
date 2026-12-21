@@ -1,7 +1,4 @@
 import React, { useContext, useEffect } from 'react';
-import CredentialsContext from '@/context/CredentialsContext';
-import { prepareCredentialsForNativeWrapper } from '@/lib/native-wrapper';
-import { logger } from '@/logger';
 import { OPENID4VCI_REDIRECT_URI } from '@/config';
 import { NativeWrapper } from '@/lib/native-wrapper/types';
 import SessionContext from '@/context/SessionContext';
@@ -16,7 +13,6 @@ export const NativeWrapperProvider = ({
 	children,
 }: React.PropsWithChildren) => {
 	const { keystore } = useContext(SessionContext);
-	const { vcEntityList } = useContext(CredentialsContext);
 
 	useEffect(() => {
 		if (window.nativeWrapper) {
@@ -24,23 +20,10 @@ export const NativeWrapperProvider = ({
 		}
 	}, [keystore]);
 
+	// Only older wrappers expose this API. Native SDKs own picker registration.
 	useEffect(() => {
-		(async () => {
-			if (!window.nativeWrapper || !vcEntityList) return;
-
-			const registryEntries =
-				await prepareCredentialsForNativeWrapper(vcEntityList);
-
-			logger.debug('Updated native wrapper with credentials and callback URL', {
-				registryEntries,
-				callbackUrl: OPENID4VCI_REDIRECT_URI,
-			});
-			window.nativeWrapper.updateAllCredentials(
-				JSON.stringify(registryEntries),
-				OPENID4VCI_REDIRECT_URI,
-			);
-		})();
-	}, [vcEntityList]);
+		window.nativeWrapper?.updateAllCredentials?.('[]', OPENID4VCI_REDIRECT_URI);
+	}, []);
 
 	return children;
 };

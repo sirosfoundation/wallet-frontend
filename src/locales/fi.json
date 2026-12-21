@@ -404,6 +404,7 @@
 			"title": "Todistuksen myöntämisvirhe"
 		},
 		"vpFlowError": {
+			"transportDisabled": "Lompakkosi tarjoaja on poistanut todistusten jakamisen QR-koodeilla ja linkeillä käytöstä. Ota yhteyttä tarjoajaan toiminnon ottamiseksi käyttöön.",
 			"description": "Todistuksen todentamisessa tapahtui virhe. Yritä uudelleen.",
 			"title": "Todennusvirhe"
 		}

@@ -15,6 +15,7 @@ import {
 	IWscdManagerClient,
 	IWscdManagerHost,
 	Keypair,
+	IssuanceKeyProof,
 	SignSdJwtPresentationRequest,
 	SignVcdm2PresentationRequest,
 	WscdEligibilityRequirements,
@@ -182,7 +183,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 	public async generateOpenid4vciProofs(
 		requests: GenerateOpenid4vciProofsRequest[],
-	): Promise<string[]> {
+	): Promise<IssuanceKeyProof[]> {
 		await this.#ready;
 
 		return this.#lock.runExclusive(async () => {
@@ -190,7 +191,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 			const host = await this.#selectHost(requirements);
 			await this.#seedHostContainer(host);
 
-			const proofs: string[] = [];
+			const proofs: IssuanceKeyProof[] = [];
 			for (const { nonce, audience, issuer } of requests) {
 				const kid = await host.generateKey(HOLDER_KEY_ALGORITHM);
 				const publicKey = await host.exportPublicKey(kid);
@@ -212,7 +213,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 					},
 				);
 
-				proofs.push(proof);
+				proofs.push({ jwt: proof, kid, publicKey });
 			}
 
 			await this.#persistHostContainer(host);
@@ -226,9 +227,14 @@ export class WscdManagerClient implements IWscdManagerClient {
 		await Promise.all(this.#availableHosts.map((h) => h.dispose?.()));
 	}
 
+	public signApproved(kid: string, data: Uint8Array, algorithm: string, check: () => void) {
+		return this.#dispatchSignRequest(kid, data, { algorithm, check });
+	}
+
 	async #dispatchSignRequest(
 		kid: string,
 		data: Uint8Array,
+		approval?: { algorithm: string; check: () => void },
 	): Promise<Uint8Array> {
 		await this.#ready;
 
@@ -237,6 +243,10 @@ export class WscdManagerClient implements IWscdManagerClient {
 			const host = await this.#selectHost(requirements);
 			await this.#seedHostContainer(host);
 
+			if (approval) {
+				if (await host.keyAlgorithm(kid) !== approval.algorithm) throw new Error('Key algorithm changed');
+				approval.check();
+			}
 			const result = await host.sign(kid, data);
 
 			logger.debug(`Completed sign request with host '${host.id}'`);

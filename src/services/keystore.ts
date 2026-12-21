@@ -659,6 +659,7 @@ async function getPrfOutput(
 	credential: PublicKeyCredential | null,
 	prfInputs: PrfInputs,
 	promptForRetry: () => Promise<boolean | AbortSignal>,
+	userVerification?: UserVerificationRequirement,
 ): Promise<[ArrayBuffer, PublicKeyCredential]> {
 	const clientExtensionOutputs = credential?.getClientExtensionResults() as { prf?: PrfExtensionOutput } | null;
 	const canRetry = !clientExtensionOutputs?.prf || clientExtensionOutputs?.prf?.enabled;
@@ -678,6 +679,7 @@ async function getPrfOutput(
 
 				const retryCred = await navigator.credentials.get({
 					publicKey: withHintsFromAllowCredentials({
+						userVerification,
 						rpId: config.WEBAUTHN_RPID,
 						challenge: crypto.getRandomValues(new Uint8Array(32)),
 						allowCredentials: filteredPrfInputs?.allowCredentials,
@@ -735,17 +737,29 @@ export async function getPrfKey(
 	privateData: EncryptedContainer,
 	credential: PublicKeyCredential | null,
 	promptForPrfRetry: () => Promise<boolean | AbortSignal>,
+	userVerification?: UserVerificationRequirement,
 ): Promise<[CryptoKey, WebauthnPrfEncryptionKeyInfo, PublicKeyCredential]> {
 	const [prfOutput, prfCredential] = await getPrfOutput(
 		credential,
 		makeAssertionPrfExtensionInputs(privateData.prfKeys),
 		promptForPrfRetry,
+		userVerification,
 	);
 	const keyInfo = privateData.prfKeys.find(keyInfo => toBase64Url(keyInfo.credentialId) === prfCredential.id);
 	if (keyInfo === undefined) {
 		throw new Error("PRF key not found");
 	}
 	return [await derivePrfKey(prfOutput, keyInfo), keyInfo, prfCredential];
+}
+
+/** Verify a fresh passkey response against this wallet without changing its session. */
+export async function verifyPasskey(container: EncryptedContainer, signal: AbortSignal): Promise<void> {
+	signal.throwIfAborted();
+	if (!container.prfKeys?.length) throw new Error("No passkey for this wallet");
+	const [key, info] = await getPrfKey(container, null, async () => signal, "required");
+	signal.throwIfAborted();
+	await unwrapKey(key, container.mainKey ?? null, isPrfKeyV2(info) ? info : info.mainKey);
+	signal.throwIfAborted();
 }
 
 export async function upgradePrfKey(

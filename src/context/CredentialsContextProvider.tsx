@@ -53,7 +53,10 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 		if (!getCalculatedWalletState) return;
 
 		const S = getCalculatedWalletState();
-		if (!S) return;
+		if (!S) {
+			setPendingTransactions(null);
+			return;
+		}
 
 		const sessionsWithTx = S.credentialIssuanceSessions.filter(
 			(session) => session.credentialEndpoint?.transactionId
@@ -191,6 +194,8 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 					};
 				})
 		);
+		// Unlock, replacement or logout can race a parser that fetches issuer metadata.
+		if (getCalculatedWalletState() !== S) return null;
 		filteredVcEntityList = filteredVcEntityList.filter((vcEntity) => vcEntity !== null);
 
 		// Sorting by id
@@ -202,7 +207,8 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	const getData = useCallback(async () => {
 		try {
 			const storedCredentials = await fetchVcData();
-			if (storedCredentials != null && (credentialNumber.current !== null && storedCredentials.length > credentialNumber.current)) {
+			if (!storedCredentials) return;
+			if (credentialNumber.current !== null && storedCredentials.length > credentialNumber.current) {
 				setLatestCredentials(storedCredentials.length > 0 ? new Set([storedCredentials[0].batchId]) : new Set());
 				setTimeout(() => {
 					setLatestCredentials(new Set());
@@ -212,13 +218,18 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 				if (
 					!prev ||
 					prev.length !== storedCredentials.length ||
-					prev.some((vc, i) => vc.batchId !== storedCredentials[i].batchId)
+					prev.some((vc, i) => {
+						const next = storedCredentials[i];
+						return vc.batchId !== next.batchId || vc.credentialId !== next.credentialId ||
+							vc.kid !== next.kid || vc.data !== next.data || vc.sigCount !== next.sigCount ||
+							vc.isExpired !== next.isExpired;
+					})
 				) {
 					return storedCredentials;
 				}
 				return prev;
 			});
-			credentialNumber.current = storedCredentials?.length;
+			credentialNumber.current = storedCredentials.length;
 
 		} catch (error) {
 			logger.error('Failed to fetch data', error);
@@ -230,7 +241,9 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	}, []);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState || !isLoggedIn) {
+		if (!isLoggedIn || !getCalculatedWalletState?.()) {
+			credentialNumber.current = null;
+			setVcEntityList(null);
 			return;
 		}
 		logger.debug("Triggerring getData()")

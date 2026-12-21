@@ -404,6 +404,7 @@
 			"title": "Erro de Emissão de Credencial"
 		},
 		"vpFlowError": {
+			"transportDisabled": "O fornecedor da sua carteira desativou a partilha de credenciais através de códigos QR e ligações. Contacte o fornecedor para ativar esta funcionalidade.",
 			"description": "Ocorreu um erro durante a verificação de credencial. Tente novamente.",
 			"title": "Erro de Verificação"
 		}

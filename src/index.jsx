@@ -1,5 +1,6 @@
 // Index.jsx
 import React from 'react';
+import { isAuthorizationReturn } from './lib/wallet-core/authorization';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import App from './App';
@@ -33,24 +34,26 @@ window.addEventListener('vite:preloadError', (e) => {
 // Set root element for react-modal
 Modal.setAppElement('#root');
 
-// Initialize IndexedDB BEFORE React renders
-(async () => {
-	try {
-		await initializeDataSource();
-		logger.debug('Database initialized');
-	} catch (err) {
-		logger.error('Error initializing database', err);
-	}
-})();
+if (!isAuthorizationReturn()) {
+	// Initialize IndexedDB BEFORE React renders
+	(async () => {
+		try {
+			await initializeDataSource();
+			logger.debug('Database initialized');
+		} catch (err) {
+			logger.error('Error initializing database', err);
+		}
+	})();
 
-// Create root and render app
-const root = createRoot(document.getElementById('root'));
-root.render(
-	<BrowserRouter>
-		<GlobalErrorBoundary>
-			<AppProvider>
-				<App />
-			</AppProvider>
-		</GlobalErrorBoundary>
-	</BrowserRouter>
-);
+	// Create root and render app
+	const root = createRoot(document.getElementById('root'));
+	root.render(
+		<BrowserRouter>
+			<GlobalErrorBoundary>
+				<AppProvider>
+					<App />
+				</AppProvider>
+			</GlobalErrorBoundary>
+		</BrowserRouter>
+	);
+}

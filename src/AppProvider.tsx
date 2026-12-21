@@ -9,7 +9,7 @@ import i18n from './i18n';
 import { StatusContextProvider } from './context/StatusContextProvider';
 import { SessionContextProvider } from './context/SessionContextProvider';
 import { CredentialsContextProvider } from './context/CredentialsContextProvider';
-import { OpenID4VPContextProvider } from './context/OpenID4VPContextProvider';
+import OpenID4VPContext, { type PresentationCapabilities } from './context/OpenID4VPContext';
 import { AppSettingsProvider } from './context/AppSettingsProvider';
 import { NotificationProvider } from './context/NotificationProvider';
 import { OIDFlowTransportProvider } from './context/OIDFlowTransportContext';
@@ -21,11 +21,9 @@ import { WscdManagerClientContextProvider } from './context/WscdManagerClientCon
 import { ActiveTabProvider } from './hocs/ActiveTabProvider';
 
 
-type RootProviderProps = {
-	children: ReactNode;
-};
+type RootProviderProps = PresentationCapabilities & { children: ReactNode };
 
-const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
+const AppProvider: React.FC<RootProviderProps> = ({ children, ...capabilities }) => {
 	return (
 		<I18nextProvider i18n={i18n}>
 			<ErrorDialogContextProvider>
@@ -37,7 +35,7 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 									<WscdManagerClientContextProvider>
 										<OIDFlowTransportProvider>
 											<WebSocketSignHandlerProvider>
-												<OpenID4VPContextProvider>
+												<OpenID4VPContext.Provider value={capabilities}>
 													<TxCodeInputProvider>
 														<NotificationProvider>
 															<WalletCompanionProvider>
@@ -45,7 +43,7 @@ const AppProvider: React.FC<RootProviderProps> = ({ children }) => {
 															</WalletCompanionProvider>
 														</NotificationProvider>
 													</TxCodeInputProvider>
-												</OpenID4VPContextProvider>
+												</OpenID4VPContext.Provider>
 											</WebSocketSignHandlerProvider>
 										</OIDFlowTransportProvider>
 									</WscdManagerClientContextProvider>

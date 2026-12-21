@@ -11,6 +11,7 @@ import {
 	importJWK,
 } from 'jose';
 import type { JWK } from 'jose';
+import { localProofs, protectedOpening } from '../types/OID4VCITypes';
 import { OIDFlowWebSocketTransport } from '../transports/OIDFlowWebSocketTransport';
 import type {
 	MatchResponse,
@@ -143,6 +144,43 @@ describe('OIDFlowWebSocketTransport', () => {
 			expect(result.issuerMetadata).toEqual({
 				issuer: 'https://issuer.example.com',
 			});
+		});
+
+		it('keeps proof keys local and in request order across concurrent retries and configurations', async () => {
+			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
+			await transport.connect();
+			const issuer = 'https://issuer.example';
+			const socket = sockets[0];
+			const result = transport.startOID4VCIFlow({ credentialOfferUri: issuer + '/offer' });
+			await vi.waitFor(() => expect(socket.sentMessages).toHaveLength(2));
+			const { flow_id } = JSON.parse(socket.sentMessages[1]);
+			const evidence = (key_id: string) => ({
+				account: 'local-owner', issuer, keys: [{ key_id, thumbprint: 'local-thumbprint' }],
+			});
+			let finish!: () => void;
+			const slow = new Promise<void>(resolve => { finish = resolve; });
+			transport.onSignRequest(async ({ params }) => {
+				if (params.nonce === 'first') await slow;
+				return { proofs: [{ proof_type: 'jwt', jwt: 'wire-proof' }], [localProofs]: evidence('local-' + params.nonce) };
+			});
+			for (const [credential_configuration_id, nonce] of [['id', 'first'], ['mdl', 'second'], ['id', 'retry']]) {
+				socket.simulateMessage({
+					flow_id, message_id: nonce, type: 'sign_request', action: 'generate_proof',
+					params: { credential_configuration_id, nonce, audience: issuer, proof_types_supported: { jwt: {} } },
+				});
+			}
+			await vi.waitFor(() => expect(socket.sentMessages).toHaveLength(4));
+			finish();
+			await vi.waitFor(() => expect(socket.sentMessages).toHaveLength(5));
+			expect(socket.sentMessages.slice(2).join('')).not.toContain('local-');
+			expect(socket.sentMessages.slice(2).filter(data => data.includes('wire-proof'))).toHaveLength(2);
+			socket.simulateMessage({
+				flow_id, type: 'flow_complete', credential_issuer: issuer, localProofs: 'forged',
+				credentials: [{ credential: 'example', format: 'mso_mdoc', credential_configuration_id: 'mdl' }],
+			});
+			const receipt = await result;
+			expect(receipt[localProofs]).toEqual(new Map([['mdl', evidence('local-second')], ['id', evidence('local-retry')]]));
+			expect(JSON.stringify(receipt)).not.toContain('local-');
 		});
 
 		it('forwards wallet attestation as client_attestation/client_attestation_pop wire fields', async () => {
@@ -803,6 +841,23 @@ describe('OIDFlowWebSocketTransport', () => {
 			expect(parsed.flow_id).toBe('test-flow-id');
 			expect(parsed.message_id).toBe('msg-123');
 			expect(parsed.proof_jwt).toBe('eyJ...proof...');
+		});
+
+		it('declines unbound transaction data before invoking the signer', async () => {
+			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
+			await transport.connect();
+			const signer = vi.fn();
+			transport.onSignRequest(signer);
+			sockets[0].simulateMessage({
+				flow_id: 'transaction', message_id: '1', type: 'sign_request', action: 'sign_presentation',
+				params: { transaction_data: ['opaque'] },
+			});
+			await vi.waitFor(() => {
+				expect(sockets[0].sentMessages.map(m => JSON.parse(m))).toContainEqual(
+					expect.objectContaining({ type: 'sign_response', error_code: 'UNSUPPORTED_TRANSACTION_DATA' }),
+				);
+			});
+			expect(signer).not.toHaveBeenCalled();
 		});
 
 		it('should handle sign_request for sign_presentation action', async () => {
@@ -2331,6 +2386,36 @@ describe('flow_complete of an encrypted issuance', () => {
 });
 
 describe('flow_complete of a multi-configuration issuance', () => {
+	it('keeps decrypted openings with their own copies and out of display metadata and relay messages', async () => {
+		const { transport, ws, signResponses } = await setup();
+		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
+		const { flowPromise, flowId } = await startIssuance(ws, transport);
+		const data = (opening: string) => [{ type: 'commitment', alg: 'aes-128', path: ['eu.nym_auth.v1', 'bsc'], opening }];
+		const shared = data('ABEiM0RVZneImaq7zN3u_w');
+		const copies = [data('So-cHS4_SltsfY6fChssPQ'), data('ZYXWVUTSRQPONMLKJIHGFA')];
+		const display = [{ name: 'PID' }];
+		await issueEncrypted(ws, signResponses, flowId, 'pid', {
+			notification_id: 'p', credentials: [{ credential: 'p1' }, { credential: 'p2' }],
+			credential_metadata: { display, auxiliary_data: shared },
+		});
+		await issueEncrypted(ws, signResponses, flowId, 'mdl', {
+			notification_id: 'm', credentials: copies.map((auxiliary_data, i) => ({ credential: `m${i}`, auxiliary_data })),
+		});
+		ws.simulateMessage({
+			type: 'flow_complete', flow_id: flowId, credential_response_encrypted: true,
+			credentials: ['pid', 'pid', 'mdl', 'mdl'].map(credential_configuration_id => ({
+				credential_configuration_id, format: 'mso_mdoc', notification_id: 'relay',
+			})),
+		});
+		const result = await flowPromise;
+		expect(result.credentials?.map(c => [c.credential, c.notificationId, c[protectedOpening]])).toEqual([
+			['p1', 'p', shared], ['p2', 'p', shared], ['m0', 'm', copies[0]], ['m1', 'm', copies[1]],
+		]);
+		expect(result.credentials?.[0].credentialMetadata).toEqual({ display });
+		const visible = JSON.stringify(result) + ws.sentMessages.join('');
+		for (const [entry] of [shared, ...copies]) expect(visible).not.toContain(entry.opening);
+	});
+
 	it('fills each configuration’s results from its own decrypted response', async () => {
 		const { transport, ws, signResponses } = await setup();
 		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
@@ -2367,6 +2452,24 @@ describe('flow_complete of a multi-configuration issuance', () => {
 		expect(result.credentials?.[2].credentialMetadata).toBeUndefined();
 		expect(result.credentialMetadata).toBeUndefined();
 		expect(result.failures).toBeUndefined();
+	});
+
+	it('rejects plain frame auxiliary data before rebuilding a mixed encrypted response', async () => {
+		const { transport, ws, signResponses } = await setup();
+		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
+		const { flowPromise, flowId } = await startIssuance(ws, transport);
+		await issueEncrypted(ws, signResponses, flowId, 'pid', { credentials: [{ credential: 'pid-1' }] });
+		ws.simulateMessage({
+			type: 'flow_complete', flow_id: flowId, credential_metadata: { auxiliary_data: [SECRET] },
+			credentials: [
+				{ credential_configuration_id: 'pid', credential_response_encrypted: true },
+				{ credential_configuration_id: 'mdl', credential: 'plain.credential' },
+			],
+		});
+		const result = await flowPromise;
+		expect(result.error?.code).toBe('UNSUPPORTED_AUXILIARY_DATA');
+		expect(result.credentials).toBeUndefined();
+		expect(JSON.stringify(result)).not.toContain(SECRET);
 	});
 
 	it('keeps a plain configuration that was offered no key next to an encrypted one', async () => {
@@ -2913,7 +3016,7 @@ describe('credential_metadata from every message that resolves an issuance flow'
 	});
 });
 
-describe('superseded secret-bearing members are refused (LEGACY_SECRET_MEMBER)', () => {
+describe('credential response secret handling', () => {
 	describe('in a decrypted response', () => {
 		async function answerFor(body: unknown) {
 			const { transport, ws, signResponses } = await setup();
@@ -2955,6 +3058,29 @@ describe('superseded secret-bearing members are refused (LEGACY_SECRET_MEMBER)',
 			expect(JSON.stringify(response)).not.toContain(ISSUED);
 		});
 
+		it.each([
+			['missing notification', { credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }] }],
+			['an unsupported top-level member', {
+				notification_id: 'n', credentials: [{ credential: ISSUED }], auxiliary_data: [SECRET],
+			}],
+			['a secret inside display metadata', {
+				notification_id: 'n', credentials: [{ credential: ISSUED }],
+				credential_metadata: { display: [{ name: 'PID', auxiliary_data: [SECRET] }] },
+			}],
+			['ambiguous sources', {
+				notification_id: 'n', credential_metadata: { auxiliary_data: [SECRET] },
+				credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }],
+			}],
+			['incomplete batch', {
+				notification_id: 'n', credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }, { credential: 'second' }],
+			}],
+		])('declines encrypted auxiliary data with %s before reporting a usable credential', async (_, body) => {
+			const response = await answerFor(body);
+			expect(response.error).toContain('auxiliary data');
+			expect(response.credential_count).toBeUndefined();
+			expect(JSON.stringify(response)).not.toContain(SECRET);
+		});
+
 		it('still answers an ordinary response, so the refusal is the member and nothing else', async () => {
 			const response = await answerFor({
 				credentials: [{ credential: ISSUED }],
@@ -2973,6 +3099,21 @@ describe('superseded secret-bearing members are refused (LEGACY_SECRET_MEMBER)',
 			ws.simulateMessage({ flow_id: flowId, ...message });
 			return flowPromise;
 		}
+
+		it.each([
+			{ auxiliary_data: [SECRET] },
+			{ credential_metadata: { auxiliary_data: [SECRET] } },
+			{ credential_metadata: { claims: [{ path: ['bsc'], auxiliary_data: [SECRET] }] } },
+			{ credentials: [{ credential: 'plain.credential', auxiliary_data: [SECRET] }] },
+			{ credentials: [{ credential: 'plain.credential', credential_metadata: { auxiliary_data: [SECRET] } }] },
+		])('declines plain auxiliary data at every response level (#%#)', async fields => {
+			const result = await resolveWith({
+				type: 'flow_complete', credentials: [{ credential: 'plain.credential' }], ...fields,
+			});
+			expect(result.error?.code).toBe('UNSUPPORTED_AUXILIARY_DATA');
+			expect(result.credentials).toBeUndefined();
+			expect(JSON.stringify(result)).not.toContain(SECRET);
+		});
 
 		it('refuses a flow_complete carrying one, returning nothing of it', async () => {
 			const result = await resolveWith({

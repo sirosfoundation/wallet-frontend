@@ -115,13 +115,14 @@ describe('generateOpenid4vciProofs', () => {
 		const host = fakeHost({ sign: vi.fn().mockResolvedValue(signature) });
 		const { client, exporter } = makeClient([host]);
 
-		const [proof] = await client.generateOpenid4vciProofs([
+		const [{ jwt: proof, kid, publicKey }] = await client.generateOpenid4vciProofs([
 			{ nonce: 'the-nonce', audience: 'the-aud', issuer: 'the-iss' },
 		]);
 
 		const header = decodeProtectedHeader(proof);
 		expect(header).toMatchObject({ alg: 'ES256', typ: 'openid4vci-proof+jwt' });
-		expect((header.jwk as JWK).kty).toBe('EC');
+		expect(header.jwk).toMatchObject({ ...publicKey, kid });
+		expect(kid).toBe(publicKeyKid);
 
 		const payload = decodeJwt(proof);
 		expect(payload).toMatchObject({
@@ -140,7 +141,7 @@ describe('generateOpenid4vciProofs', () => {
 		const host = fakeHost({ keyAlgorithm: vi.fn().mockResolvedValue('ES384') });
 		const { client } = makeClient([host]);
 
-		const [proof] = await client.generateOpenid4vciProofs([
+		const [{ jwt: proof }] = await client.generateOpenid4vciProofs([
 			{ nonce: 'the-nonce', audience: 'the-aud', issuer: 'the-iss' },
 		]);
 

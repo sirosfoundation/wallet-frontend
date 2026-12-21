@@ -1,138 +1,105 @@
-import {
-	calculateJwkThumbprint,
-	EncryptJWT,
-	importJWK,
-	JWK,
-} from 'jose';
-import { DCAPIRequest } from './DCAPIRequest';
-import { DCAPIEnvelope, DCAPIEnvelopeSchema, DCAPIMode } from './resources';
-import { DCAPINativeMode, DCAPIWalletCompanionMode } from './modes';
+import type { JsonValue, PresentationRequest } from '@sirosfoundation/siros-wallet-core';
+import { requireWebOrigin } from '@/lib/wallet-core/origin';
 
+type CompanionRequest = Exclude<PresentationRequest, string>;
+
+// The companion transports JSON members separately in the popup URL. Keep their
+// original text, including transaction bytes and any duplicate members Rust must reject.
+function requestData(params: URLSearchParams): Pick<CompanionRequest, 'protocol' | 'data'> {
+	const signed = params.has('request');
+	const members: string[] = [];
+	const seen = new Set<string>();
+	params.forEach((value, key) => {
+		if (seen.has(key)) throw new Error('Duplicate companion parameter');
+		seen.add(key);
+		if (key === 'request_id' || key === 'client_id') return;
+		let encoded = JSON.stringify(value);
+		if (signed) {
+			if (key !== 'request' || !value) throw new Error('Invalid signed companion envelope');
+		} else if (key === 'response_uri') {
+			// The opener's page URL is a callback detail. Delivery uses postMessage.
+			return;
+		} else if (['client_metadata', 'dcql_query', 'transaction_data'].includes(key)) {
+			JSON.parse(value); // Require exactly one complete JSON value before embedding it.
+			encoded = value;
+		} else if (!['response_type', 'response_mode', 'nonce', 'state'].includes(key)) {
+			throw new Error('Unsupported companion parameter');
+		}
+		members.push(JSON.stringify(key) + ':' + encoded);
+	});
+	return {
+		protocol: signed ? 'openid4vp-v1-signed' : 'openid4vp-v1-unsigned',
+		data: '{' + members.join(',') + '}',
+	};
+}
+
+async function handshake(opener: Window, requestId: string, signal: AbortSignal): Promise<string> {
+	signal.throwIfAborted();
+	const listeners = new AbortController();
+	let timeout: number | undefined;
+	try {
+		return await new Promise<string>((resolve, reject) => {
+			timeout = window.setTimeout(() => reject(new Error('Origin handshake timeout')), 5000);
+			signal.addEventListener('abort', () => reject(signal.reason), { signal: listeners.signal });
+			window.addEventListener('message', event => {
+				if (event.source !== opener || event.data?.type !== 'WC_ORIGIN_ACK') return;
+				if (event.data.requestId !== requestId || !event.origin || event.origin === 'null') {
+					reject(new Error('Invalid companion acknowledgement'));
+				} else {
+					resolve(event.origin);
+				}
+			}, { signal: listeners.signal });
+			// Only the correlation ID is public until the browser identifies the opener.
+			opener.postMessage({ type: 'WC_ORIGIN_CHECK', requestId }, '*');
+		});
+	} finally {
+		listeners.abort();
+		window.clearTimeout(timeout);
+	}
+}
+
+/** A single request and its reply to the browser-verified companion window. */
 export class DCAPISession {
-	readonly request: DCAPIRequest;
-	readonly envelope: DCAPIEnvelope;
-	readonly mode: DCAPIMode;
+	readonly #params: URLSearchParams;
+	#started = false;
+	#reply?: (payload: JsonValue) => void;
 
 	constructor(url: URL) {
-		this.envelope = this.#parseDCAPIEnvelope(url);
-		this.mode = this.#detectMode();
-		this.request = new DCAPIRequest(url);
+		this.#params = new URLSearchParams(url.search);
 	}
 
-	async initialize(): Promise<void> {
-		if (!this.request.dcqlQuery?.credentials?.length) {
-			throw new Error('No credentials in DCQL query');
+	async initialize(signal: AbortSignal): Promise<CompanionRequest> {
+		if (this.#started) throw new Error('Companion session already started');
+		this.#started = true;
+		const opener: Window | null = window.opener;
+		const requestId = this.#params.get('request_id');
+		if (!opener || opener.closed || !requestId) throw new Error('Missing companion window or request ID');
+		const request = requestData(this.#params);
+		const verifiedOrigin = await handshake(opener, requestId, signal);
+		signal.throwIfAborted();
+		requireWebOrigin(verifiedOrigin);
+		const reportedOrigin = this.#params.get('client_id');
+		if (reportedOrigin !== null && reportedOrigin !== verifiedOrigin) throw new Error('Companion origin mismatch');
+
+		function checkOpener() {
+			if (window.opener !== opener || opener?.closed) throw new Error('Companion window changed');
 		}
-		if (!this.request.nonce) {
-			throw new Error('Missing required nonce parameter for DC API request');
-		}
-
-		if (this.request.isSigned) {
-			await this.request.verifySignature();
-		}
-
-		if (this.request.isSigned && !this.request.expectedOrigins?.length) {
-			throw new Error('Signed request missing required expected_origins');
-		}
-
-		await this.mode.initialize(this.envelope);
-		await this.mode.originHandshake(
-			this.envelope,
-			this.request.expectedOrigins,
-		);
+		checkOpener();
+		this.#reply = payload => {
+			signal.throwIfAborted();
+			checkOpener();
+			if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Missing wallet response');
+			const result = typeof payload.error === 'string' ? payload : { response: payload };
+			opener.postMessage({ ...result, type: 'WC_WALLET_RESPONSE', requestId }, verifiedOrigin);
+			window.close();
+		};
+		return { ...request, verifiedOrigin };
 	}
 
-	get verifiedOrigin(): string {
-		return this.mode.verifiedOrigin;
-	}
-
-	get requestId(): string {
-		return this.envelope.requestId;
-	}
-
-	get selectedCredentialIDs(): string[] {
-		return this.envelope.selectedCredentialIDs;
-	}
-
-	public async verifierJwkThumbprint(): Promise<string | null> {
-		if (this.request.responseMode !== 'dc_api.jwt') return null;
-		if (!this.request.clientMetadata) return null;
-
-		const encKey = this.request.clientMetadata?.jwks?.keys?.find(
-			(k: Record<string, unknown>) => k.use === 'enc'
-		);
-		if (!encKey) return null;
-
-		return await calculateJwkThumbprint(encKey as JWK, 'sha256');
-	}
-
-	public async sendResponse(vpToken: Record<string, string[]>): Promise<void> {
-		const payload = this.request.responseMode === 'dc_api.jwt'
-			? { response: await this.#encryptResponse(vpToken) }
-			: { vp_token: vpToken };
-
-		this.mode.send({ requestId: this.requestId, payload });
-		this.close();
-	}
-
-	public sendErrorAndClose(error: 'user_cancelled' | 'access_denied'): void {
-		this.mode.send({ requestId: this.requestId, payload: { error } });
-		this.close();
-	}
-
-	public close(): void {
-		this.mode.close();
-	}
-
-	#parseDCAPIEnvelope(url: URL): DCAPIEnvelope {
-		return DCAPIEnvelopeSchema.parse({
-			requestId: url.searchParams.get('request_id'),
-			requestProtocol: url.searchParams.get('request_protocol') ?? undefined,
-			requestOrigin: url.searchParams.get('request_origin') ?? undefined,
-			selectedCredentialIDs: url.searchParams.getAll('selected_credential_id'),
-		});
-	}
-
-	#detectMode(): DCAPIMode {
-		if (window.opener) {
-			return new DCAPIWalletCompanionMode();
-		}
-
-		if (window.nativeWrapper) {
-			return new DCAPINativeMode();
-		}
-
-		throw new Error('Unable to detect DC API mode, no supported environment detected');
-	}
-
-	async #encryptResponse(vpToken: Record<string, string[]>): Promise<string> {
-		if (!this.request.clientMetadata?.jwks?.keys?.length) {
-			throw new Error('dc_api.jwt response_mode requires client_metadata.jwks');
-		}
-
-		// Find encryption key (use='enc')
-		const encKey = this.request.clientMetadata.jwks.keys.find(
-			(k: Record<string, unknown>) => k.use === 'enc'
-		);
-		if (!encKey) {
-			throw new Error('No encryption key found in client_metadata.jwks');
-		}
-
-		const alg = (encKey.alg as string)
-			|| this.request.clientMetadata.authorization_encrypted_response_alg
-			|| 'ECDH-ES';
-		const enc = this.request.clientMetadata.authorization_encrypted_response_enc || 'A128GCM';
-
-		const publicKey = await importJWK(encKey as JWK, alg);
-
-		const jwe = await new EncryptJWT({ vp_token: vpToken })
-			.setProtectedHeader({
-				alg,
-				enc,
-				kid: encKey.kid as string | undefined,
-			})
-			.encrypt(publicKey);
-
-		return jwe;
+	respond(payload: JsonValue): void {
+		const reply = this.#reply;
+		if (!reply) throw new Error('No verified companion session');
+		this.#reply = undefined;
+		reply(payload);
 	}
 }

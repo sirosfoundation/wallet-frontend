@@ -1,5 +1,5 @@
 export { RESPONSE_ENCS, RESPONSE_KEY_ALGS } from './algorithms';
-export { ClientHeldEncryptionKeys } from './ClientHeldEncryptionKeys';
+export { ClientHeldEncryptionKeys, carriesAuxiliaryData } from './ClientHeldEncryptionKeys';
 export type {
 	CredentialResponseEncryptionRequest,
 	DecryptControlFields,

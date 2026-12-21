@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, waitFor } from '@testing-library/react';
 import OpenIDFlowCallback from './OpenIDFlowCallback';
+import OpenID4VPContext from '@/context/OpenID4VPContext';
+import useOID4VPFlow from '@/hooks/useOID4VPFlow';
 
 const { log, flow } = vi.hoisted(() => ({
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -21,8 +23,7 @@ vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn(
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useErrorDialog', () => ({ default: () => ({ displayError: vi.fn() }) }));
 vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: () => flow }));
-vi.mock('@/hooks/useOID4VPFlow', () => ({ default: () => ({}) }));
-vi.mock('@/context/OpenID4VPContext', () => ({ default: {} }));
+vi.mock('@/hooks/useOID4VPFlow', () => ({ default: vi.fn() }));
 vi.mock('@/context/TxCodeInputContext', () => ({
 	useTxCodeInput: () => ({ requestTxCode: vi.fn(), state: { isOpen: false }, handleSubmit: vi.fn(), handleCancel: vi.fn() }),
 }));
@@ -30,15 +31,24 @@ vi.mock('@/components/Popups/TxCodeInputPopup', () => ({ TxCodeInputPopup: () =>
 vi.mock('@/components/Popups/IssuanceWarningPopup', () => ({ default: () => null }));
 vi.mock('@/components/Shared/Spinner', () => ({ default: () => null }));
 vi.mock('@/hooks/useStatusContext', () => ({ useStatusContext: () => ({ blockUpdates: () => () => undefined }) }));
-vi.mock('@/lib/openid-flow/platforms/dc-api', () => ({ DCAPISession: {} }));
-vi.mock('@/components/flows/PresentCredentialsFlow', () => ({
-	ConformantCredentials: {},
-	PresentCredentialsFlow: () => null,
-	usePresentCredentialsFlow: () => ({}),
-}));
+vi.mock('@/components/Popups/WalletReview', () => ({ default: () => null }));
+vi.mock('@/components/Popups/PopupLayout', () => ({ default: () => null }));
+vi.mock('@/components/Buttons/Button', () => ({ default: () => null }));
 
 const SEED = 'ef'.repeat(16);
 const CREDENTIAL = 'eyJhbGciOiJFUzI1NiJ9.issued.credential~disclosure~';
+
+it('passes the configured proof factory to the presentation flow without opening a worker on render', () => {
+	window.history.pushState({}, '', '/cb?client_id=client&request_uri=https%3A%2F%2Fexample.org%2Frequest');
+	const openProofs = vi.fn();
+	const authenticate = vi.fn();
+	render(<OpenID4VPContext.Provider value={{ openProofs, authenticate }}><OpenIDFlowCallback /></OpenID4VPContext.Provider>);
+	expect(useOID4VPFlow).toHaveBeenCalledWith(
+		expect.objectContaining({ type: 'presentation_request' }), expect.any(Function), { openProofs, authenticate },
+	);
+	expect(openProofs).not.toHaveBeenCalled();
+	expect(authenticate).not.toHaveBeenCalled();
+});
 
 describe('OpenIDFlowCallback: logging a completed offer', () => {
 	beforeEach(() => {

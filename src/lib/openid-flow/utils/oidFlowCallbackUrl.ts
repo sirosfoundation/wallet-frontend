@@ -39,7 +39,8 @@ export function parseOIDFlowCallbackUrl(url: URL): OIDFlowCallbackURL {
 	// authorization request
 	if (
 		url.searchParams.get('client_id') &&
-		url.searchParams.get('request_uri')
+		(url.searchParams.has('request_uri') ||
+			(url.searchParams.has('response_type') && url.searchParams.has('dcql_query')))
 	) return {
 		protocol: 'oid4vp',
 		type: 'presentation_request',

@@ -51,6 +51,9 @@ importers:
       '@sirosfoundation/result':
         specifier: workspace:*
         version: link:packages/result
+      '@sirosfoundation/siros-wallet-core':
+        specifier: link:vendor/siros-wallet-core
+        version: link:vendor/siros-wallet-core
       '@sirosfoundation/wcc-types':
         specifier: 0.1.0-beta.1
         version: 0.1.0-beta.1

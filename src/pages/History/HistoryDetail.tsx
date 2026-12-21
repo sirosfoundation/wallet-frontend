@@ -1,8 +1,7 @@
 // External libraries
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useContext } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { logger } from '@/logger';
 
 // Contexts
 import SessionContext from '@/context/SessionContext';
@@ -21,17 +20,8 @@ const HistoryDetail = () => {
 	const history = useFetchPresentations(keystore, null, transactionId);
 	const navigate = useNavigate();
 
-	// a history item can have more than one presentations (a history item is a transaction)
-	const [selectedHistoryItem, setSelectedHistoryItem] = useState([]);
+	const selectedHistoryItem = history[transactionId] ?? [];
 	const { t } = useTranslation();
-
-	logger.debug('history', history);
-
-	useEffect(() => {
-		if (transactionId && history && Object.keys(history).length > 0) {
-			setSelectedHistoryItem(Object.values(history)[0]);
-		}
-	}, [history, transactionId]);
 
 	return (
 			<div className="px-6 sm:px-12 w-full">

@@ -404,6 +404,7 @@
 			"title": "Fel vid utfärdning av intyg"
 		},
 		"vpFlowError": {
+			"transportDisabled": "Din plånboksleverantör har inaktiverat delning av intyg via QR-koder och länkar. Kontakta leverantören för att aktivera funktionen.",
 			"description": "Ett fel inträffade under intygsverifieringen. Försök igen.",
 			"title": "Verifieringsfel"
 		}

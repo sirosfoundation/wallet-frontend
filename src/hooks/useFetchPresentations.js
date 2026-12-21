@@ -1,92 +1,67 @@
 import { useState, useEffect, useContext } from 'react';
+import { CredentialVerificationError } from 'wallet-common';
 import { compareBy, reverse } from '@/lib/utils';
-import { logger } from '../logger';
-
-// Context
+import { readReceipt } from '@/lib/wallet-core/history';
 import CredentialsContext from '@/context/CredentialsContext';
-
-import { CredentialVerificationError } from "wallet-common";
+import { logger } from '../logger';
 
 const useFetchPresentations = (keystore, batchId = null, transactionId = null) => {
 	const [history, setHistory] = useState([]);
 	const { parseCredential, credentialEngine } = useContext(CredentialsContext);
 
 	useEffect(() => {
-		const fetchPresentations = async () => {
-			logger.debug('FetchPresentations');
-			try {
-				let presentations = await keystore.getAllPresentations();
-				if (presentations.length === 0) {
-					setHistory([]);
-					return;
-				}
+		let active = true;
+		async function fetchPresentations() {
+			const stored = await keystore.getAllPresentations() ?? [];
+			const rows = stored
+				.filter(p => transactionId == null || p.transactionId === Number(transactionId))
+				.sort(reverse(compareBy(p => p.presentationTimestampSeconds)))
+				.map(presentation => ({ presentation, cards: readReceipt(presentation.data) }));
+			if (!rows.length) return [];
 
-				const allCredentials = (await keystore.getAllCredentials()) || [];
-				const credentialById = new Map(
-					allCredentials.map(c => [String(c.credentialId), c])
-				);
+			// Receipts are self-contained. Older entries can hold a disclosed credential.
+			const needsCredentials = batchId != null || rows.some(({ presentation, cards }) => !cards && presentation.data);
+			const credentials = needsCredentials ? await keystore.getAllCredentials() ?? [] : [];
+			const byId = new Map(credentials.map(c => [c.credentialId, c]));
+			const transactions = new Set(rows.filter(({ presentation: p }) =>
+				batchId == null || p.usedCredentialIds.some(id => byId.get(id)?.batchId === Number(batchId))
+			).map(({ presentation }) => presentation.transactionId));
+			if (!transactions.size) return [];
 
-				if (batchId) {
-					const instances = allCredentials.filter((credential) => credential.batchId === parseInt(batchId));
-					const credentialsIds = instances.map((instance) => instance.credentialId);
-
-					const transactionIds = presentations.filter((p) =>
-						credentialsIds.reduce((acc, val) => acc || p.usedCredentialIds.includes(val), false)
-					).map(p => p.transactionId);
-
-					presentations = presentations.filter((p) =>
-						transactionIds.includes(p.transactionId)
-					);
-
-					if (presentations.length === 0) {
-						setHistory([]);
-						return;
-					}
-				}
-
-				if (transactionId) {
-					presentations = presentations.filter((p) => p.transactionId === parseInt(transactionId));
-					if (presentations.length === 0) {
-						setHistory([]);
-						return;
-					}
-				}
-
-				const presentationsTransformed = await Promise.all(presentations
-					.sort(reverse(compareBy(presentation => presentation.presentationTimestampSeconds)))
-					.map(async (presentation) => {
-
-						const firstUsedId = String(presentation.usedCredentialIds?.[0] ?? "");
-						const firstVC = credentialById.get(firstUsedId);
-
+			const entries = await Promise.all(rows.filter(({ presentation }) => transactions.has(presentation.transactionId))
+				.map(async ({ presentation, cards }) => {
+					if (cards || !presentation.data) return { presentation, cards: cards ?? [] };
+					const first = byId.get(presentation.usedCredentialIds[0]);
+					try {
 						const parsedCredential = await parseCredential({
 							...presentation,
-							credentialConfigurationId: firstVC?.credentialConfigurationId ?? null,
-							credentialIssuerIdentifier: firstVC?.credentialIssuerIdentifier ?? null,
+							credentialConfigurationId: first?.credentialConfigurationId ?? null,
+							credentialIssuerIdentifier: first?.credentialIssuerIdentifier ?? null,
 						});
-
 						const { credentialVerifyingEngine } = await credentialEngine;
 						const result = await credentialVerifyingEngine.verify({ rawCredential: presentation.data, opts: {} });
-
 						return {
-							presentation,
-							parsedCredential,
-							result,
-							isExpired: result.success === false && result.error === CredentialVerificationError.ExpiredCredential,
-						}
-					})
-				);
-				const presentationsGroupedByTransactionId = presentationsTransformed.reduce((acc, p) => {
-					acc[p.presentation.transactionId] = acc[p.presentation.transactionId] ? [...acc[p.presentation.transactionId], p] : [p];
-					return acc;
-				}, {});
-				setHistory(presentationsGroupedByTransactionId);
-			} catch (error) {
-				logger.error('Error fetching presentations:', error);
-			}
-		};
+							presentation, parsedCredential, result,
+							isExpired: !result.success && result.error === CredentialVerificationError.ExpiredCredential,
+						};
+					} catch {
+						// Keep the transaction visible if an older credential can no longer be decoded.
+						return { presentation, cards: [] };
+					}
+				}));
+			return entries.reduce((groups, entry) => {
+				(groups[entry.presentation.transactionId] ??= []).push(entry);
+				return groups;
+			}, {});
+		}
 
-		fetchPresentations();
+		fetchPresentations().then(result => {
+			if (active) setHistory(result);
+		}).catch(() => {
+			if (active) setHistory([]);
+			logger.error('Error fetching presentations');
+		});
+		return () => { active = false; };
 	}, [keystore, batchId, transactionId, credentialEngine, parseCredential]);
 
 	return history;

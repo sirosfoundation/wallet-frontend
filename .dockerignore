@@ -12,3 +12,6 @@ README.md
 # Exclude local env files to prevent them from overriding Docker build args
 .env.local
 .env.*.local
+# The wallet engine is built once on the host for every target architecture.
+vendor/*
+!vendor/siros-wallet-core

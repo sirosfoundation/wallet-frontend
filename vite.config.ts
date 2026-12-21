@@ -1,4 +1,5 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -10,6 +11,11 @@ import { InjectConfigPlugin } from './vite-plugins';
 
 export default defineConfig(async ({ mode, command }) => {
 	const env = loadEnv(mode, process.cwd(), '');
+	// Only the circuit identifiers enter the base wallet. All proving code loads on approval.
+	const revision = readFileSync('.siros-wallet-core-rev', 'utf8').trim();
+	if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Invalid wallet-core revision');
+	const manifest = resolve('public/wallet-prover', revision, 'systems.js');
+	const systems = existsSync(manifest) ? (await import(pathToFileURL(manifest).href)).proofSystems : [];
 
 	mkdirSync(resolve('public'), { recursive: true });
 
@@ -22,6 +28,7 @@ export default defineConfig(async ({ mode, command }) => {
 	return {
 		base: './',
 		define: {
+			'import.meta.env.SIROS_PROOF_SYSTEMS': JSON.stringify(systems),
 			'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.npm_package_version),
 			'import.meta.env.VITE_BUILD_ID': JSON.stringify(buildId)
 		},
@@ -44,6 +51,7 @@ export default defineConfig(async ({ mode, command }) => {
 				manifest: false, // Vite will use `public/manifest.json` automatically
 				injectManifest: {
 					globPatterns: ['**/*.{js,css,html,ico,jpg,jpeg,png,svg,webp,woff,woff2,wasm}'],
+					globIgnores: ['wallet-prover/**'],
 					maximumFileSizeToCacheInBytes: env.GENERATE_SOURCEMAP === 'true' ? 16 * 1024 * 1024 : 8 * 1024 * 1024,
 					additionalManifestEntries: [
 						{ url: './manifest.json', revision: env.BRANDING_HASH },

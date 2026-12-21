@@ -404,6 +404,7 @@
 			"title": "Credential Issuance Error"
 		},
 		"vpFlowError": {
+			"transportDisabled": "Your wallet provider has disabled sharing credentials via QR codes and links. Contact your provider to enable this feature.",
 			"description": "An error occurred during credential verification. Please try again.",
 			"title": "Verification Error"
 		}

@@ -1,233 +1,107 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+// @vitest-environment jsdom
+import { StrictMode } from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { PresentationServices } from '@/lib/wallet-core/present';
+import type { ReviewScreen } from '@sirosfoundation/siros-wallet-core';
+import useOID4VPFlow from './useOID4VPFlow';
 
-import { useOID4VPFlow, type OID4VPErrorActions } from './useOID4VPFlow';
-import type { OID4VPFlowResult } from '@/lib/openid-flow/types/OID4VPTypes';
-import type { DCAPIRequest } from '@/lib/openid-flow/platforms/dc-api';
-import { OIDFlowError } from '@/lib/openid-flow/errors';
-import type { DcqlQuery } from 'dcql';
-
-const mocks = vi.hoisted(() => ({
-	matchCredentials: vi.fn(),
-	reportNoMatchingCredentials: vi.fn(),
-	releaseFlow: vi.fn(),
-	transport: { transportType: 'websocket' as string },
+const wallet = vi.hoisted(() => ({
+	account: 'alice', ready: false, direct: true, present: vi.fn(), release: vi.fn(), fail: vi.fn(), finish: vi.fn(),
 }));
 
-vi.mock('@/lib/services/CredentialMatchingService', () => ({
-	matchCredentials: mocks.matchCredentials,
+vi.mock('@/config', () => ({ get DIRECT_TRANSPORT_ALLOWED() { return wallet.direct; } }));
+vi.mock('@/context/SessionContext', async () => ({
+	default: (await import('react')).createContext({ keystore: {
+		isOpen: () => !!wallet.account, getUserHandleB64u: () => wallet.account,
+		getCalculatedWalletState: () => wallet.ready ? { credentials: [] } : null,
+	} }),
 }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { resolvedLanguage: 'de' }, t: (s: string) => s }) }));
+vi.mock('./useErrorDialog', () => ({ default: () => ({ displayError: wallet.fail }) }));
+vi.mock('./useStatusContext', () => ({ useStatusContext: () => ({ blockUpdates: () => wallet.release }) }));
+vi.mock('./useWalletInventory', () => ({ useWalletInventory: () => async () => ({}) }));
+vi.mock('./useWscdManagerClient', () => ({ useWscdManagerClient: () => ({}) }));
+vi.mock('@/lib/wallet-core/network', () => ({ walletNetwork: () => ({}) }));
+vi.mock('@/lib/wallet-core/history', () => ({ savePresentation: vi.fn() }));
+vi.mock('@/lib/wallet-core/present', () => ({ present: wallet.present }));
 
-vi.mock('@/context/OIDFlowTransportContext', () => ({
-	useOIDFlowTransportSafe: () => ({
-		transportType: mocks.transport.transportType,
-		transport: { reportNoMatchingCredentials: mocks.reportNoMatchingCredentials, releaseFlow: mocks.releaseFlow },
-		trustEvaluators: { evaluateVerifierTrust: async () => ({ trusted: true, name: 'Test Verifier' }) },
-	}),
-}));
+const request = {
+	protocol: 'oid4vp', type: 'presentation_request',
+	url: new URL('openid4vp://?client_id=client&request_uri=https%3A%2F%2Fexample.org%2Frequest%3Fv%3D%252F'),
+} as const;
+const start = () => renderHook(() => useOID4VPFlow(request, wallet.finish), { wrapper: StrictMode });
 
-vi.mock('@/context/SessionContext', async () => {
-	const { createContext } = await vi.importActual<typeof import('react')>('react');
-	return { default: createContext({ keystore: {}, api: {} }) };
+beforeEach(() => {
+	vi.clearAllMocks();
+	wallet.account = 'alice';
+	wallet.ready = true;
+	wallet.direct = true;
 });
 
-vi.mock('@/context/CredentialsContext', async () => {
-	const { createContext } = await vi.importActual<typeof import('react')>('react');
-	return { default: createContext({ vcEntityList: [] }) };
+it('explains a WebSocket-only policy before a QR request reaches the wallet', async () => {
+	wallet.direct = false;
+	const view = start();
+	await waitFor(() => expect(wallet.fail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+		description: 'openIdCallback.vpFlowError.transportDisabled', onClose: wallet.finish,
+	})));
+	expect(wallet.present).not.toHaveBeenCalled();
+	expect(wallet.release).toHaveBeenCalledOnce();
+	view.unmount();
 });
 
-vi.mock('./useOIDFlowSignHandler', () => ({
-	useOIDFlowSignHandler: () => ({ signPresentation: vi.fn() }),
-}));
-
-const dcqlQuery = {
-	credentials: [{ id: 'pid', format: 'dc+sd-jwt', meta: { vct_values: ['urn:eudi:pid:1'] } }],
-} as unknown as DcqlQuery.Input;
-
-const verifierInfo = { name: 'Test Verifier' };
-
-const noMatch = {
-	matches: [],
-	code: 'NO_MATCHING_CREDENTIALS',
-	no_match_reason: 'No credentials match DCQL query',
-	missing_types: ['urn:eudi:pid:1'],
-};
-
-const engineNoMatch = {
-	success: false,
-	error: {
-		code: 'NO_MATCHING_CREDENTIALS',
-		message: 'You do not have a credential that matches this request',
-		details: { redirect_uri: 'https://verifier.example.com/cb#error=access_denied' },
-	},
-};
-
-function renderFlow() {
-	const onError = vi.fn<(error: Error, actions?: OID4VPErrorActions) => void>();
-	const { result, unmount } = renderHook(() => useOID4VPFlow({
-		onError,
-		onCredentialSelection: vi.fn().mockResolvedValue(new Map()),
-	}));
-	return { result, onError, unmount };
-}
-
-/**
- * Run a credential selection the way the presentation page does, with the
- * state updates the hook makes along the way wrapped in act().
- */
-async function selectCredentials() {
-	const { result, onError } = renderFlow();
-
-	let flowResult: OID4VPFlowResult | undefined;
-	await act(async () => {
-		flowResult = await result.current.handleCredentialSelection(verifierInfo, dcqlQuery);
+it('waits for the wallet, reviews the original request once and returns the precise choice', async () => {
+	wallet.ready = false;
+	const chosen = vi.fn();
+	wallet.present.mockImplementationOnce(async (_, __, host: PresentationServices) => {
+		chosen(await host.review({} as ReviewScreen));
+		return { status: 'presented', delivery: { channel: 'posted' } };
 	});
-
-	return { flowResult: flowResult!, onError, actions: onError.mock.calls[0]?.[1] };
-}
-
-describe('useOID4VPFlow / no matching credentials', () => {
-	beforeEach(() => {
-		mocks.transport.transportType = 'websocket';
-		mocks.matchCredentials.mockReset();
-		mocks.reportNoMatchingCredentials.mockReset();
-		mocks.reportNoMatchingCredentials.mockResolvedValue(null);
-	});
-
-	it('fails with the local error and names the missing types, without contacting the engine', async () => {
-		mocks.matchCredentials.mockReturnValue(noMatch);
-
-		const { flowResult, onError } = await selectCredentials();
-
-		expect(mocks.reportNoMatchingCredentials).not.toHaveBeenCalled();
-		expect(flowResult).toEqual({
-			success: false,
-			error: {
-				code: 'NO_MATCHING_CREDENTIALS',
-				message: 'No credentials match DCQL query',
-				details: { missing_types: ['urn:eudi:pid:1'] },
-			},
-		});
-		expect(onError).toHaveBeenCalledWith(expect.any(OIDFlowError), expect.objectContaining({
-			reportNoMatchingCredentials: expect.any(Function),
-		}));
-	});
-
-	it('reports once when asked, and returns the verifier redirect from the engine', async () => {
-		mocks.matchCredentials.mockReturnValue(noMatch);
-		mocks.reportNoMatchingCredentials.mockResolvedValue(engineNoMatch);
-
-		const { actions } = await selectCredentials();
-
-		expect(await actions!.reportNoMatchingCredentials()).toBe('https://verifier.example.com/cb#error=access_denied');
-		expect(await actions!.reportNoMatchingCredentials()).toBeUndefined();
-		expect(mocks.reportNoMatchingCredentials).toHaveBeenCalledTimes(1);
-	});
-
-	it('ignores an engine answer with any other code', async () => {
-		mocks.matchCredentials.mockReturnValue(noMatch);
-		mocks.reportNoMatchingCredentials.mockResolvedValue({
-			success: false,
-			error: { code: 'UNKNOWN_FLOW', message: 'Flow not found', details: { redirect_uri: 'https://evil.example.com' } },
-		});
-
-		const { actions } = await selectCredentials();
-
-		expect(await actions!.reportNoMatchingCredentials()).toBeUndefined();
-	});
-
-	it('returns no redirect when the engine does not answer', async () => {
-		mocks.matchCredentials.mockReturnValue(noMatch);
-
-		const { actions } = await selectCredentials();
-
-		expect(await actions!.reportNoMatchingCredentials()).toBeUndefined();
-		expect(mocks.reportNoMatchingCredentials).toHaveBeenCalledTimes(1);
-	});
-
-	it('does not report to an engine that is not orchestrating the flow', async () => {
-		mocks.transport.transportType = 'http_proxy';
-		mocks.matchCredentials.mockReturnValue(noMatch);
-
-		const { actions } = await selectCredentials();
-
-		expect(await actions!.reportNoMatchingCredentials()).toBeUndefined();
-		expect(mocks.reportNoMatchingCredentials).not.toHaveBeenCalled();
-	});
-
-	it('does not report for errors other than a no-match', async () => {
-		mocks.matchCredentials.mockImplementation(() => {
-			throw new Error('wallet state unavailable');
-		});
-
-		const { flowResult, actions } = await selectCredentials();
-
-		expect(flowResult.error?.code).toBe('SELECTION_ERROR');
-		expect(await actions!.reportNoMatchingCredentials()).toBeUndefined();
-		expect(mocks.reportNoMatchingCredentials).not.toHaveBeenCalled();
-	});
-
-	it('does not report a DC API no-match to the engine', async () => {
-		mocks.matchCredentials.mockReturnValue(noMatch);
-		const { result, onError } = renderFlow();
-
-		let flowResult: OID4VPFlowResult | undefined;
-		await act(async () => {
-			flowResult = await result.current.handleDCAPIRequest(
-				{ isSigned: false, dcqlQuery } as unknown as DCAPIRequest,
-				[],
-				'https://verifier.example.com',
-			);
-		});
-
-		expect(flowResult!.error?.details).toEqual({ missing_types: ['urn:eudi:pid:1'] });
-		expect(await onError.mock.calls[0][1]!.reportNoMatchingCredentials()).toBeUndefined();
-		expect(mocks.reportNoMatchingCredentials).not.toHaveBeenCalled();
-	});
-
-	it('leaves the consent path alone when credentials do match', async () => {
-		mocks.matchCredentials.mockReturnValue({
-			matches: [{ input_descriptor_id: 'pid', credential_id: '1', format: 'dc+sd-jwt' }],
-		});
-
-		const { flowResult, onError } = await selectCredentials();
-
-		expect(flowResult.success).toBe(true);
-		expect(onError).not.toHaveBeenCalled();
-		expect(mocks.reportNoMatchingCredentials).not.toHaveBeenCalled();
-	});
+	const view = start();
+	expect(wallet.present).not.toHaveBeenCalled();
+	wallet.ready = true;
+	view.rerender();
+	await waitFor(() => expect(view.result.current).toHaveProperty('screen'));
+	const prompt = view.result.current;
+	if (!prompt || !('screen' in prompt)) throw new Error('Review missing');
+	const choice = { plan: 1, slots: [[2], [1, 0]] };
+	act(() => prompt.onClose(choice));
+	await waitFor(() => expect(wallet.finish).toHaveBeenCalledTimes(1));
+	expect(wallet.present).toHaveBeenCalledTimes(1);
+	expect(wallet.present.mock.calls[0][1]).toBe(request.url.href);
+	expect(chosen).toHaveBeenCalledWith(choice);
+	expect(wallet.release).toHaveBeenCalledTimes(1);
+	view.unmount();
 });
 
-describe('useOID4VPFlow / cancelling releases the flow', () => {
-	beforeEach(() => {
-		mocks.transport.transportType = 'websocket';
-		mocks.matchCredentials.mockReset();
-		mocks.releaseFlow.mockReset();
+it('aborts an open review on account switch without reusing the request', async () => {
+	wallet.present.mockImplementationOnce((_, __, host: PresentationServices) => host.review({} as ReviewScreen));
+	const view = start();
+	await waitFor(() => expect(view.result.current).toHaveProperty('screen'));
+	wallet.account = 'bob';
+	view.rerender();
+	expect(view.result.current).toBeUndefined();
+	await waitFor(() => expect(wallet.release).toHaveBeenCalledTimes(1));
+	expect(wallet.present).toHaveBeenCalledTimes(1);
+	expect(wallet.present.mock.calls[0][2].signal.aborted).toBe(true);
+	expect(wallet.fail).not.toHaveBeenCalled();
+	view.unmount();
+});
+
+it('withholds errors from unverified recipients and asks before returning one to a verified recipient', async () => {
+	const answers = vi.fn();
+	wallet.present.mockImplementationOnce(async (_, __, host: PresentationServices) => {
+		for (const kind of ['unverified', 'verifier'] as const) {
+			answers(await host.heldError({ flow_id: 'a', error: 'invalid_request', recipient: { kind, host: 'example.org' } }));
+		}
+		return { status: 'refused', delivery: { channel: 'posted' } };
 	});
-
-	it('releases the flow when the user cancels the selection', async () => {
-		mocks.matchCredentials.mockReturnValue({
-			matches: [{ input_descriptor_id: 'pid', credential_id: '1', format: 'dc+sd-jwt' }],
-		});
-		const { result } = renderHook(() => useOID4VPFlow({
-			onCredentialSelection: vi.fn().mockRejectedValue(new OIDFlowError({ code: 'USER_CANCELLED', message: 'User cancelled' })),
-		}));
-
-		let flowResult: OID4VPFlowResult | undefined;
-		await act(async () => {
-			flowResult = await result.current.handleCredentialSelection(verifierInfo, dcqlQuery);
-		});
-
-		expect(flowResult!.error?.code).toBe('USER_CANCELLED');
-		expect(mocks.releaseFlow).toHaveBeenCalledTimes(1);
-	});
-
-	it('releases the flow on unmount', () => {
-		const { unmount } = renderFlow();
-		expect(mocks.releaseFlow).not.toHaveBeenCalled();
-
-		unmount();
-
-		expect(mocks.releaseFlow).toHaveBeenCalledTimes(1);
-	});
+	const view = start();
+	await waitFor(() => expect(view.result.current).toHaveProperty('recipient', 'example.org'));
+	expect(answers).toHaveBeenCalledExactlyOnceWith({ act: 'dismiss' });
+	const prompt = view.result.current;
+	if (!prompt || 'screen' in prompt) throw new Error('Error release missing');
+	act(() => prompt.onClose('return'));
+	await waitFor(() => expect(answers).toHaveBeenLastCalledWith({ act: 'return' }));
+	view.unmount();
 });
