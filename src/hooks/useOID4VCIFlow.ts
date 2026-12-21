@@ -9,6 +9,8 @@ import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
 import { toast } from '@/context/toaster';
 import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
+import type { DiffInput } from '@/lib/verifiable-credentials';
+import { diffCredentials } from '@/lib/verifiable-credentials/diff';
 import CredentialsContext from '@/context/CredentialsContext';
 import { logger } from '@/logger';
 import { dispatchCredentialNotifications } from '@/lib/openid-flow/utils/credentialNotifications';
@@ -773,7 +775,7 @@ function groupByConfiguration(
 }
 
 /**
- * All credentials of a batch are alike, so parsing one validates it.
+ * Validates a batch and builds its storage entries.
  */
 async function prepareBatch(
 	batch: IssuedCredential[],
@@ -812,18 +814,46 @@ async function prepareBatch(
 		};
 	}));
 
-	const parseResult = await parsingEngine.parse({
-		rawCredential: credentialsToStore[0].data,
-		credentialIssuer: {
-			credentialIssuerIdentifier: credentialIssuer,
-			credentialConfigurationId,
-		},
-	});
-	if (parseResult.success === false) {
-		throw new Error(`Credential parsing failed: ${parseResult.error}`);
-	}
+	const parsedCredentials = await Promise.all(credentialsToStore.map(async ({ data }) => {
+		const parseResult = await parsingEngine.parse({
+			rawCredential: data,
+			credentialIssuer: {
+				credentialIssuerIdentifier: credentialIssuer,
+				credentialConfigurationId,
+			},
+		});
+		if (parseResult.success === false) {
+			throw new Error(`Credential parsing failed: ${parseResult.error}`);
+		}
+		return parseResult.value;
+	}));
 
-	return { credentialsToStore, warnings: parseResult.value.warnings ?? [] };
+	assertSameDataset(
+		parsedCredentials.map(parsedCredential => ({
+			format,
+			parsedCredential,
+		}))
+	);
+
+	return { credentialsToStore, warnings: parsedCredentials[0].warnings ?? [] };
+}
+
+/**
+ * A batch MUST share one Credential Dataset.
+ */
+function assertSameDataset([first, ...rest]: DiffInput[]): void {
+	for (const other of rest) {
+		const result = diffCredentials(first, other);
+
+		if (result.ok === false) {
+			if (result.error === 'unsupported-format') return;
+			throw new Error(`Credentials in a batch don't match: ${result.error}`);
+		}
+
+		if (result.value.length > 0) {
+			throw new Error('Credentials in a batch have different claims');
+		}
+	}
 }
 
 /**
