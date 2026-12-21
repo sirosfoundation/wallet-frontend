@@ -19,19 +19,20 @@ import { useVcEntity } from '../../hooks/useVcEntity';
 
 // Components
 import CredentialInfo from '../../components/Credentials/CredentialInfo';
-import CredentialJson from '../../components/Credentials/CredentialJson';
 import HistoryList from '../../components/History/HistoryList';
 import CredentialDeleteButton from '../../components/Credentials/CredentialDeleteButton';
 import DeletePopup from '../../components/Popups/DeletePopup';
+import CredentialChangedPopup from '@/components/Popups/CredentialChangedPopup';
 import Button from '../../components/Buttons/Button';
 import CredentialLayout from '../../components/Credentials/CredentialLayout';
 import PopupLayout from '../../components/Popups/PopupLayout';
 import CredentialImage from '../../components/Credentials/CredentialImage';
 import CredentialTabsPanel from '@/components/Credentials/CredentialTabsPanel';
+import CredentialDebugInfo from '@/components/Credentials/CredentialDebugInfo';
 
 import { useMdocAppCommunication } from '@/lib/services/MdocAppCommunication';
 import { BookCheck, QrCode } from 'lucide-react';
-import { PRESERVE_PRESENTATION_HISTORY } from '@/config';
+import { LOG_LEVEL, PRESERVE_PRESENTATION_HISTORY } from '@/config';
 import Spinner from '@/components/Shared/Spinner';
 
 const Credential = () => {
@@ -185,12 +186,9 @@ const Credential = () => {
 				</>
 			),
 		},
-		{
-			label: t('pageCredentials.datasetTitle'),
-			component: (
-				<CredentialJson parsedCredential={vcEntity?.parsedCredential} />
-			),
-		},
+		...(LOG_LEVEL === 'debug' && vcEntity
+			? [{ label: t('pageCredentials.debug.title'), component: <CredentialDebugInfo vcEntity={vcEntity} /> }]
+			: []),
 	];
 
 	if (loading) {
@@ -226,16 +224,18 @@ const Credential = () => {
 						>
 							{t('pageCredentials.presentationsTitle')}
 						</Button>
-						<Button
-							id="navigate-credential-details"
-							variant="primary"
-							onClick={() =>
-								navigate(buildPath(`credential/${batchId}/details`))
-							}
-							additionalClassName="w-full my-2"
-						>
-							{t('pageCredentials.datasetTitle')}
-						</Button>
+						{LOG_LEVEL === 'debug' && (
+							<Button
+								id="navigate-credential-debug"
+								variant="primary"
+								onClick={() =>
+									navigate(buildPath(`credential/${batchId}/debug`))
+								}
+								additionalClassName="w-full my-2"
+							>
+								{t('pageCredentials.debug.title')}
+							</Button>
+						)}
 					</>
 				)}
 			</div>
@@ -364,6 +364,14 @@ const Credential = () => {
 						/>
 					}
 					loading={loading}
+				/>
+			)}
+
+			{batchId && (
+				<CredentialChangedPopup
+					batchId={batchId}
+					credentialName={credentialName}
+					claims={vcEntity?.parsedCredential?.metadata?.credential?.TypeMetadata?.claims}
 				/>
 			)}
 		</CredentialLayout>

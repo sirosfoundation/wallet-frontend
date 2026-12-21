@@ -78,6 +78,26 @@ export interface OID4VCIFlowParams {
 
 	/** Transaction code input (user-provided PIN for pre-auth flow) */
 	txCodeInput?: string;
+
+	// ===== Renewal =====
+
+	/**
+	 * Renew a batch with a stored refresh token instead of an offer.
+	 */
+	renewal?: OID4VCIRenewalParams;
+}
+
+/**
+ * What a renewal flow needs from a stored refresh token entry.
+ */
+export interface OID4VCIRenewalParams {
+	refreshToken: string;
+	credentialIssuer: string;
+	credentialConfigurationId: string;
+	/**
+	 * Id of the client-held DPoP key the refresh token is bound to.
+	 */
+	dpopKeyId?: string;
 }
 
 /**
@@ -184,6 +204,28 @@ export interface OID4VCIFlowResult {
 
 	/** Flow ID from the backend (needed for credential notification) */
 	flowId?: string;
+
+	// ===== Renewal =====
+
+	/**
+	 * Issuer refresh_token for renewing this batch.
+	 */
+	refreshToken?: string;
+
+	/**
+	 * Private JWK of the backend-held DPoP key the refresh token is bound to.
+	 */
+	dpopJwk?: string;
+
+	/**
+	 * Id of the client-held DPoP key the refresh token is bound to.
+	 */
+	dpopKeyId?: string;
+
+	/**
+	 * Batch this issuance replaces, carried across the authorization redirect.
+	 */
+	replacesBatchId?: number;
 
 	// ===== Deferred issuance =====
 

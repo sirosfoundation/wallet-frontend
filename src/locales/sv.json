@@ -53,6 +53,16 @@
 		"tryAgain": "Försök igen",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "Efter",
+		"before": "Före",
+		"changed": "Ändrad",
+		"couldNotCompare": "<em>{{credentialName}}</em> har förnyats, men vi kunde inte kontrollera vilka uppgifter som har ändrats. Om något ser fel ut, kontakta den utfärdande myndigheten.",
+		"description": "<em>{{credentialName}}</em> har förnyats och vissa uppgifter har ändrats. Granska ändringarna nedan. Om något ser fel ut, kontakta den utfärdande myndigheten.",
+		"dismiss": "Avfärda och stäng",
+		"title": "Intygets uppgifter har ändrats",
+		"unnamedCredential": "Det här intyget"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Attributförklaring",
 		"legendRequested": "Begärt av verifierare",
@@ -114,6 +124,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "För att ta emot realtidsuppdateringar av <strong>intyg, tillåt aviseringar och ladda om den här sidan</strong>.",
+		"messageCredentialChanged_one": "Ett intyg har uppdaterats. Se vad som har ändrats.",
+		"messageCredentialChanged_other": "{{count}} intyg har uppdaterats. Se vad som har ändrats.",
+		"messageCredentialChangedView": "Visa",
+		"messageRefreshNeeded_one": "Ett intyg kunde inte förnyas automatiskt och behöver din uppmärksamhet.",
+		"messageRefreshNeeded_other": "{{count}} intyg kunde inte förnyas automatiskt och behöver din uppmärksamhet.",
+		"messageRefreshNeededView": "Visa",
 		"messageOffline": "Du är för närvarande <strong>offline. Vissa funktioner kanske inte är tillgängliga.</strong>",
 		"messageResetPermission": "Något <strong>fungerar inte korrekt med aviseringarna</strong>, vänligen <reloadButton>ladda om den här sidan</reloadButton>."
 	},
@@ -202,7 +218,7 @@
 		"message": "Sidan du letar efter kan tyvärr inte nås",
 		"title": "Hoppsan, sidan hittades inte!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "Ett nytt intyg har anlänt.",
 			"title": "Nytt intyg"
@@ -441,7 +457,18 @@
 		"credentialDetailsTitle": "Klicka för att visa detaljer för {{friendlyName}}",
 		"credentialFullScreenTitle": "Klicka för att visa {{friendlyName}} i helskärm",
 		"credentialTitle": "Intyg",
-		"datasetTitle": "Dataset",
+		"debug": {
+			"batch": "Batch",
+			"batchStatus": "Batchstatus",
+			"dataset": "Dataset",
+			"exhausted": "Förbrukat",
+			"expired": "Utgånget",
+			"format": "Format",
+			"instances": "Instanser",
+			"instancesCount": "{{total}} ({{signed}} signerade)",
+			"title": "Felsökning",
+			"usableInstances": "Användbara instanser"
+		},
 		"delete": "Ta bort intyg",
 		"deletePopupMessage": "Är du säker på att du vill ta bort intyget <strong>{{credentialName}}</strong>?<br/> Om du tar bort det, <strong>kommer alla presentationer som inkluderar detta VC att tas bort från din historik.</strong>",
 		"deletePopupMessagePreserveHistory": "Är du säker på att du vill ta bort intyget <strong>{{credentialName}}</strong>?",
@@ -452,6 +479,7 @@
 			"expired": "Detta intyg har gått ut"
 		},
 		"presentationsTitle": "Presentationer",
+		"refresh": "Förnya",
 		"slideButtonAriaLabelDisable": "Inget {{direction}} intyg",
 		"slideButtonAriaLabelEnable": "Gå till {{direction}} intyg",
 		"slideButtonTitleDisable": "Inget {{direction}} intyg tillgängligt",
@@ -460,10 +488,10 @@
 		"slidePrevious": "föregående",
 		"status": {
 			"batchExhausted": {
-				"description": "Detta intyg är förbrukat och behöver förnyas innan det kan användas igen.",
-				"label": "Förbrukat",
-				"short": "Inga användningar kvar.",
-				"title": "Intyget är förbrukat"
+				"description": "Intyget fungerar fortfarande, men varje ny användning återanvänder en tidigare, vilket kan låta mottagare koppla ihop dina delningar. Förnya det för att få nya.",
+				"label": "Alla användningar förbrukade",
+				"short": "Fungerar fortfarande, men förnya det snart.",
+				"title": "Alla nya användningar förbrukade"
 			},
 			"expired": {
 				"description": "Detta intyg har gått ut. För att kunna fortsätta använda det behöver det förnyas.",
@@ -476,6 +504,24 @@
 				"label": "Återkallat",
 				"short": "Återkallat av utfärdaren.",
 				"title": "Intyget har återkallats"
+			},
+			"reissueFailed": {
+				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken kunde inte förnya det automatiskt. Förnya det för att kunna fortsätta använda det.",
+				"label": "Behöver förnyas",
+				"short": "Kunde inte förnyas automatiskt.",
+				"title": "Förnya intyget"
+			},
+			"reissueOffline": {
+				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken behöver en internetanslutning för att förnya det. Anslut till internet för att kunna fortsätta använda det.",
+				"label": "Anslut för att förnya",
+				"short": "Anslut till internet för att förnya det.",
+				"title": "Anslut till internet"
+			},
+			"reissueSoon": {
+				"description": "Intyget håller på att ta slut eller går snart ut, och plånboken kan inte förnya det på egen hand. Förnya det för att kunna fortsätta använda det.",
+				"label": "Förnya snart",
+				"short": "Tar snart slut eller går snart ut.",
+				"title": "Förnya intyget snart"
 			},
 			"suspended": {
 				"description": "Utfärdaren har tillfälligt spärrat detta intyg. Det kan inte användas just nu, men det kan bli användbart igen. Kontakta utfärdaren för mer information.",

@@ -1,13 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import React, {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import NotificationContext, { NotificationType, NotifyPayload } from "./NotificationContext";
-import { setNotify } from "./notifier";
-import { X } from "lucide-react";
+import ToastContext, { ToastType, ToastPayload } from './ToastContext';
+import { setToast } from './toaster';
+import { X } from 'lucide-react';
 
-type NotificationItem = {
+type ToastItem = {
 	id: string;
-	type: NotificationType;
+	type: ToastType;
 	title: string;
 	message: string;
 	duration: number;
@@ -15,15 +21,15 @@ type NotificationItem = {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-const DEFAULTS: Record<NotificationType, { duration: number }> = {
+const DEFAULTS: Record<ToastType, { duration: number }> = {
 	success: { duration: 4000 },
 	newCredential: { duration: 4000 },
 	unsupportedVersion: { duration: 10000 },
 };
 
-export const NotificationProvider = ({ children }: React.PropsWithChildren) => {
+export const ToastProvider = ({ children }: React.PropsWithChildren) => {
 	const { t } = useTranslation();
-	const [items, setItems] = useState<NotificationItem[]>([]);
+	const [items, setItems] = useState<ToastItem[]>([]);
 	const timersRef = useRef<Record<string, number>>({});
 	const MAX_STACK = 5;
 
@@ -38,39 +44,44 @@ export const NotificationProvider = ({ children }: React.PropsWithChildren) => {
 	const schedule = useCallback(
 		(id: string, duration: number) => {
 			if (timersRef.current[id]) clearTimeout(timersRef.current[id]);
-			timersRef.current[id] = window.setTimeout(() => remove(id), duration) as unknown as number;
+			timersRef.current[id] = window.setTimeout(
+				() => remove(id),
+				duration,
+			) as unknown as number;
 		},
-		[remove]
+		[remove],
 	);
 
 	const add = useCallback(
-		(type: NotificationType, payload?: NotifyPayload) => {
+		(type: ToastType, payload?: ToastPayload) => {
 			const id = uid();
 			const d = DEFAULTS[type];
 
-			const title = payload?.title ?? t(`notifications.${type}.title`);
-			const message = payload?.message ?? t(`notifications.${type}.message`);
+			const title = payload?.title ?? t(`toasts.${type}.title`);
+			const message = payload?.message ?? t(`toasts.${type}.message`);
 			const duration = payload?.duration ?? d.duration;
 
-			setItems((prev) => [{ id, type, title, message, duration }, ...prev].slice(0, MAX_STACK));
+			setItems((prev) =>
+				[{ id, type, title, message, duration }, ...prev].slice(0, MAX_STACK),
+			);
 
 			setTimeout(() => schedule(id, duration), 0);
 			return id;
 		},
-		[schedule, t]
+		[schedule, t],
 	);
 
-	const notify = useCallback(
-		(type: NotificationType, payload?: NotifyPayload) => add(type, payload),
-		[add]
+	const toast = useCallback(
+		(type: ToastType, payload?: ToastPayload) => add(type, payload),
+		[add],
 	);
 
 	// Register imperative bridge for non-React usage
 	useEffect(() => {
-		setNotify((type, payload) => {
-			void notify(type, payload);
+		setToast((type, payload) => {
+			void toast(type, payload);
 		});
-	}, [notify]);
+	}, [toast]);
 
 	// Cleanup timers on unmount
 	useEffect(() => {
@@ -80,10 +91,10 @@ export const NotificationProvider = ({ children }: React.PropsWithChildren) => {
 		};
 	}, []);
 
-	const api = useMemo(() => ({ notify, remove }), [notify, remove]);
+	const api = useMemo(() => ({ toast, remove }), [toast, remove]);
 
 	return (
-		<NotificationContext.Provider value={api}>
+		<ToastContext.Provider value={api}>
 			{children}
 			{createPortal(
 				<div className="fixed inset-0 pointer-events-none z-9999">
@@ -104,14 +115,14 @@ export const NotificationProvider = ({ children }: React.PropsWithChildren) => {
 						))}
 					</div>
 				</div>,
-				document.body
+				document.body,
 			)}
-		</NotificationContext.Provider>
+		</ToastContext.Provider>
 	);
 };
 
 const Toast: React.FC<{
-	item: NotificationItem;
+	item: ToastItem;
 	onClose: () => void;
 	onPause: () => void;
 	onResume: () => void;
@@ -125,15 +136,16 @@ const Toast: React.FC<{
 	}, []);
 
 	const base =
-		"pointer-events-auto w-[340px] xm:w-full rounded-xl shadow-2xl border p-3 flex items-center gap-2 " +
-		"transform transition-all duration-1000 ease-out " +
-		(enter ? "translate-y-0 opacity-100" : "-translate-y-60 opacity-0");
+		'pointer-events-auto w-[340px] xm:w-full rounded-xl shadow-2xl border p-3 flex items-center gap-2 ' +
+		'transform transition-all duration-1000 ease-out ' +
+		(enter ? 'translate-y-0 opacity-100' : '-translate-y-60 opacity-0');
 
-	const byType: Record<NotificationType, string> = {
-		success: "bg-lm-green-bg dark:bg-dm-green-bg border-transparent text-white",
+	const byType: Record<ToastType, string> = {
+		success: 'bg-lm-green-bg dark:bg-dm-green-bg border-transparent text-white',
 		newCredential:
-			"bg-lm-gray-100 dark:bg-dm-gray-900 border-lm-gray-400 dark:border-dm-gray-600 text-ln-gray-900 dark:text-dm-gray-100",
-		unsupportedVersion: "bg-lm-red dark:bg-dm-red border-transparent text-white",
+			'bg-lm-gray-100 dark:bg-dm-gray-900 border-lm-gray-400 dark:border-dm-gray-600 text-ln-gray-900 dark:text-dm-gray-100',
+		unsupportedVersion:
+			'bg-lm-red dark:bg-dm-red border-transparent text-white',
 	};
 
 	return (
