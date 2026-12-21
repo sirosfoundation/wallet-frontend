@@ -168,7 +168,7 @@ export class OpenIdReissuer {
 		});
 
 		if (this.#canRun && !this.#running && queue.length) {
-			this.#run(queue[0]);
+			void this.#run(queue[0]);
 		}
 	}
 

@@ -24,7 +24,7 @@ export const CredentialStatusDetails: FC<CredentialStatusDetailsProps> = ({
 	if (!statuses.length) return null;
 
 	const handleReissue = () => {
-		navigate(
+		void navigate(
 			buildPath('cb'),
 			{
 				state: {

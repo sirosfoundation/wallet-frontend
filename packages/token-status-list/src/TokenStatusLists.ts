@@ -123,7 +123,7 @@ export class TokenStatusLists implements ITokenStatusLists {
 
 	#restartSchedule() {
 		clearInterval(this.#schedule);
-		this.#runCheck();
+		void this.#runCheck();
 		this.#schedule = setInterval(() => this.#runCheck(), this.#INTERVAL);
 	}
 
@@ -145,7 +145,7 @@ export class TokenStatusLists implements ITokenStatusLists {
 			this.#inFlight = null;
 			if (this.#rerun) {
 				this.#rerun = false;
-				this.#runCheck();
+				void this.#runCheck();
 			}
 		}
 	}

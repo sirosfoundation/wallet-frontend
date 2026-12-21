@@ -78,7 +78,7 @@ function credentialType(
 ): string {
 	if ('vct' in credential) return credential.vct;
 	if ('doctype' in credential) return credential.doctype;
-	return [...credential.type].sort().join(' ');
+	return [...credential.type].sort((a, b) => a.localeCompare(b)).join(' ');
 }
 
 function diffValues(

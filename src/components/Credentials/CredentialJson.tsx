@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Copy } from 'lucide-react';
 import type { ParsedCredential } from 'wallet-common';
 import JsonViewer from '../JsonViewer/JsonViewer';
+import { logger } from '@/logger';
 
 export const CredentialJson: FC<{ parsedCredential?: ParsedCredential }> = ({
 	parsedCredential,
@@ -11,12 +12,18 @@ export const CredentialJson: FC<{ parsedCredential?: ParsedCredential }> = ({
 
 	if (!parsedCredential?.signedClaims) return null;
 
-	const handleCopy = (e: MouseEvent<HTMLButtonElement>) => {
-		navigator.clipboard.writeText(
-			JSON.stringify(parsedCredential.signedClaims, null, 2),
-		);
-
+	const handleCopy = async (e: MouseEvent<HTMLButtonElement>) => {
 		const container = e.currentTarget.closest<HTMLElement>('.json-container');
+
+		try {
+			await navigator.clipboard.writeText(
+				JSON.stringify(parsedCredential.signedClaims, null, 2),
+			);
+		} catch (error) {
+			logger.warn('Failed to copy credential dataset', error);
+			return;
+		}
+
 		if (container) {
 			container.classList.remove('animate-quick-blur');
 			void container.offsetWidth;

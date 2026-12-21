@@ -8,7 +8,6 @@ import { ExtendedVcEntity } from '@/context/CredentialsContext';
 export type CredentialImageProps = {
 	vcEntity: ExtendedVcEntity;
 	className?: string;
-	onClick?: () => void;
 	showOverlay?: boolean;
 	filter?: any | null;
 	onLoad?: () => void;
@@ -18,7 +17,6 @@ export type CredentialImageProps = {
 const CredentialImage: FC<CredentialImageProps> = ({
 	vcEntity,
 	className,
-	onClick = undefined,
 	filter = null,
 	onLoad = undefined,
 	showOverlay = true,
@@ -39,12 +37,9 @@ const CredentialImage: FC<CredentialImageProps> = ({
 
 			try {
 				const uri = await (filter !== null ? imageFn(filter) : imageFn());
-				if (isMounted && uri) {
-					setImageSrc(uri);
-					onLoad?.();
-				} else {
-					setImageSrc(DefaultCred);
-				}
+				if (!isMounted) return;
+				setImageSrc(uri || DefaultCred);
+				onLoad?.();
 			} catch (error) {
 				logger.warn('Failed to load credential image:', error);
 				if (isMounted) {
@@ -54,7 +49,7 @@ const CredentialImage: FC<CredentialImageProps> = ({
 			}
 		}
 
-		loadImage();
+		void loadImage();
 
 		return () => { isMounted = false };
 	}, [vcEntity, filter, onLoad]);
@@ -69,7 +64,6 @@ const CredentialImage: FC<CredentialImageProps> = ({
 							src={imageSrc}
 							alt="Credential"
 							className={`w-full h-full object-cover object-top ${className ?? ''}`}
-							onClick={onClick}
 						/>
 						{showOverlay && (
 							<CredentialImageStatusOverlay vcEntity={vcEntity} />

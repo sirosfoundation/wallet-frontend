@@ -24,12 +24,14 @@ export const JsonViewer: FC<{
 	if (Array.isArray(value)) {
 		return (
 			<div className={`${indentClass}`}>
-				<span
-					className="cursor-pointer text-lm-gray-900 dark:text-dm-gray-100"
+				<button
+					type="button"
+					className="cursor-pointer text-left text-lm-gray-900 dark:text-dm-gray-100"
 					onClick={toggleExpanded}
+					aria-expanded={expanded}
 				>
 					{expanded ? '▼' : '▶'} {name && `"${name}"`}: [Array({value.length})]
-				</span>
+				</button>
 				{expanded &&
 					value.map((item, idx) => (
 						<JsonViewer
@@ -60,13 +62,15 @@ export const JsonViewer: FC<{
 		const keys = Object.keys(value);
 		return (
 			<div className={`${indentClass}`}>
-				<span
-					className="cursor-pointer text-lm-gray-900 dark:text-dm-gray-100"
+				<button
+					type="button"
+					className="cursor-pointer text-left text-lm-gray-900 dark:text-dm-gray-100"
 					onClick={toggleExpanded}
+					aria-expanded={expanded}
 				>
 					{expanded ? '▼' : '▶'} {name && `"${name}"`}: {'{'}Object(
 					{keys.length}){'}'}
-				</span>
+				</button>
 				{expanded &&
 					keys.map((key) => (
 						<JsonViewer
