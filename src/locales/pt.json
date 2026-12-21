@@ -80,7 +80,14 @@
 		"reportIssueButton": "Relatar Problema",
 		"title": "Ocorreu um erro inesperado"
 	},
+	"history": {
+		"proved": "O que comprovou",
+		"shared": "O que partilhou"
+	},
 	"issuance": {
+		"addToWallet": "Adicionar à carteira?",
+		"authorize": "Continuar numa nova janela?",
+		"issuedBy": "Emitido por",
 		"credentialsHaveErrors": "Foram encontrados erros ao verificar a credencial que está a tentar receber.",
 		"error": "Erro de Emissão",
 		"proceed": "Deseja receber esta credencial?",
@@ -806,6 +813,26 @@
 			"verticalSlider": "Slider Vertical"
 		},
 		"view": "Vista"
+	},
+	"walletReview": {
+		"approve": "Aprovar",
+		"cancel": "Cancelar",
+		"client": "Nome indicado pelo requerente",
+		"copy": "Cópia na carteira",
+		"credential": "Credencial",
+		"incomplete": "Só pode aprovar o pedido quando for possível apresentar todos os detalhes em conjunto.",
+		"many": "Selecione uma ou mais credenciais",
+		"omit": "Omitir",
+		"option": "Opção {{number}}",
+		"optional": "Opcional",
+		"plan": "Escolha como responder",
+		"proof": "O que vai comprovar",
+		"recipient": "Pedido por",
+		"releaseError": "Enviar o seguinte erro ao requerente?",
+		"sendError": "Enviar erro",
+		"share": "O que vai partilhar",
+		"suggested": "Sugerido",
+		"unavailable": "Imagem indisponível"
 	},
 	"welcomeModal": {
 		"description": "Explore a <strong> $t(common.walletName) </strong>, a sua ferramenta para gerir credenciais digitais. Consulte, apresente e acompanhe todas as suas credenciais com facilidade!",

@@ -80,7 +80,14 @@
 		"reportIssueButton": "Report Issue",
 		"title": "An unexpected error happened"
 	},
+	"history": {
+		"proved": "What you proved",
+		"shared": "What you shared"
+	},
 	"issuance": {
+		"addToWallet": "Add to wallet?",
+		"authorize": "Continue in a new window?",
+		"issuedBy": "Issued by",
 		"credentialsHaveErrors": "Errors have been found while verifying the credential you are trying to receive.",
 		"error": "Issuance Error",
 		"proceed": "Do you want to receive this credential?",
@@ -806,6 +813,26 @@
 			"verticalSlider": "Vertical Slider"
 		},
 		"view": "View"
+	},
+	"walletReview": {
+		"approve": "Approve",
+		"cancel": "Cancel",
+		"client": "Name provided by the requester",
+		"copy": "Wallet copy",
+		"credential": "Credential",
+		"incomplete": "The request cannot be approved until all details can be shown together.",
+		"many": "Choose one or more credentials",
+		"omit": "Leave out",
+		"option": "Option {{number}}",
+		"optional": "Optional",
+		"plan": "Choose how to respond",
+		"proof": "What you will prove",
+		"recipient": "Requested by",
+		"releaseError": "Send the following error to the requester?",
+		"sendError": "Send error",
+		"share": "What you will share",
+		"suggested": "Suggested",
+		"unavailable": "Image unavailable"
 	},
 	"welcomeModal": {
 		"description": "Discover the <strong> $t(common.walletName) </strong>, your ultimate tool for managing digital credentials. Effortlessly view, get, present and keep track of all your credentials!",

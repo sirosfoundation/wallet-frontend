@@ -80,7 +80,14 @@
 		"reportIssueButton": "Ilmoita Ongelmasta",
 		"title": "Tapahtui odottamaton virhe"
 	},
+	"history": {
+		"proved": "Mitä todistit",
+		"shared": "Mitä jaoit"
+	},
 	"issuance": {
+		"addToWallet": "Lisätäänkö lompakkoon?",
+		"authorize": "Jatketaanko uudessa ikkunassa?",
+		"issuedBy": "Myöntäjä",
 		"credentialsHaveErrors": "Vastaanotettavan todistuksen vahvistuksessa havaittiin virheitä.",
 		"error": "Myöntämisvirhe",
 		"proceed": "Haluatko vastaanottaa tämän todistuksen?",
@@ -806,6 +813,26 @@
 			"verticalSlider": "Pystysuuntainen liukusäädin"
 		},
 		"view": "Näkymä"
+	},
+	"walletReview": {
+		"approve": "Hyväksy",
+		"cancel": "Peruuta",
+		"client": "Pyytäjän ilmoittama nimi",
+		"copy": "Kopio lompakossa",
+		"credential": "Todistus",
+		"incomplete": "Pyynnön voi hyväksyä vasta, kun kaikki tiedot voidaan näyttää yhdessä.",
+		"many": "Valitse yksi tai useampi todistus",
+		"omit": "Jätä pois",
+		"option": "Vaihtoehto {{number}}",
+		"optional": "Valinnainen",
+		"plan": "Valitse vastaustapa",
+		"proof": "Mitä todistat",
+		"recipient": "Pyytäjä",
+		"releaseError": "Lähetetäänkö seuraava virhe pyytäjälle?",
+		"sendError": "Lähetä virhe",
+		"share": "Mitä jaat",
+		"suggested": "Ehdotettu",
+		"unavailable": "Kuva ei ole saatavilla"
 	},
 	"welcomeModal": {
 		"description": "Tutustu <strong> $t(common.walletName) </strong> -sovellukseen, lopulliseen työkaluun digitaalisten todistusten hallintaan. Näytä, hae, esitä ja seuraa kaikkia todistuksiasi vaivattomasti!",
