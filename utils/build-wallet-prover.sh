@@ -2,7 +2,7 @@
 # Only for deployments enabling the experimental Longfellow v2 presenter.
 set -euo pipefail
 
-revision=f06ed67e27b21243a8bdfde6eaad77a43aa377bb
+revision=53d8e48e841d02a02b34db6a6a918d0c891e38ca
 out="$(cd "$(dirname "$0")/.." && pwd)/public/wallet-prover"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
