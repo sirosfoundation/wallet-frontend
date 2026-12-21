@@ -19,7 +19,7 @@ const { SIROS_WALLET_CORE_DIR, SIROS_VC_DIR, SIROS_PROVER_DIR = 'public/wallet-p
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
 const encode = (hex: string) => Buffer.from(hex, 'hex').toString('base64url');
 
-test('present the VC v2 request fixtures through the wallet worker', async ({ page }, info) => {
+test('present the VC v2 request fixtures through the wallet worker', async ({ page, browser, browserName }, info) => {
 	test.skip(!SIROS_WALLET_CORE_DIR || !SIROS_VC_DIR, 'Requires wallet-core and VC fixture checkouts');
 	test.setTimeout(600_000);
 	const cases = ['compact', 'item', 'compact-age', 'item-age', 'pid-age'].flatMap(p => [p, p + '-dc']);
@@ -69,7 +69,11 @@ test('present the VC v2 request fixtures through the wallet worker', async ({ pa
 			expect(++calls).toBe(1);
 			return [...sign('sha256', Buffer.from(bytes), { key, dsaEncoding: 'ieee-p1363' })];
 		};
-		const token = await page.evaluate(input => window.present(input), {
+		const { token, elapsed } = await page.evaluate(async input => {
+			const start = performance.now();
+			const token = await window.present(input);
+			return { token, elapsed: Math.round(performance.now() - start) };
+		}, {
 			...request, credential: encode(data.issuer_signed_cbor),
 			auxiliary: { auxiliary_data: [{ type: 'commitment', alg: 'aes-128', ...at, opening }] },
 			thumbprint: Buffer.from(request.thumbprint, 'base64').toString('base64url'),
@@ -83,6 +87,7 @@ test('present the VC v2 request fixtures through the wallet worker', async ({ pa
 		expect(proof.has('req_set')).toBe(!!request.query._req_sets);
 		const nym = proof.get('results').get('nym');
 		expect(nym && Buffer.from(nym).toString('hex')).toBe(request.pseudonym);
+		console.log(`${browserName} ${browser.version()} ${name} ${elapsed} ms`);
 		writeFileSync(info.outputPath(name + '.json'), JSON.stringify({ ...request, token }));
 	});
 });

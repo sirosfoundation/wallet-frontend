@@ -16,6 +16,9 @@ export default defineConfig({
 	},
 	projects: [
 		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+		...(process.env.SIROS_WALLET_CORE_DIR && process.env.SIROS_VC_DIR ? [
+			{ name: 'firefox', testMatch: '**/zkp-v2.spec.ts', use: { ...devices['Desktop Firefox'] } },
+		] : []),
 	],
 	webServer: process.env.E2E_BASE_URL ? undefined : {
 		command: 'pnpm start',

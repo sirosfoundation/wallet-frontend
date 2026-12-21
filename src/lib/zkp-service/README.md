@@ -58,17 +58,21 @@ const service = new ZkpService({ host, artifacts: {} });
 
 Use a wallet-core checkout at the script's revision and a SIROS VC checkout
 with the [v2 service test](https://github.com/sirosfoundation/siros-vc/pull/103).
-Stage the prover above and install the Playwright Chromium browser.
-With both checkout paths exported, run the opt-in test.
+Stage the prover above and run the opt-in test with the browser builds
+that match the repository’s Playwright version.
 
 ```sh
 export SIROS_WALLET_CORE_DIR=/path/to/siros-wallet-core
 export SIROS_VC_DIR=/path/to/siros-vc
-pnpm test:e2e zkp-v2
+pnpm exec playwright install chromium firefox
+pnpm test:e2e zkp-v2 --workers=1
 ```
 
 The test uses the real worker and signer callback with a synthetic device key
-and a fixed clock. It writes ten JSON files under the Playwright output directory.
+and a fixed clock. It logs the browser version and elapsed time inside the page
+for each presentation. The first includes worker startup. Later cases reuse the
+worker. Run with `--project=chromium` or `--project=firefox` for one browser.
+Each browser writes ten JSON files in its own Playwright output directory.
 For a verifier replay, use VC's own pinned Go bundle as described in
 `docs/verifier/NYM_AUTH_V2.md`. In a disposable VC checkout, replace only
 `internal/nymauth/verifier/testdata/v2/*.json` with these files and run
