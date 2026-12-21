@@ -5,7 +5,7 @@ import { CredentialVerificationError, ParsedCredential } from "wallet-common";
 import { AuthZENClient, AuthZENClientConfig } from "@sirosfoundation/authzen-client";
 import CredentialsContext, { ExtendedVcEntity, Instance } from "./CredentialsContext";
 import { useOpenID4VCIHelper } from "@/lib/services/OpenID4VCIHelper";
-import { CurrentSchema } from '@/services/WalletStateSchema';
+import { CurrentSchema, WalletStateExtension } from '@/services/WalletStateSchema';
 import { logger } from '../logger';
 import { BACKEND_URL } from '@/config';
 import { getTenantFromUrlPath } from '@/lib/tenant';
@@ -13,8 +13,9 @@ import { useHttpClient } from '@/hooks/useHttpClient';
 import { createDeferred } from '@/lib/utils/createDeferred';
 import { useTokenStatusLists } from '@/hooks/useTokenStatusLists';
 import { deriveTokenBatchStatus, TokenEntity, TokenId } from '@sirosfoundation/token-status-list';
-import { getTokenStatusListEntity } from '@/lib/verifiable-credentials';
-import { isUsableInstance } from '@/lib/services/CredentialBatchHelper';
+import { getTokenStatusListEntity, isUsableInstance } from '@/lib/verifiable-credentials';
+import { forbidsReuse } from '@/lib/openid-reissuance/rules';
+import { parseOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
 
@@ -258,6 +259,11 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 						parsedCredential,
 						isExpired: result.success === false && result.error === CredentialVerificationError.ExpiredCredential,
 						isBatchExhausted: instances.length > 1 && instances.every((i) => i.sigCount > 0),
+						isReuseForbidden: forbidsReuse(
+							parseOID4VCIRefreshEntry(
+								S.extensions?.[WalletStateExtension.OID4VCI_REFRESH]?.[String(credential.batchId)],
+							)?.reusePolicy,
+						),
 						sigCount: instances.reduce((acc, curr) => acc + curr.sigCount, 0),
 						// Statuses aren't known yet; vcEntityListWithDeps recounts with them.
 						usableInstanceCount: instances.filter(isUsableInstance).length,
@@ -290,7 +296,8 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 						return vc.batchId !== next.batchId
 							|| vc.sigCount !== next.sigCount
 							|| vc.isExpired !== next.isExpired
-							|| vc.isBatchExhausted !== next.isBatchExhausted;
+							|| vc.isBatchExhausted !== next.isBatchExhausted
+							|| vc.isReuseForbidden !== next.isReuseForbidden;
 					})
 				) {
 					return storedCredentials;

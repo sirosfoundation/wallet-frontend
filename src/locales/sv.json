@@ -290,6 +290,10 @@
 				"description": "De intyg som matchar denna förfrågan har återkallats eller spärrats av utfärdaren och kan inte delas.",
 				"title": "Intyget är inte giltigt"
 			},
+			"CREDENTIAL_USED_UP": {
+				"description": "De intyg som matchar denna förfrågan är förbrukade. Utfärdaren tillåter att varje intyg delas bara en gång. Förnya dem och försök igen.",
+				"title": "Intyget är förbrukat"
+			},
 			"FLOW_ERROR": {
 				"description": "Ett fel inträffade under intygsflödet. Försök igen.",
 				"title": "Flödesfel"
@@ -528,6 +532,12 @@
 				"label": "Spärrat",
 				"short": "Tillfälligt otillgängligt.",
 				"title": "Intyget är spärrat"
+			},
+			"usedUp": {
+				"description": "Utfärdaren tillåter att varje användning av detta intyg delas bara en gång, och alla har använts. Förnya det för att kunna fortsätta använda det.",
+				"label": "Förbrukat",
+				"short": "Förnya det för att använda det igen.",
+				"title": "Intyget är förbrukat"
 			}
 		}
 	},

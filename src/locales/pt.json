@@ -290,6 +290,10 @@
 				"description": "As credenciais que correspondem a este pedido foram revogadas ou suspensas pelo emissor e não podem ser partilhadas.",
 				"title": "Credencial Inválida"
 			},
+			"CREDENTIAL_USED_UP": {
+				"description": "As credenciais que correspondem a este pedido foram esgotadas. O emissor permite que cada uma seja partilhada apenas uma vez. Atualize-as e tente novamente.",
+				"title": "Credencial Esgotada"
+			},
 			"FLOW_ERROR": {
 				"description": "Ocorreu um erro durante o fluxo de credencial. Tente novamente.",
 				"title": "Erro de Fluxo"
@@ -528,6 +532,12 @@
 				"label": "Suspensa",
 				"short": "Temporariamente indisponível.",
 				"title": "Credencial suspensa"
+			},
+			"usedUp": {
+				"description": "O emissor permite que cada utilização desta credencial seja partilhada apenas uma vez, e todas já foram usadas. Atualize-a para continuar a utilizá-la.",
+				"label": "Esgotada",
+				"short": "Atualize-a para a voltar a utilizar.",
+				"title": "Credencial esgotada"
 			}
 		}
 	},

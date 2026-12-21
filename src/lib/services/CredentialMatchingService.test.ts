@@ -271,6 +271,11 @@ describe('matchCredentials: status', () => {
 			...extra,
 		}) as ExtendedVcEntity;
 
+	const usedUp: Partial<ExtendedVcEntity> = {
+		isReuseForbidden: true,
+		instances: [{ credentialId: 1, instanceId: 0, sigCount: 1 }],
+	};
+
 	it('does not offer an expired credential', () => {
 		const result = matchCredentials([pid(1, { isExpired: true })], query);
 
@@ -339,5 +344,30 @@ describe('matchCredentials: status', () => {
 		} as ExtendedVcEntity;
 
 		expect(matchCredentials([ehic], query).code).not.toBe('CREDENTIAL_EXPIRED');
+	});
+
+	it('does not offer a used up credential whose issuer forbids reuse', () => {
+		const result = matchCredentials([pid(1, usedUp)], query);
+
+		expect(result.matches).toHaveLength(0);
+		expect(result.code).toBe('CREDENTIAL_USED_UP');
+	});
+
+	it('offers a used up credential whose issuer allows reuse', () => {
+		const result = matchCredentials(
+			[pid(1, { ...usedUp, isReuseForbidden: false })],
+			query,
+		);
+
+		expect(result.matches).toHaveLength(1);
+	});
+
+	it('reports revocation over a used up credential', () => {
+		const result = matchCredentials(
+			[pid(1, { ...usedUp, status: TokenStatus.INVALID })],
+			query,
+		);
+
+		expect(result.code).toBe('CREDENTIAL_REVOKED_OR_SUSPENDED');
 	});
 });

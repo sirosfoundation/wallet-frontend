@@ -290,6 +290,10 @@
 				"description": "Myöntäjä on peruuttanut tai keskeyttänyt tähän pyyntöön sopivat todistukset, eikä niitä voi jakaa.",
 				"title": "Todistus ei ole voimassa"
 			},
+			"CREDENTIAL_USED_UP": {
+				"description": "Tähän pyyntöön sopivat todistukset on käytetty loppuun. Myöntäjä sallii kunkin jakamisen vain kerran. Päivitä ne ja yritä uudelleen.",
+				"title": "Todistus käytetty loppuun"
+			},
 			"FLOW_ERROR": {
 				"description": "Todistusprosessin aikana tapahtui virhe. Yritä uudelleen.",
 				"title": "Prosessivirhe"
@@ -528,6 +532,12 @@
 				"label": "Keskeytetty",
 				"short": "Tilapäisesti poissa käytöstä.",
 				"title": "Todistus keskeytetty"
+			},
+			"usedUp": {
+				"description": "Myöntäjä sallii tämän todistuksen kunkin käyttökerran jakamisen vain kerran, ja kaikki on käytetty. Päivitä se, jotta voit jatkaa sen käyttöä.",
+				"label": "Käytetty loppuun",
+				"short": "Päivitä se käyttääksesi sitä uudelleen.",
+				"title": "Todistus käytetty loppuun"
 			}
 		}
 	},

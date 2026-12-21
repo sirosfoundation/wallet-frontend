@@ -3,7 +3,7 @@ import type { CredentialReusePolicy } from 'wallet-common';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import type{ OID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { requirementsForCredential } from '@/lib/wscd-manager/utils';
-import { isUsableInstance } from '@/lib/services/CredentialBatchHelper';
+import { isUsableInstance } from '@/lib/verifiable-credentials';
 import { ReissueBlocker } from './types';
 import { ReissueNotice } from './resources';
 
@@ -38,6 +38,13 @@ function selectReuseOption(
 		details?.length &&
 		details.every((method) => SUPPORTED_REUSE_METHODS.includes(method)),
 	);
+}
+
+/**
+ * Whether the issuer's policy says each instance may be presented only once.
+ */
+export function forbidsReuse(reusePolicy?: CredentialReusePolicy): boolean {
+	return selectReuseOption(reusePolicy)?.details?.includes('once_only') ?? false;
 }
 
 function validityDueAt(

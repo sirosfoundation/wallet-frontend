@@ -2,6 +2,7 @@ import { CircleXIcon, TriangleAlertIcon, type LucideIcon } from 'lucide-react';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
 import { ReissueNotice } from '@/lib/openid-reissuance';
+import { isUsedUp } from '@/lib/verifiable-credentials';
 
 export type CredentialStatus = {
 	icon: LucideIcon;
@@ -69,6 +70,15 @@ export const CREDENTIAL_STATUSES = {
 		descriptionKey: 'pageCredentials.status.batchExhausted.description',
 		isReissuable: true,
 	},
+	usedUp: {
+		...THEME_WARN,
+		severity: 'medium',
+		labelKey: 'pageCredentials.status.usedUp.label',
+		shortKey: 'pageCredentials.status.usedUp.short',
+		titleKey: 'pageCredentials.status.usedUp.title',
+		descriptionKey: 'pageCredentials.status.usedUp.description',
+		isReissuable: true,
+	},
 	reissueFailed: {
 		...THEME_WARN,
 		severity: 'low',
@@ -111,10 +121,15 @@ export function getCredentialStatuses(
 	}
 	if (vcEntity?.status === TokenStatus.SUSPENDED) statuses.push(CREDENTIAL_STATUSES.suspended);
 	if (vcEntity?.isExpired) statuses.push(CREDENTIAL_STATUSES.expired);
-	if (vcEntity?.isBatchExhausted) statuses.push(CREDENTIAL_STATUSES.batchExhausted);
+	const usedUp = !!vcEntity && isUsedUp(vcEntity);
+	if (usedUp) {
+		statuses.push(CREDENTIAL_STATUSES.usedUp);
+	} else if (vcEntity?.isBatchExhausted) {
+		statuses.push(CREDENTIAL_STATUSES.batchExhausted);
+	}
 
 	// Notices are less severe, and only apply if not expired or batch exhausted.
-	if (!(vcEntity?.isExpired || vcEntity?.isBatchExhausted))  {
+	if (!(vcEntity?.isExpired || vcEntity?.isBatchExhausted || usedUp))  {
 		switch (notice) {
 			case ReissueNotice.REISSUE_FAILED:
 				statuses.push(CREDENTIAL_STATUSES.reissueFailed);

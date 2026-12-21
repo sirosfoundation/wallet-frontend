@@ -290,6 +290,10 @@
 				"description": "The credentials that match this request have been revoked or suspended by their issuer and cannot be shared.",
 				"title": "Credential Not Valid"
 			},
+			"CREDENTIAL_USED_UP": {
+				"description": "The credentials that match this request have been used up. Their issuer allows each one to be shared only once. Refresh them and try again.",
+				"title": "Credential Used Up"
+			},
 			"FLOW_ERROR": {
 				"description": "An error occurred during the credential flow. Please try again.",
 				"title": "Flow Error"
@@ -528,6 +532,12 @@
 				"label": "Suspended",
 				"short": "Temporarily unavailable.",
 				"title": "Credential suspended"
+			},
+			"usedUp": {
+				"description": "The issuer allows each use of this credential to be shared only once, and all of them have been used. Refresh it to keep using it.",
+				"label": "Used up",
+				"short": "Refresh it to use it again.",
+				"title": "Credential used up"
 			}
 		}
 	},

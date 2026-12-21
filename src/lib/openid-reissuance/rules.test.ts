@@ -5,7 +5,7 @@ import type { ExtendedVcEntity, Instance } from '@/context/CredentialsContext';
 import type { OID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { requirementsForCredential } from '@/lib/wscd-manager/utils';
 import { WscdPlugin } from '@/lib/wscd-manager/resources';
-import { reissueBlocker, reissueDueAt } from './rules';
+import { forbidsReuse, reissueBlocker, reissueDueAt } from './rules';
 import { ReissueNotice } from './resources';
 
 vi.mock('@/lib/wscd-manager/utils', () => ({
@@ -229,6 +229,31 @@ describe('reissueDueAt with a reuse policy', () => {
 		});
 
 		expect(reissueDueAt(revoked, NOW, policy({ reissue_trigger_unused: 0 }))).toBeNull();
+	});
+});
+
+describe('forbidsReuse', () => {
+	it('forbids reuse when the chosen option is once_only', () => {
+		expect(forbidsReuse(policy({}))).toBe(true);
+	});
+
+	it('allows reuse when the chosen option is a rotating batch', () => {
+		expect(forbidsReuse({ options: [{ details: ['rotating-batch'] }] })).toBe(false);
+	});
+
+	it('follows the first supported option', () => {
+		const reusePolicy = {
+			options: [
+				{ details: ['once_only', 'per-relying-party'] },
+				{ details: ['rotating-batch'] },
+			],
+		};
+
+		expect(forbidsReuse(reusePolicy)).toBe(false);
+	});
+
+	it('allows reuse without a policy', () => {
+		expect(forbidsReuse(undefined)).toBe(false);
 	});
 });
 

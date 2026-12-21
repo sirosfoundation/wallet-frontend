@@ -17,6 +17,7 @@ import { isVcdm2Credential, toTypeArray } from 'wallet-common';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
 import {
 	decodeStoredMdoc,
+	isUsedUp,
 	mdocNameSpacesToClaims,
 	resolveMdocIssuerSigned,
 } from '@/lib/verifiable-credentials';
@@ -36,28 +37,33 @@ export interface CredentialsMatchedResult {
 		| 'NO_MATCHING_CREDENTIALS'
 		| 'INSUFFICIENT_CREDENTIALS'
 		| 'CREDENTIAL_EXPIRED'
-		| 'CREDENTIAL_REVOKED_OR_SUSPENDED';
+		| 'CREDENTIAL_REVOKED_OR_SUSPENDED'
+		| 'CREDENTIAL_USED_UP';
 	/** Types requested by query entries that nothing in the wallet satisfied. */
 	missing_types?: string[];
 }
 
 /**
  * Match local credentials against a DCQL query using the dcql library.
- * Expired, revoked and suspended credentials are never offered for presentation.
+ * Expired, revoked, suspended and used up credentials are never offered for presentation.
  */
 export function matchCredentials(
 	credentials: ExtendedVcEntity[],
 	dcqlQuery: DcqlQuery.Input
 ): CredentialsMatchedResult {
 	const notRevoked = credentials.filter((credential) => !TokenStatus.isBlocked(credential.status));
-	const usable = notRevoked.filter((credential) => !credential.isExpired);
+	const notExpired = notRevoked.filter((credential) => !credential.isExpired);
+	const usable = notExpired.filter((credential) => !isUsedUp(credential));
 	const result = runMatch(usable, dcqlQuery);
 	if (result.matches.length > 0 || usable.length === credentials.length) {
 		return result;
 	}
 
 	// Say why when only unusable credentials would have satisfied the request.
-	if (notRevoked.length > usable.length && runMatch(notRevoked, dcqlQuery).matches.length > 0) {
+	if (notExpired.length > usable.length && runMatch(notExpired, dcqlQuery).matches.length > 0) {
+		return { matches: [], code: 'CREDENTIAL_USED_UP', no_match_reason: 'Only used up credentials match the request' };
+	}
+	if (notRevoked.length > notExpired.length && runMatch(notRevoked, dcqlQuery).matches.length > 0) {
 		return { matches: [], code: 'CREDENTIAL_EXPIRED', no_match_reason: 'Only expired credentials match the request' };
 	}
 	if (credentials.length > notRevoked.length && runMatch(credentials, dcqlQuery).matches.length > 0) {
