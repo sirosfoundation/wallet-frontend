@@ -3,7 +3,7 @@ import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { OpenIdReissuer } from './OpenIdReissuer';
 import { ReissueNotice } from './resources';
 import { reissueBlocker, reissueDueAt } from './rules';
-import type { OpenIdReissue } from './types';
+import type { OpenIdReissue, WithLock } from './types';
 
 vi.mock('./rules', () => ({
 	reissueDueAt: vi.fn(),
@@ -37,7 +37,7 @@ describe('OpenIdReissuer', () => {
 		reissuer.setCanRun(true);
 		await settle();
 
-		expect(reissue).toHaveBeenCalledWith(1);
+		expect(reissue).toHaveBeenCalledWith(1, expect.any(AbortSignal));
 	});
 
 	it('does not reissue a credential that is not due', async () => {
@@ -100,6 +100,29 @@ describe('OpenIdReissuer', () => {
 		await settle();
 
 		expect(reissuer.getSnapshot().notices.get(1)).toBe(ReissueNotice.REISSUE_FAILED);
+	});
+
+	it('does not treat a cancelled reissue as failed', async () => {
+		let controller = new AbortController();
+		const reissue = vi.fn<OpenIdReissue>().mockImplementationOnce(async () => {
+			// Like a page flow taking over: it blocks updates and cancels this one.
+			reissuer!.setCanRun(false);
+			controller.abort();
+			return false;
+		}).mockResolvedValue(true);
+		reissuer = createReissuer(reissue, (task) => {
+			controller = new AbortController();
+			return task(controller.signal);
+		});
+
+		reissuer.setCanRun(true);
+		reissuer.setCredentials([credential(1)]);
+		await settle();
+		expect(reissuer.getSnapshot().notices.size).toBe(0);
+
+		reissuer.setCanRun(true);
+		await settle();
+		expect(reissue).toHaveBeenCalledTimes(2);
 	});
 
 	it('waits before retrying a failed credential', async () => {
@@ -239,11 +262,11 @@ describe('OpenIdReissuer', () => {
 			reissuer.setCanRun(true);
 			reissuer.setCredentials([credential(1), credential(2)]);
 			await vi.advanceTimersByTimeAsync(0);
-			expect(reissue.mock.calls).toEqual([[1]]);
+			expect(reissue.mock.calls.map(([batchId]) => batchId)).toEqual([1]);
 
 			finishFirst(true);
 			await vi.advanceTimersByTimeAsync(0);
-			expect(reissue.mock.calls).toEqual([[1], [2]]);
+			expect(reissue.mock.calls.map(([batchId]) => batchId)).toEqual([1, 2]);
 		});
 
 		it('does not retry after dispose', async () => {
@@ -261,11 +284,14 @@ describe('OpenIdReissuer', () => {
 	});
 });
 
-function createReissuer(reissue: OpenIdReissue): OpenIdReissuer {
+function createReissuer(
+	reissue: OpenIdReissue,
+	withLock: WithLock = (task) => task(new AbortController().signal),
+): OpenIdReissuer {
 	return new OpenIdReissuer({
 		reissue,
 		getRefreshEntry: () => null,
-		withLock: (task) => task(),
+		withLock,
 	});
 }
 

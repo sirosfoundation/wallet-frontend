@@ -68,6 +68,7 @@ export interface UseOID4VCIFlowReturn {
 		flowId?: string,
 		refresh?: Pick<OID4VCIFlowResult, 'refreshToken' | 'dpopJwk' | 'dpopKeyId'>,
 		replacesBatchId?: number,
+		signal?: AbortSignal,
 	) => Promise<OID4VCIFlowResult>;
 	/**
 	 * Renew a credential batch with its stored refresh token, without user
@@ -455,6 +456,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		flowId?: OID4VCIFlowResult['flowId'],
 		refresh?: Pick<OID4VCIFlowResult, 'refreshToken' | 'dpopJwk' | 'dpopKeyId'>,
 		replacesBatchId?: number,
+		signal?: AbortSignal,
 	): Promise<OID4VCIFlowResult> => {
 		setIsLoading(true);
 		setError(null);
@@ -495,6 +497,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			}
 
 			assertNotAborted();
+			signal?.throwIfAborted();
 
 			const extensions: { namespace: string, key: string, value: string }[] = [];
 			if (refresh?.refreshToken) {
@@ -552,6 +555,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 				if (notification) extensions.push(toNotificationEntry(notification));
 			}
 
+			signal?.throwIfAborted();
 
 			const [, privateData, commit] = await keystore.addCredentials(
 				credentialsToStore,
@@ -560,6 +564,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			);
 
 			assertNotAborted();
+			signal?.throwIfAborted();
 			await api.updatePrivateData(privateData);
 			await commit();
 
@@ -572,7 +577,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 			return { success: true };
 		} catch (err) {
-			if (abortRef.current.signal.aborted) {
+			if (abortRef.current.signal.aborted || signal?.aborted) {
 				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
 			}
 
@@ -665,11 +670,12 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			}
 
 			// if no new refresh token is issued, the old one stays valid.
-			if (!result.refreshToken) {
-				return { ...result, refreshToken: entry.refreshToken, dpopKeyId };
-			}
-
-			return result;
+			// A rotated token stays bound to the same DPoP key (RFC 9449).
+			return {
+				...result,
+				refreshToken: result.refreshToken ?? entry.refreshToken,
+				dpopKeyId: result.dpopKeyId ?? dpopKeyId,
+			};
 		} catch (err) {
 			if (abortRef.current.signal.aborted) {
 				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };

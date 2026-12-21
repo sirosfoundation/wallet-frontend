@@ -27,8 +27,6 @@ const CredentialSlideCard = ({ vcEntity, isActive, latestCredentials, onClick, f
 		>
 			<CredentialImage
 				vcEntity={vcEntity}
-				vcEntityInstances={vcEntity.instances}
-				showRibbon={isActive}
 				parsedCredential={vcEntity.parsedCredential}
 				className={`w-full h-full object-cover rounded-xl ${latestCredentials.has(vcEntity.batchId) ? 'highlight-filter' : ''
 					}`}

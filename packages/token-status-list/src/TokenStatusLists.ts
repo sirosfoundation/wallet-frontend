@@ -109,7 +109,11 @@ export class TokenStatusLists implements ITokenStatusLists {
 	}
 
 	public async settled(): Promise<void> {
-		await this.#inFlight?.catch(() => {});
+		try {
+			await this.#inFlight;
+		} catch {
+			// Already reported through onError.
+		}
 	}
 
 	#queueRestart() {

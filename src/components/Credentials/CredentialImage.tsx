@@ -9,7 +9,6 @@ export type CredentialImageProps = {
 	vcEntity: ExtendedVcEntity;
 	className?: string;
 	onClick?: () => void;
-	showRibbon?: boolean;
 	showOverlay?: boolean;
 	filter?: any | null;
 	onLoad?: () => void;

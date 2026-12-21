@@ -38,11 +38,12 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 	};
 
 	const reissueRef = useRef<OpenIdReissue>(null);
-	reissueRef.current = async (batchId) => {
+	reissueRef.current = async (batchId, signal) => {
 		const unblockUpdates = blockUpdates('oid4vci-reissue');
 
 		try {
 			const refreshResult = await refreshCredential(batchId);
+			if (signal.aborted) return false;
 			if (!refreshResult.success || !refreshResult?.credentials?.length) {
 				logger.warn('Failed to refresh credentials');
 				return false;
@@ -59,6 +60,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 					refreshToken: refreshResult.refreshToken,
 				},
 				batchId,
+				signal,
 			);
 
 			if (!handleResult.success) {
@@ -76,7 +78,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 		if (!isLoggedIn) return;
 
 		const instance = new OpenIdReissuer({
-			reissue: (batchId) => reissueRef.current!(batchId),
+			reissue: (batchId, signal) => reissueRef.current!(batchId, signal),
 			getRefreshEntry: (batchId) => getRefreshEntryRef.current!(batchId),
 			withLock: (task) => withLock(OID4VCI_FLOW_LOCK, task),
 		});

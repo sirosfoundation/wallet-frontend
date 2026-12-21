@@ -106,11 +106,11 @@ export function getCredentialStatuses(
 	notice?: ReissueNotice,
 ): CredentialStatus[] {
 	const statuses: CredentialStatus[] = [];
-	if (vcEntity?.isExpired) statuses.push(CREDENTIAL_STATUSES.expired);
 	if (vcEntity?.status === TokenStatus.INVALID || vcEntity?.status === TokenStatus.REJECTED) {
 		statuses.push(CREDENTIAL_STATUSES.invalid);
 	}
 	if (vcEntity?.status === TokenStatus.SUSPENDED) statuses.push(CREDENTIAL_STATUSES.suspended);
+	if (vcEntity?.isExpired) statuses.push(CREDENTIAL_STATUSES.expired);
 	if (vcEntity?.isBatchExhausted) statuses.push(CREDENTIAL_STATUSES.batchExhausted);
 
 	// Notices are less severe, and only apply if not expired or batch exhausted.

@@ -297,7 +297,6 @@ const Credential = () => {
 								</p>
 								<CredentialImage
 									vcEntity={vcEntity}
-									vcEntityInstances={vcEntity.instances}
 									key={vcEntity.batchId}
 									className="w-full object-cover rounded-xl"
 								/>

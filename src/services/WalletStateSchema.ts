@@ -315,8 +315,9 @@ export async function addSetExtensionEvent(
 
 /**
  * Add the events that delete a batch: its credentials, their keypairs, its
- * refresh entry, its notifications, and its presentations unless the batch is
- * being replaced or history is preserved.
+ * refresh entry, its notifications (moved to the replacement instead, if
+ * any), and its presentations unless the batch is being replaced or history
+ * is preserved.
  */
 export async function addDeleteBatchEvents(
 	container: WalletStateContainer,
@@ -364,7 +365,7 @@ export async function addDeleteBatchEvents(
 				container,
 				WalletStateExtension.NOTIFICATIONS,
 				id,
-				null,
+				options?.replacedBy === undefined ? null : moveNotification(value, options.replacedBy),
 			);
 		}
 	}
@@ -391,6 +392,16 @@ function isNotificationForBatch(value: string, batchId: number): boolean {
 	} catch {
 		return false;
 	}
+}
+
+// Unread notices would otherwise be lost when a batch is renewed again before the user saw them.
+function moveNotification(value: string, batchId: number): string {
+	const notification = JSON.parse(value);
+
+	return JSON.stringify({
+		...notification,
+		subject: { ...notification.subject, id: String(batchId) },
+	});
 }
 
 

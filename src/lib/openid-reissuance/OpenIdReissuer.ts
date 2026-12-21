@@ -178,9 +178,14 @@ export class OpenIdReissuer {
 		let ran = false;
 
 		try {
-			await this.#withLock(async () => {
+			await this.#withLock(async (signal) => {
 				ran = true;
-				const success = await this.#reissue(batchId);
+				const success = await this.#reissue(batchId, signal);
+				// A page flow in this tab took over, it is not a failure.
+				if (signal.aborted) {
+					logger.debug('[OpenId reissue] cancelled for batch', batchId);
+					return;
+				}
 				logger.debug(
 					'[OpenId reissue] batch',
 					batchId,
