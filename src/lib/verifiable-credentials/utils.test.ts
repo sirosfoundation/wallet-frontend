@@ -4,7 +4,7 @@ import { COSEKeyToJWK } from 'cose-kit';
 import { cborEncode, DataItem } from '@auth0/mdl/lib/cbor';
 import { VerifiableCredentialFormat } from 'wallet-common';
 import { fromBase64Url, toBase64Url } from '@/lib/utils';
-import { deriveHolderKidFromCredential, getTokenStatusListEntity, getUserClaims } from './utils';
+import { deriveHolderKidFromCredential, getTokenStatusListEntity, getUserClaims, inferFormatFromCredential } from './utils';
 
 describe('deriveHolderKidFromCredential', () => {
 	describe('JWT-based formats', () => {
@@ -190,6 +190,67 @@ function buildJwtCredential(payloadObj: Record<string, unknown>, typ = 'JWT'): s
 		toBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
 	return `${enc({ alg: 'ES256', typ })}.${enc(payloadObj)}.signature`;
 }
+
+
+describe('inferFormatFromCredential', () => {
+	/** A JWS whose header carries `typ`; only the header is ever read. */
+	const jwtWithTyp = (typ: string, suffix = '') =>
+		`${toBase64Url(new TextEncoder().encode(JSON.stringify({ typ, alg: 'ES256' })))}.eyJhIjoxfQ.sig${suffix}`;
+
+	it.each([
+		['dc+sd-jwt', VerifiableCredentialFormat.DC_SDJWT],
+		['vc+sd-jwt', VerifiableCredentialFormat.VC_SDJWT],
+		['JWT', VerifiableCredentialFormat.JWT_VC_JSON],
+		['jwt_vc_json', VerifiableCredentialFormat.JWT_VC_JSON],
+	])('infers %s from the JWS header', (typ, expected) => {
+		expect(inferFormatFromCredential(jwtWithTyp(typ))).toBe(expected);
+	});
+
+	it('ignores SD-JWT disclosures after the first ~', () => {
+		expect(inferFormatFromCredential(jwtWithTyp('dc+sd-jwt', '~WyJhIl0~WyJiIl0')))
+			.toBe(VerifiableCredentialFormat.DC_SDJWT);
+	});
+
+	it('decodes base64url containing both - and _ substitutions', () => {
+		// 0xa2 0x6a is the mdoc CBOR prefix; the trailing bytes are chosen so the
+		// base64url encoding contains both '-' and '_', exercising each replaceAll.
+		const encoded = toBase64Url(new Uint8Array([0xa2, 0x6a, 0x00, 0xfb, 0xf0]));
+
+		expect(encoded).toContain('-');
+		expect(encoded).toContain('_');
+		expect(inferFormatFromCredential(encoded)).toBe(VerifiableCredentialFormat.MSO_MDOC);
+	});
+
+	it.each([
+		['a map of 10 entries (0xa2 0x6a)', [0xa2, 0x6a]],
+		['an indefinite-length map (0xb9 0x00)', [0xb9, 0x00]],
+	])('infers mso_mdoc from CBOR starting with %s', (_name, prefix) => {
+		const bytes = new Uint8Array([...prefix, 1, 2, 3, 4]);
+
+		expect(inferFormatFromCredential(toBase64Url(bytes)))
+			.toBe(VerifiableCredentialFormat.MSO_MDOC);
+	});
+
+	it('throws when the credential matches no known format', () => {
+		// Valid base64 that is neither a JWS nor CBOR with an mdoc prefix.
+		expect(() => inferFormatFromCredential(toBase64Url(new Uint8Array([1, 2, 3]))))
+			.toThrow('Unable to infer credential format');
+	});
+
+	it('throws for a string that is not base64 at all', () => {
+		expect(() => inferFormatFromCredential('!!! not base64 !!!'))
+			.toThrow('Unable to infer credential format');
+	});
+
+	it('throws for an empty credential', () => {
+		expect(() => inferFormatFromCredential('')).toThrow('Unable to infer credential format');
+	});
+
+	it('falls through to the CBOR check when the JWS header has an unknown typ', () => {
+		expect(() => inferFormatFromCredential(jwtWithTyp('something-else')))
+			.toThrow('Unable to infer credential format');
+	});
+});
 
 async function generateEcKeyMaterial(): Promise<{
 	jwk: jose.JWK;

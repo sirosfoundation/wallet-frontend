@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 import { CredentialKeyPair } from "./keystore";
-import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, addSetExtensionEvent, CurrentSchema, findMergeBase, foldNextEvent, foldOldEventsIntoBaseState, foldState, mergeEventHistories, SchemaV1 } from "./WalletStateSchema";
+import { addAlterSettingsEvent, addDeleteBatchEvents, addDeleteCredentialEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, addSetExtensionEvent, CurrentSchema, findMergeBase, foldNextEvent, foldOldEventsIntoBaseState, foldState, mergeEventHistories, SchemaV1, WalletStateExtension } from "./WalletStateSchema";
 import { jsonParseTaggedBinary, last } from '@/lib/utils';
 
 
@@ -769,3 +769,127 @@ async function branch(events: object[]): Promise<CurrentSchema.WalletStateContai
 	}
 	return container;
 }
+
+describe("addDeleteBatchEvents", () => {
+	const KEYPAIR = {} as CredentialKeyPair;
+
+	const notification = (batchId: number) => JSON.stringify({
+		id: `n-${batchId}`,
+		type: 'credential-changed',
+		subject: { kind: 'credential', id: String(batchId) },
+	});
+
+	/**
+	 * Two batches: 1 is the one being deleted, 2 survives. Each has its own
+	 * keypair, refresh entry, notification and presentation.
+	 */
+	async function seed() {
+		let container: CurrentSchema.WalletStateContainer =
+			CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+
+		container = await addNewKeypairEvent(container, 'kid-1', KEYPAIR);
+		container = await addNewKeypairEvent(container, 'kid-2', KEYPAIR);
+		container = await addNewCredentialEvent(container, 'c1a', 'mso_mdoc', 'kid-1', 1, '', '', 0, 101);
+		container = await addNewCredentialEvent(container, 'c1b', 'mso_mdoc', 'kid-1', 1, '', '', 1, 102);
+		container = await addNewCredentialEvent(container, 'c2', 'mso_mdoc', 'kid-2', 2, '', '', 0, 201);
+
+		container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '1', 'refresh-1');
+		container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '2', 'refresh-2');
+		container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-1', notification(1));
+		container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-2', notification(2));
+
+		container = await addNewPresentationEvent(container, 1, 'p1', [101], 1000, 'verifier');
+		container = await addNewPresentationEvent(container, 2, 'p2', [201], 1000, 'verifier');
+
+		return container;
+	}
+
+	it("deletes every credential in the batch and leaves the others", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.credentials.map((c) => c.credentialId)).toEqual([201]);
+	});
+
+	it("deletes the batch's keypair but keeps one still used by another credential", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.keypairs.map((k) => k.kid)).toEqual(['kid-2']);
+	});
+
+	it("keeps a keypair the replacement batch already reuses", async () => {
+		let container = await seed();
+		// A new batch 3 issued against the same key as batch 1.
+		container = await addNewCredentialEvent(container, 'c3', 'mso_mdoc', 'kid-1', 3, '', '', 0, 301);
+
+		const state = foldState(await addDeleteBatchEvents(container, 1, { replacedBy: 3 }));
+
+		expect(state.keypairs.map((k) => k.kid).sort()).toEqual(['kid-1', 'kid-2']);
+	});
+
+	it("deletes the batch's refresh entry and leaves the others", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+		const refresh = state.extensions?.[WalletStateExtension.OID4VCI_REFRESH];
+
+		expect(refresh?.['1']).toBeFalsy();
+		expect(refresh?.['2']).toBe('refresh-2');
+	});
+
+	it("does nothing to refresh entries when the batch has none", async () => {
+		let container: CurrentSchema.WalletStateContainer =
+			CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+		container = await addNewCredentialEvent(container, 'c9', 'mso_mdoc', 'kid-9', 9, '', '', 0, 901);
+
+		const state = foldState(await addDeleteBatchEvents(container, 9));
+
+		expect(state.credentials).toEqual([]);
+	});
+
+	it("deletes the batch's notifications when nothing replaces it", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+		const notifications = state.extensions?.[WalletStateExtension.NOTIFICATIONS];
+
+		expect(notifications?.['n-1']).toBeFalsy();
+		expect(notifications?.['n-2']).toBe(notification(2));
+	});
+
+	it("moves the batch's notifications onto the replacement batch", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1, { replacedBy: 7 }));
+		const moved = state.extensions?.[WalletStateExtension.NOTIFICATIONS]?.['n-1'];
+
+		expect(moved).toBeTruthy();
+		expect(JSON.parse(moved as string)).toMatchObject({
+			id: 'n-1',
+			subject: { kind: 'credential', id: '7' },
+		});
+	});
+
+	it("leaves a notification whose stored value is not JSON", async () => {
+		let container = await seed();
+		container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'broken', 'not json');
+
+		const state = foldState(await addDeleteBatchEvents(container, 1));
+
+		expect(state.extensions?.[WalletStateExtension.NOTIFICATIONS]?.['broken']).toBe('not json');
+	});
+
+	it("deletes presentations that used the batch", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.presentations.map((p) => p.data)).toEqual(['p2']);
+	});
+
+	it("keeps presentation history when the batch is being replaced", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1, { replacedBy: 7 }));
+
+		expect(state.presentations.map((p) => p.data).sort()).toEqual(['p1', 'p2']);
+	});
+
+	it("is a no-op for a batch that does not exist", async () => {
+		const before = foldState(await seed());
+		const after = foldState(await addDeleteBatchEvents(await seed(), 999));
+
+		expect(after.credentials.map((c) => c.credentialId))
+			.toEqual(before.credentials.map((c) => c.credentialId));
+		expect(after.presentations).toHaveLength(before.presentations.length);
+	});
+});
