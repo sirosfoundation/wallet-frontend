@@ -21,13 +21,6 @@ import { secretSeedOf } from '@/lib/verifiable-credentials';
 import type { VerifierIdForm, ZkpQueryFacts, ZkpRequestFacts } from '@/lib/zkp-service';
 import { ZKP_REQ_FORMAT } from './zkp-req-policy';
 
-/**
- * The element a nym_auth attestation carries its seed commitment under. The
- * seed is stored against `[doctype, ssc]`, so a reader needs both halves and
- * the doctype comes from the query's own `meta`.
- */
-export const SEED_COMMITMENT_ELEMENT = 'ssc';
-
 /** One `zkp_req` credential query, by the DCQL id the response keys it under. */
 export interface ZkpReqQueryEntry {
 	queryId: string;
@@ -82,7 +75,7 @@ export function chooseSystem(
 /** The channel a request arrived on, which decides which handover it gets. */
 export type ZkpChannel =
 	| { kind: 'response_uri'; clientId: string; responseUri: string; nonce: string }
-	| { kind: 'dc_api'; origin: string; nonce: string };
+	| { kind: 'dc_api'; clientId: string; origin: string; nonce: string };
 
 /**
  * The `Handover` of the channel, CBOR (OpenID4VP 1.0, B.2.6).
@@ -156,15 +149,18 @@ export async function zkpRequestFactsFor({
 	const system = chooseSystem(clientMetadata, loaded);
 	if (!system) return { refusal: 'no_usable_system' };
 
-	const clientId = channel.kind === 'response_uri' ? channel.clientId : channel.origin;
+	// The origin belongs in the handover. The identity bound to a pseudonym
+	// is the signed client ID on either channel. Only the presenter knows
+	// which pinned circuit fits the credential layout and requested assertions.
+	const pinned = system.startsWith('urn:circuits:sha256:');
 
 	return {
 		facts: {
-			system,
+			...(pinned ? {} : { system }),
 			query,
 			clientMetadata,
 			handover: await handoverFor(channel, jwkThumbprint),
-			...verifierIdOf(clientId),
+			...verifierIdOf(channel.clientId),
 		},
 	};
 }
@@ -174,18 +170,18 @@ export async function zkpRequestFactsFor({
  * `zkp_req` one: the query, the verifier's metadata, and the seed the issuer
  * delivered with this credential. Nothing when the query is an ordinary one.
  *
- * The commitment is stored against `[doctype, ssc]`, and the doctype is the
- * query's own — the seed belongs to the attestation the verifier named, not to
- * whatever else the wallet holds.
+ * Only look up the opening stored with the selected credential.
  */
 export function zkpSelectionFor({
 	dcqlQuery,
 	descriptorId,
 	metadata,
 	clientMetadata,
+	clientId,
 }: {
 	dcqlQuery: unknown;
 	descriptorId: string;
+	clientId?: string;
 	metadata: readonly { type: string; value: unknown }[] | undefined;
 	clientMetadata: unknown;
 }): { zkpReq: ZkpQueryFacts; zkpSeed?: Uint8Array } | Record<string, never> {
@@ -194,11 +190,11 @@ export function zkpSelectionFor({
 
 	const doctype = doctypeOf(entry.query);
 	const zkpSeed = doctype
-		? secretSeedOf(metadata, [doctype, SEED_COMMITMENT_ELEMENT])
+		? secretSeedOf(metadata, doctype)
 		: undefined;
 
 	return {
-		zkpReq: { query: entry.query, clientMetadata: clientMetadata ?? null },
+		zkpReq: { query: entry.query, clientMetadata: clientMetadata ?? null, clientId },
 		...(zkpSeed ? { zkpSeed } : {}),
 	};
 }

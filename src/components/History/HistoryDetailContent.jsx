@@ -1,10 +1,12 @@
 // External libraries
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 // Components
 import Slider from '../Shared/Slider';
 import CredentialImage from '../Credentials/CredentialImage';
 import CredentialInfo from '../Credentials/CredentialInfo';
+import { ProofDetails } from '../flows/PresentCredentialsFlow/ProofDetails';
 
 import useScreenType from '../../hooks/useScreenType';
 
@@ -15,6 +17,8 @@ import { BookCheck } from 'lucide-react';
 const HistoryDetailContent = ({ historyItem }) => {
 	const [currentSlide, setCurrentSlide] = React.useState(1);
 	const screenType = useScreenType();
+	const { t } = useTranslation();
+	const credentials = React.useMemo(() => historyItem.filter(item => !('proof' in item)), [historyItem]);
 
 	const renderSlideContent = (vcEntity, index) => (
 		<div
@@ -34,19 +38,24 @@ const HistoryDetailContent = ({ historyItem }) => {
 					<p className='text-sm text-lm-gray-800 dark:text-dm-gray-200'>{formatDate(historyItem[0].presentation.presentationTimestampSeconds)}</p>
 				</div>
 			</div>
-			<div>
+			{historyItem.map((item, index) => 'proof' in item && (
+				item.proof
+					? <dl key={index} className="px-2 mb-4"><ProofDetails proof={item.proof} /></dl>
+					: <p key={index} className="px-2 mb-4">{t('pageHistory.proofUnavailable')}</p>
+			))}
+			{credentials.length > 0 && (
 				<Slider
-					items={historyItem} // note: a HistoryItem is an array of presentations that happened in a single OpenID4VP transaction
+					items={credentials}
 					renderSlideContent={renderSlideContent}
 					onSlideChange={(currentIndex) => setCurrentSlide(currentIndex + 1)}
 					className='px-2'
 				/>
-			</div>
+			)}
 
 			{/* Render details of the currently selected credential */}
-			{historyItem[currentSlide - 1] && (
+			{credentials[currentSlide - 1] && (
 				<div className={`pt-5 ${screenType !== 'mobile' ? 'overflow-y-auto items-center custom-scrollbar max-h-[30vh]' : ''} `}>
-					<CredentialInfo parsedCredential={historyItem[currentSlide - 1].parsedCredential} />
+					<CredentialInfo parsedCredential={credentials[currentSlide - 1].parsedCredential} />
 				</div>
 			)}
 		</div>

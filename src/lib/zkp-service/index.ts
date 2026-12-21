@@ -6,4 +6,4 @@ export * from './workerProtocol';
 export * from './ZkpService';
 export { ZkpInPageHost, type ZkpInPageHostOptions } from './hosts/ZkpInPageHost';
 export { ZkpWorkerHost, type ZkpWorkerHostOptions, type WorkerFactory } from './hosts/ZkpWorkerHost';
-export { createZkpHost } from './createZkpHost';
+export { createZkpHost, type CreateZkpHostOptions } from './createZkpHost';

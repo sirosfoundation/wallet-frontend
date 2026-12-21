@@ -219,6 +219,17 @@ describe('decodeStoredMdoc', () => {
 });
 
 describe('resolveMdocIssuerSigned', () => {
+	it('reads an issuerAuth-only credential without adding namespaces to the stored document', () => {
+		const docType = 'eu.europa.ec.eudi.nym_auth.1';
+		const raw = base64url.encode(cborEncode(new Map([['issuerAuth', buildIssuerAuthMdl(docType)]])));
+		const signed = decodeStoredMdoc(raw);
+		const resolved = resolveMdocIssuerSigned(signed);
+		expect(resolved.docType).toBe(docType);
+		expect(resolved.nameSpaces.size).toBe(0);
+		expect(signed.has('nameSpaces')).toBe(false);
+		expect(extractIssuerSignedB64(raw)).toBe(raw);
+	});
+
 	it('resolves docType + nameSpaces from a DeviceResponse envelope', () => {
 		const ns = buildNameSpaces({
 			'org.iso.18013.5.1': [buildItem('family_name', 'Doe')],

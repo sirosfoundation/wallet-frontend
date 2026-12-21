@@ -11,6 +11,7 @@ import {
 	importJWK,
 } from 'jose';
 import type { JWK } from 'jose';
+import { protectedOpening } from '../types/OID4VCITypes';
 import { OIDFlowWebSocketTransport } from '../transports/OIDFlowWebSocketTransport';
 import type {
 	MatchResponse,
@@ -514,78 +515,6 @@ describe('OIDFlowWebSocketTransport', () => {
 					credentialQueryId: 'id-1',
 					disclosedClaims: [['age.over_18'], ['nationalities', null]],
 					credentialRaw: 'eyJ...credential...',
-				},
-			]);
-
-			sockets[0].simulateMessage({ flow_id: flowId, type: 'flow_complete' });
-			await flowPromise;
-		});
-
-		// A zkp_req query discloses nothing, so the engine echoes no claims for
-		// it. What the signer needs is the presenter's inputs, and those never
-		// go to the backend - they ride the wallet's own cache of the consent.
-		it('carries the zkp_req facts from the consent to the sign request', async () => {
-			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
-			await transport.connect();
-			const signHandler = vi.fn().mockResolvedValue({ vpToken: 'eyJ...proof...' });
-			transport.onSignRequest(signHandler);
-
-			const zkpReq = {
-				query: { id: 'nym', format: 'zkp_req', meta: { source_format: 'mso_mdoc' } },
-				clientMetadata: { vp_formats_supported: { zkp_req: { system_id_values: ['s-1'] } } },
-			};
-			const zkpSeed = new Uint8Array(16).fill(7);
-
-			const flowPromise = transport.startOID4VPFlow({
-				selectedCredentials: [
-					{
-						batchId: 2,
-						credentialQueryId: 'nym',
-						walletCredentialRef: 'cred-ref-nym',
-						credentialRaw: 'omoB...attestation...',
-						holderKeyKid: 'did:key:z456#key-1',
-						zkpReq,
-						zkpSeed,
-					},
-				],
-			});
-
-			await vi.waitFor(() => {
-				expect(sockets[0].sentMessages.length).toBeGreaterThan(1);
-			});
-			const { flow_id: flowId } = JSON.parse(sockets[0].sentMessages[1]);
-
-			// What the backend was told: which credential answered which query,
-			// and nothing about the proof.
-			const consent = JSON.parse(sockets[0].sentMessages[1]);
-			expect(JSON.stringify(consent)).not.toContain('zkpReq');
-			expect(JSON.stringify(consent)).not.toContain('system_id_values');
-
-			sockets[0].simulateMessage({
-				flow_id: flowId,
-				message_id: 'msg-sign-zkp',
-				type: 'sign_request',
-				action: 'sign_presentation',
-				params: {
-					audience: 'https://verifier.example.com',
-					nonce: 'nonce-1',
-					credentials_to_include: [
-						{ credential_id: 'cred-ref-nym', credential_query_id: 'nym' },
-					],
-				},
-			});
-
-			await vi.waitFor(() => {
-				expect(signHandler).toHaveBeenCalled();
-			});
-			expect(signHandler.mock.calls[0][0].params.credentialsToInclude).toEqual([
-				{
-					credentialId: 'cred-ref-nym',
-					credentialQueryId: 'nym',
-					disclosedClaims: [],
-					credentialRaw: 'omoB...attestation...',
-					zkpReq,
-					zkpSeed,
 				},
 			]);
 
@@ -2403,6 +2332,36 @@ describe('flow_complete of an encrypted issuance', () => {
 });
 
 describe('flow_complete of a multi-configuration issuance', () => {
+	it('keeps decrypted openings with their own copies and out of display metadata and relay messages', async () => {
+		const { transport, ws, signResponses } = await setup();
+		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
+		const { flowPromise, flowId } = await startIssuance(ws, transport);
+		const data = (opening: string) => [{ type: 'commitment', alg: 'aes-128', path: ['eu.nym_auth.v1', 'bsc'], opening }];
+		const shared = data('ABEiM0RVZneImaq7zN3u_w');
+		const copies = [data('So-cHS4_SltsfY6fChssPQ'), data('ZYXWVUTSRQPONMLKJIHGFA')];
+		const display = [{ name: 'PID' }];
+		await issueEncrypted(ws, signResponses, flowId, 'pid', {
+			notification_id: 'p', credentials: [{ credential: 'p1' }, { credential: 'p2' }],
+			credential_metadata: { display, auxiliary_data: shared },
+		});
+		await issueEncrypted(ws, signResponses, flowId, 'mdl', {
+			notification_id: 'm', credentials: copies.map((auxiliary_data, i) => ({ credential: `m${i}`, auxiliary_data })),
+		});
+		ws.simulateMessage({
+			type: 'flow_complete', flow_id: flowId, credential_response_encrypted: true,
+			credentials: ['pid', 'pid', 'mdl', 'mdl'].map(credential_configuration_id => ({
+				credential_configuration_id, format: 'mso_mdoc', notification_id: 'relay',
+			})),
+		});
+		const result = await flowPromise;
+		expect(result.credentials?.map(c => [c.credential, c.notificationId, c[protectedOpening]])).toEqual([
+			['p1', 'p', shared], ['p2', 'p', shared], ['m0', 'm', copies[0]], ['m1', 'm', copies[1]],
+		]);
+		expect(result.credentials?.[0].credentialMetadata).toEqual({ display });
+		const visible = JSON.stringify(result) + ws.sentMessages.join('');
+		for (const [entry] of [shared, ...copies]) expect(visible).not.toContain(entry.opening);
+	});
+
 	it('fills each configuration’s results from its own decrypted response', async () => {
 		const { transport, ws, signResponses } = await setup();
 		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
@@ -4188,19 +4147,95 @@ describe('the wallet policy for a zkp_req presentation', () => {
 			expect(handler).not.toHaveBeenCalled();
 		});
 
-		it('signs a signed zkp_req request with an encrypted response', async () => {
-			const jwk = await verifierKey();
-
+		it('refuses signing after matching alone, without wallet consent', async () => {
 			const { handler, response } = await signAfter(zkpQuery, signedJwt, {
 				verified_request: signedJwt,
-				response_encryption: { jwk, alg: 'ECDH-ES', enc: 'A128GCM' },
+				response_encryption: { jwk: await verifierKey(), alg: 'ECDH-ES', enc: 'A128GCM' },
 			});
-
-			expect(response).not.toHaveProperty('error');
-			expect(response).not.toHaveProperty('error_code');
-			expect(response.response_jwe).toEqual(expect.any(String));
-			expect(handler).toHaveBeenCalledTimes(1);
+			expect(response.error_code).toBe('SIGN_REFUSED');
+			expect(handler).not.toHaveBeenCalled();
 		});
+
+		const selected = {
+			batchId: 2,
+			credentialQueryId: 'zkp',
+			walletCredentialRef: 'ref',
+			credentialRaw: 'issuer-signed',
+			holderKeyKid: 'device-key',
+		};
+
+		it('never treats a proof slot lacking proof inputs as ordinary mdoc consent', async () => {
+			const { transport, sent } = await selection(zkpQuery, signedJwt);
+			const result = await transport.startOID4VPFlow({ selectedCredentials: [selected] });
+			expect(result.error?.code).toBe('ZKP_REQ_REFUSED');
+			expect(sent().some(m => m.action === 'consent')).toBe(false);
+		});
+
+		it.each(['approved', 'other credential', 'other query', 'other flow', 'other client', 'other uri', 'other key', 'unreviewed transaction'])(
+			'binds proof signing and the encrypted response to wallet consent (%s)',
+			async variation => {
+				const { publicKey, privateKey } = await generateKeyPair('ECDH-ES', { crv: 'P-256', extractable: true });
+				const jwk = { ...await exportJWK(publicKey), use: 'enc', kid: 'v-1' };
+				const clientMetadata = {
+					jwks: { keys: [jwk] },
+					vp_formats_supported: { zkp_req: { system_id_values: ['system'] } },
+				};
+				const verified = { ...signedJwt, client_metadata: clientMetadata };
+				const { transport, flowId, ws, signResponses, sent } = await selection(zkpQuery, verified);
+				const zkpReq = { query: zkpQuery.credentials[0], clientMetadata, clientId: verified.client_id };
+				const zkpSeed = new Uint8Array(16).fill(7);
+				const handler = vi.fn().mockResolvedValue({ vpToken: '{"zkp":["cHJvb2Y"]}' });
+				transport.onSignRequest(handler);
+				const completion = transport.startOID4VPFlow({
+					selectedCredentials: [{ ...selected, zkpReq, zkpSeed }],
+				});
+				const slot = { credential_id: 'ref', credential_query_id: 'zkp', disclosed_claims: [] };
+				await vi.waitFor(() => expect(sent().find(m => m.action === 'consent')?.payload).toEqual({ selected_credentials: [slot] }));
+				const sign = {
+					flow_id: variation === 'other flow' ? 'unknown' : flowId,
+					message_id: 'proof',
+					type: 'sign_request',
+					action: 'sign_presentation',
+					params: {
+						audience: 'admin-audience',
+						nonce: 'session-nonce',
+						state: 'verifier-state',
+						...(variation === 'unreviewed transaction' && { transaction_data: ['unreviewed'] }),
+						response_uri: variation === 'other uri' ? 'https://other.example' : verified.response_uri,
+						verified_request: variation === 'other client' ? { ...verified, client_id: 'other' } : verified,
+						response_encryption: { jwk: variation === 'other key' ? await verifierKey() : jwk, alg: 'ECDH-ES', enc: 'A128GCM' },
+						credentials_to_include: [{
+							credential_id: variation === 'other credential' ? 'other' : slot.credential_id,
+							credential_query_id: variation === 'other query' ? 'other' : slot.credential_query_id,
+						}],
+					},
+				};
+				ws.simulateMessage(sign);
+				await vi.waitFor(() => expect(signResponses()).toHaveLength(1));
+				const [response] = signResponses();
+				expect(response).not.toHaveProperty('vp_token');
+				if (variation === 'approved') {
+					expect(handler).toHaveBeenCalledTimes(1);
+					expect(handler.mock.calls[0][0].params.credentialsToInclude).toEqual([{
+						credentialId: 'ref', credentialQueryId: 'zkp', credentialRaw: selected.credentialRaw,
+						disclosedClaims: [], zkpReq, zkpSeed,
+					}]);
+					const { plaintext } = await compactDecrypt(response.response_jwe as string, privateKey);
+					expect(JSON.parse(new TextDecoder().decode(plaintext))).toMatchObject({
+						aud: verified.client_id, state: 'verifier-state', vp_token: { zkp: ['cHJvb2Y'] },
+					});
+					ws.simulateMessage({ ...sign, message_id: 'again' });
+					await vi.waitFor(() => expect(signResponses()[1]?.error_code).toBe('SIGN_REFUSED'));
+					expect(handler).toHaveBeenCalledTimes(1);
+				} else {
+					expect(handler).not.toHaveBeenCalled();
+					expect(response.error_code).toBe('SIGN_REFUSED');
+					expect(response).not.toHaveProperty('response_jwe');
+				}
+				ws.simulateMessage({ flow_id: flowId, type: 'flow_complete' });
+				await completion;
+			},
+		);
 
 		it('leaves the sign request of a non-zkp flow alone, even when it looks unsigned and plain', async () => {
 			const { handler, response } = await signAfter(sdJwtQuery, unsigned, {

@@ -1,5 +1,5 @@
 // components/History/HistoryList.jsx
-import React, { useState, useContext, useEffect, useMemo } from 'react';
+import React, { useState, useContext, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import useScreenType from '../../hooks/useScreenType';
 import { H3 } from '../Shared/Heading';
@@ -18,7 +18,7 @@ import { prettyDomain } from '@/lib/utils';
 import Button from '../Buttons/Button';
 
 /** ------------------ Pure view (NO data fetching here) ------------------ */
-function HistoryListView({ batchId = null, title = '', limit = null, history = {} }) {
+function HistoryListView({ title = '', limit = null, history = {} }) {
 	const navigate = useNavigate();
 	const screenType = useScreenType();
 	const { buildPath } = useTenant();
@@ -29,22 +29,12 @@ function HistoryListView({ batchId = null, title = '', limit = null, history = {
 		return Object.values(normalized);
 	}, [history]);
 
-	const [isImageModalOpen, setImageModalOpen] = useState(false);
-	const [selectedByBatch, setSelectedByBatch] = useState(null);
 	const [selectedByTx, setSelectedByTx] = useState(null);
-
-	useEffect(() => {
-		if (batchId !== null && groups.length > 0) setSelectedByBatch(groups[0]);
-		else setSelectedByBatch(null);
-	}, [batchId, groups]);
 
 	const handleHistoryItemClick = (item) => {
 		const transactionId = item[0].presentation.transactionId;
 		if (screenType === 'mobile') navigate(buildPath(`history/${transactionId}`));
-		else {
-			setSelectedByTx(item);
-			setImageModalOpen(true);
-		}
+		else setSelectedByTx(item);
 	};
 
 	const sorted = useMemo(
@@ -80,9 +70,9 @@ function HistoryListView({ batchId = null, title = '', limit = null, history = {
 			</div>
 
 			<HistoryDetailPopup
-				isOpen={isImageModalOpen}
-				onClose={() => setImageModalOpen(false)}
-				historyItem={selectedByBatch ?? selectedByTx ?? []}
+				isOpen={selectedByTx !== null}
+				onClose={() => setSelectedByTx(null)}
+				historyItem={selectedByTx ?? []}
 			/>
 		</>
 	);
@@ -91,13 +81,13 @@ function HistoryListView({ batchId = null, title = '', limit = null, history = {
 function HistoryListFetcher({ batchId = null, title = '', limit = null }) {
 	const { keystore } = useContext(SessionContext);
 	const history = useFetchPresentations(keystore, batchId, null);
-	return <HistoryListView batchId={batchId} title={title} limit={limit} history={history} />;
+	return <HistoryListView title={title} limit={limit} history={history} />;
 }
 
 /** If `history` prop is provided → no hook call. Otherwise fetcher calls the hook. */
 export default function HistoryList({ batchId = null, title = '', limit = null, history = null }) {
 	if (history) {
-		return <HistoryListView batchId={batchId} title={title} limit={limit} history={history} />;
+		return <HistoryListView title={title} limit={limit} history={history} />;
 	}
 	return <HistoryListFetcher batchId={batchId} title={title} limit={limit} />;
 }

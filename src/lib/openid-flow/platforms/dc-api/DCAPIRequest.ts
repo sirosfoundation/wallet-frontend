@@ -16,6 +16,7 @@ import {
 	UnsignedDCApiRequestSchema
 } from './resources';
 import { logger } from '@/logger';
+import { requestsZkpReq } from '../../utils/zkp-req-policy';
 import { getPublicKeyFromB64Cert } from '@/lib/utils/pki';
 
 const SUPPORTED_ALGS = new Set([
@@ -33,6 +34,11 @@ const SUPPORTED_ALGS = new Set([
 export class DCAPIRequest {
 	readonly data: SignedDCAPIRequest | UnsignedDCAPIRequest;
 	readonly isSigned: boolean;
+	#signatureVerified = false;
+
+	get signatureVerified() {
+		return this.#signatureVerified;
+	}
 
 	get nonce() {
 		return this.data.nonce;
@@ -101,6 +107,9 @@ export class DCAPIRequest {
 			logger.warn("JWT 'iss' claim is not supported and will be ignored");
 		}
 
+		if (requestsZkpReq(payload.dcql_query) && ('transaction_data' in payload || payload.response_mode !== 'dc_api.jwt')) {
+			throw new Error('Proof requests require an encrypted DC API response without transaction data');
+		}
 		if ('transaction_data' in payload) {
 			// TODO: implement transaction_data support.
 			logger.warn('transaction_data parameter in JWT payload is not yet supported and will be ignored');
@@ -142,6 +151,8 @@ export class DCAPIRequest {
 				throw new Error('Invalid JSON in dcql_query parameter');
 			}
 		})();
+
+		if (requestsZkpReq(dcqlQueryParam)) throw new Error('Proof requests must be signed');
 
 		const { success, data, error } = UnsignedDCApiRequestSchema.safeParse({
 			nonce: url.searchParams.get('nonce'),
@@ -208,6 +219,7 @@ export class DCAPIRequest {
 				break;
 			}
 			case 'kid':
+				if (requestsZkpReq(this.dcqlQuery)) throw new Error('Proof requests require a verified signature');
 				logger.debug('[DCAPIRequest] kid-only key material, deferring to trust layer');
 				return;
 			default:
@@ -217,6 +229,7 @@ export class DCAPIRequest {
 		try {
 			logger.debug('[DCAPIRequest] Verifying JWT with imported key...');
 			await jwtVerify(this.data.rawJwt, publicKey);
+			this.#signatureVerified = true;
 			logger.debug('[DCAPIRequest] JWT signature valid');
 		} catch (err) {
 			logger.error('[DCAPIRequest] JWT signature verification failed:', err);

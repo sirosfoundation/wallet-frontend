@@ -1,73 +1,27 @@
-/**
- * The issuer's delivered secrets: `credential_metadata.auxiliary_data` of a
- * Credential Response.
- *
- * A nym_auth attestation carries a *commitment* to a secret seed — `ssc`, a
- * salted hash the issuer signed into the MSO — and the seed itself is delivered
- * beside the credential, in the response's own `credential_metadata`. The
- * wallet needs the seed to prove with: it is the value the zero-knowledge proof
- * opens the commitment with. Without it the attestation is inert.
- *
- * Two rules decide whether a delivered opening may be stored, both from
- * auxiliary-data v0.1:
- *
- * 1. **It must commit to its own credential**: `SHA-256(opening)` has to equal
- *    the commitment the credential carries. An opening that does not is not
- *    this credential's, and storing it would arm the proving path with a seed
- *    that can only fail — later, in a presentation, where the failure says
- *    nothing useful. **This module does not perform that check**: the presenter
- *    wasm does, through `seedCommits`, which walks the rulebook's own declared
- *    seed path rather than a name hardwired here. A caller passes it in.
- * 2. **It is response-level only.** The issuer's published configuration
- *    metadata may not carry `auxiliary_data`; a secret in a public document is
- *    not a secret. Callers pass the response's metadata here, never the
- *    configuration's.
- *
- * The check's third answer is "cannot judge" — not the rulebook's doctype, a
- * form it cannot read, a seed of the wrong length — and the engine's rule for
- * it is fail-open: the record stores as delivered, and the proving step
- * validates the document itself. A verdict of `false` is the only refusal.
- *
- * Reference: `siros-wallet-core`, the delivered-secret vectors of
- * `crates/siros-display`, and `seedCommits` of `proving/siros-zkp-req-wasm`.
- */
-
 import { base64url } from 'jose';
+import { decodeStoredMdoc, resolveMdocIssuerSigned } from './formats/mdoc';
 
-/** The only commitment type and digest this version understands. */
-const HASH_COMMITMENT = 'hash_commitment';
-const SHA_256 = 'sha-256';
-
-/**
- * The opening is base64url. The charset is checked here rather than left to the
- * decoder, because the decoders are lenient: `base64url.decode` of a string
- * holding a space answers bytes rather than throwing, and those bytes would
- * then be stored as a seed.
- */
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-/** A delivered opening of a hash commitment the credential carries. */
+/** The two wire formats for an issuer-delivered nym_auth opening. */
 export interface HashCommitmentEntry {
-	type: typeof HASH_COMMITMENT;
-	/** The digest the commitment was made with. */
-	alg: typeof SHA_256;
-	/** Where the commitment sits in the credential: `[namespace, element]`. */
+	type: 'hash_commitment';
+	alg: 'sha-256';
 	path: string[];
-	/** The opening, base64url. 16 bytes for a nym_auth seed. */
 	opening: string;
 }
 
-/**
- * How a stored entry looks in the wallet state (schema version 4's
- * `CredentialMetadataEntry`). Spelled structurally so this module does not
- * depend on the keystore.
- */
+const NS = 'eu.nym_auth.v1';
+type BscLocation =
+	| { path: [typeof NS, 'bsc'] }
+	| { value_digest: { namespace: typeof NS; digest_id: 0 } };
+
+type BscEntry = BscLocation & { type: 'commitment'; alg: 'aes-128'; opening: string };
+type Opening = HashCommitmentEntry | BscEntry;
+
 export interface StoredMetadataEntry {
 	type: string;
 	value: unknown;
 }
 
-/** Why a delivered entry was not stored. */
 export type AuxiliaryDataRefusal =
 	| 'auxiliary_data_not_array'
 	| 'entry_not_object'
@@ -75,12 +29,10 @@ export type AuxiliaryDataRefusal =
 	| 'alg_unsupported'
 	| 'path_invalid'
 	| 'opening_invalid'
+	| 'ambiguous_opening'
+	| 'commitment_unchecked'
 	| 'commitment_mismatch';
 
-/**
- * The receipt-time check, as `seedCommits` of the presenter wasm performs it:
- * `{ commits }` when it could judge, `null` when it could not.
- */
 export type SeedCommitmentCheck = (
 	credential: string,
 	seed: Uint8Array,
@@ -90,68 +42,83 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * The hash-commitment entries of a response's `credential_metadata`, by shape
- * alone. An entry of a type or digest this version does not know is reported,
- * not thrown: a later profile may add one, and the rest of the response still
- * stores.
- */
+export function hasBscOpening(entries: readonly unknown[] | undefined): boolean {
+	return entries?.some(item => isObject(item) && item.type === 'commitment') ?? false;
+}
+
+// The issuer opens BSC. A second location or the holder's PSC is never a substitute.
+function bscLocation(entry: Record<string, unknown>): BscLocation | undefined {
+	const { path, value_digest: digest } = entry;
+	if (Array.isArray(path) && !('value_digest' in entry)
+		&& path.length === 2 && path[0] === NS && path[1] === 'bsc') {
+		return { path: [NS, 'bsc'] };
+	}
+	if (isObject(digest) && !('path' in entry) && digest.namespace === NS && digest.digest_id === 0) {
+		return { value_digest: { namespace: NS, digest_id: 0 } };
+	}
+}
+
+function readEntry(entry: unknown): Opening | AuxiliaryDataRefusal {
+	if (!isObject(entry)) return 'entry_not_object';
+	const { type, alg, path, opening } = entry;
+	if (type !== 'hash_commitment' && type !== 'commitment') return 'type_unknown';
+	if ((type === 'hash_commitment' && alg !== 'sha-256') ||
+		(type === 'commitment' && alg !== 'aes-128')) return 'alg_unsupported';
+	if (typeof opening !== 'string' || !/^[A-Za-z0-9_-]+$/.test(opening)) return 'opening_invalid';
+
+	if (type === 'commitment') {
+		const location = bscLocation(entry);
+		if (!location) return 'path_invalid';
+		return { type, alg: 'aes-128', ...location, opening };
+	}
+	if (!Array.isArray(path) || path.length !== 2 ||
+		path.some(segment => typeof segment !== 'string' || !segment)) return 'path_invalid';
+	return { type, alg: 'sha-256', path, opening };
+}
+
+/** Read the decrypted response only. Never read a seed from an issuer configuration. */
 export function readAuxiliaryData(credentialMetadata: unknown): {
-	entries: HashCommitmentEntry[];
+	entries: Opening[];
 	refusals: AuxiliaryDataRefusal[];
 } {
-	const entries: HashCommitmentEntry[] = [];
+	const entries: Opening[] = [];
 	const refusals: AuxiliaryDataRefusal[] = [];
-
-	const auxiliaryData = isObject(credentialMetadata)
-		? credentialMetadata.auxiliary_data
-		: undefined;
-	if (auxiliaryData === undefined) return { entries, refusals };
-	if (!Array.isArray(auxiliaryData)) {
-		return { entries, refusals: ['auxiliary_data_not_array'] };
+	const raw = isObject(credentialMetadata) ? credentialMetadata.auxiliary_data : undefined;
+	if (raw === undefined) return { entries, refusals };
+	if (!Array.isArray(raw)) return { entries, refusals: ['auxiliary_data_not_array'] };
+	if (raw.length > 1 && hasBscOpening(raw)) {
+		return { entries, refusals: ['ambiguous_opening'] };
 	}
 
-	for (const entry of auxiliaryData) {
-		if (!isObject(entry)) {
-			refusals.push('entry_not_object');
-		} else if (entry.type !== HASH_COMMITMENT) {
-			refusals.push('type_unknown');
-		} else if (entry.alg !== SHA_256) {
-			refusals.push('alg_unsupported');
-		} else if (
-			!Array.isArray(entry.path) ||
-			entry.path.length !== 2 ||
-			entry.path.some((segment) => typeof segment !== 'string' || segment === '')
-		) {
-			// `[namespace, element]`: the mdoc shape, and the only one v0.1 has.
-			refusals.push('path_invalid');
-		} else if (typeof entry.opening !== 'string' || !BASE64URL.test(entry.opening)) {
-			refusals.push('opening_invalid');
-		} else {
-			entries.push({
-				type: HASH_COMMITMENT,
-				alg: SHA_256,
-				path: entry.path as string[],
-				opening: entry.opening,
-			});
-		}
+	for (const item of raw) {
+		const parsed = readEntry(item);
+		if (typeof parsed === 'string') refusals.push(parsed);
+		else entries.push(parsed);
 	}
-
 	return { entries, refusals };
 }
 
-/**
- * The entries of a Credential Response worth storing with the credential.
- *
- * Refusals are returned rather than thrown: a credential whose delivered
- * opening does not commit to it is still a credential — it just cannot prove,
- * and the caller decides whether to store it, warn, or both. What never happens
- * is storing an opening the check rejected.
- *
- * `unchecked` counts the entries stored without a verdict, either because no
- * check was supplied or because it could not judge. They are stored on purpose
- * (the fail-open above); a caller that wants to tell the user so has the count.
- */
+// seedCommits checks the credential's own commitment. Also bind the issuer's
+// declared location to that layout, since the WASM call takes no location.
+function matchesLayout(credential: string, entry: BscEntry): boolean {
+	const { nameSpaces } = resolveMdocIssuerSigned(decodeStoredMdoc(credential));
+	if ('value_digest' in entry) return nameSpaces.size === 0;
+	return nameSpaces.get(NS)?.some(item => {
+		const data = item instanceof Map ? item : isObject(item) && item.data;
+		return data instanceof Map && data.get('elementIdentifier') === 'bsc';
+	}) ?? false;
+}
+
+function openingBytes(opening: string): Uint8Array | undefined {
+	try {
+		const seed = new Uint8Array(base64url.decode(opening));
+		if (base64url.encode(seed) === opening) return seed;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Rust verifies each opening against the actual issued mdoc before we persist it. */
 export async function acceptAuxiliaryData(
 	credentialMetadata: unknown,
 	credential: string,
@@ -164,66 +131,56 @@ export async function acceptAuxiliaryData(
 	const { entries, refusals } = readAuxiliaryData(credentialMetadata);
 	const accepted: StoredMetadataEntry[] = [];
 	let unchecked = 0;
-
 	for (const entry of entries) {
 		const seed = openingBytes(entry.opening);
-		if (!seed) {
+		if (!seed || (entry.type === 'commitment' && seed.length !== 16)) {
 			refusals.push('opening_invalid');
 			continue;
 		}
 
-		const verdict = check ? await check(credential, seed) : null;
+		let verdict;
+		try {
+			verdict = await check?.(credential, seed);
+		} finally {
+			seed.fill(0);
+		}
 		if (verdict?.commits === false) {
 			refusals.push('commitment_mismatch');
-			continue;
+		} else if (entry.type === 'commitment') {
+			if (verdict?.commits !== true) refusals.push('commitment_unchecked');
+			else if (!matchesLayout(credential, entry)) refusals.push('path_invalid');
+			else accepted.push({ type: 'auxiliary_data', value: [entry] });
+		} else {
+			// Preserve the v0.1 storage contract for older wallet records.
+			if (!verdict) unchecked += 1;
+			accepted.push({
+				type: entry.type,
+				value: { alg: entry.alg, path: entry.path, opening: entry.opening },
+			});
 		}
-		if (!verdict) unchecked += 1;
-
-		accepted.push({
-			type: entry.type,
-			value: { alg: entry.alg, path: entry.path, opening: entry.opening },
-		});
 	}
-
 	return { entries: accepted, refusals, unchecked };
 }
 
-/** The opening's bytes, or `undefined` when it is not base64url. */
-function openingBytes(opening: string): Uint8Array | undefined {
-	try {
-		// A plain Uint8Array, not whatever the decoder returns on this platform:
-		// the seed crosses into wasm, and a Buffer there is a surprise waiting
-		// for a reader.
-		return new Uint8Array(base64url.decode(opening));
-	} catch {
-		return undefined;
-	}
-}
-
-/**
- * The secret seed stored with a credential: the opening of the commitment at
- * `path`, or `undefined` when the credential carries none.
- *
- * This is the reader the proving path uses. It does not re-verify the
- * commitment: that happened at receipt, which is the only moment the wallet can
- * tell a wrong seed from a wrong credential and say so to the user.
- */
+/** Read the selected copy's opening. The presenter checks it again during preparation. */
 export function secretSeedOf(
 	metadata: readonly StoredMetadataEntry[] | undefined,
-	path: readonly string[],
+	doctype: string,
 ): Uint8Array | undefined {
+	const openings = metadata?.filter(item => item.type === 'auxiliary_data');
+	if (openings?.length) {
+		const [record] = openings;
+		if (openings.length !== 1 || !Array.isArray(record.value) || record.value.length !== 1) return;
+		const entry = readEntry(record.value[0]);
+		if (typeof entry === 'string' || entry.type !== 'commitment') return;
+		const seed = openingBytes(entry.opening);
+		return seed?.length === 16 ? seed : undefined;
+	}
 	for (const entry of metadata ?? []) {
-		if (entry.type !== HASH_COMMITMENT || !isObject(entry.value)) continue;
-		const stored = entry.value;
-		if (
-			!Array.isArray(stored.path) ||
-			stored.path.length !== path.length ||
-			stored.path.some((segment, index) => segment !== path[index])
-		) {
-			continue;
-		}
-		if (typeof stored.opening !== 'string') continue;
-		return openingBytes(stored.opening);
+		if (entry.type !== 'hash_commitment' || !isObject(entry.value)) continue;
+		const { path, opening } = entry.value;
+		if (Array.isArray(path) && path.length === 2 && path[0] === doctype && path[1] === 'ssc'
+			&& typeof opening === 'string') return openingBytes(opening);
 	}
 	return undefined;
 }

@@ -49,6 +49,9 @@ function defaultAnswer(message: ZkpWorkerMessage): unknown {
 			return ['longfellow'];
 		case 'begin':
 			return { session: 42, dataToSign: DATA_TO_SIGN };
+		case 'cancel':
+		case 'supply':
+			return true;
 		case 'finish':
 			return { presentation: PRESENTATION };
 		case 'call':
@@ -93,6 +96,40 @@ describe('ZkpWorkerHost', () => {
 		expect(seen[1]).toMatchObject({ type: 'finish', session: 42, signature: SIGNATURE });
 		expect(sign).toHaveBeenCalledOnce();
 		expect(result).toEqual({ presentation: PRESENTATION });
+	});
+
+	it('drops the prepared session when the user cancels signing', async () => {
+		const { worker, seen } = fakeWorker();
+		const subject = host(worker);
+		await expect(subject.present(request, async () => { throw new Error('cancelled'); })).rejects.toThrow('cancelled');
+		expect(seen.map(m => m.type)).toEqual(['begin', 'cancel']);
+		expect(seen[1]).toMatchObject({ session: 42 });
+	});
+
+	it('does not resume a signing step after the account closes', async () => {
+		const { worker, seen } = fakeWorker();
+		const subject = host(worker);
+		await expect(subject.present(request, async () => {
+			subject.dispose();
+			return SIGNATURE;
+		})).rejects.toThrow('disposed');
+		expect(seen.map(m => m.type)).toEqual(['begin']);
+	});
+
+	it('checks caller-supplied bytes in the worker before sending the signing request', async () => {
+		const circuit = { system: 'age', file: 'age.lfa2.zst', size: 1 };
+		const { worker, seen } = fakeWorker(message => message.type === 'begin'
+			? { session: 42, dataToSign: DATA_TO_SIGN, circuit }
+			: defaultAnswer(message));
+		const bytes = new Uint8Array([7]);
+		const loadCircuit = vi.fn(() => bytes);
+		const subject = new ZkpWorkerHost({ moduleUrl: '/zkp.js', createWorker: () => worker as unknown as Worker, loadCircuit });
+		await subject.present(request, async () => {
+			expect(loadCircuit).toHaveBeenCalledWith(circuit);
+			expect(seen[1]).toMatchObject({ type: 'supply', session: 42, bytes });
+			return SIGNATURE;
+		});
+		expect(seen.map(m => m.type)).toEqual(['begin', 'supply', 'finish']);
 	});
 
 	it('keeps a pseudonym when the proof produced one', async () => {

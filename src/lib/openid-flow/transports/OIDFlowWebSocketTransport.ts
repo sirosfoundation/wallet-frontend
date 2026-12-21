@@ -27,6 +27,7 @@ import type {
 	OIDFlowResponse,
 	OIDFlowProgressEvent
 } from '../types/OIDFlowTypes';
+import { protectedOpening } from '../types/OID4VCITypes';
 import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult } from '../types/OID4VCITypes';
 import type {
 	OID4VPFlowParams,
@@ -41,7 +42,7 @@ import { logger } from '@/logger';
 import { TrustEvaluators, TrustStatus } from '../types';
 import { DcqlQuery } from 'dcql';
 import { ClientHeldEncryptionError, LEGACY_SECRET_MEMBER, OIDFlowError } from '../errors';
-import { ZKP_REQ_REFUSED, requestsZkpReq, zkpReqRefusal } from '../utils/zkp-req-policy';
+import { ZKP_REQ_FORMAT, ZKP_REQ_REFUSED, requestsZkpReq, zkpReqRefusal } from '../utils/zkp-req-policy';
 
 /**
  * Pending request waiting for a response
@@ -66,7 +67,7 @@ interface ServerMessage {
 /**
  * One result of a `flow_complete`, as the engine sent it.
  */
-type CompletionEntry = Record<string, unknown>;
+type CompletionEntry = Record<string, unknown> & { [protectedOpening]?: IssuedCredential[typeof protectedOpening] };
 
 type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
 
@@ -262,7 +263,10 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	 */
 	#flowAborts = new Map<string, AbortController>();
 	/** Flows whose DCQL asks for a zkp_req presentation: their sign request is held to the same policy. */
-	private zkpReqFlows = new Set<string>();
+	private zkpReqFlows = new Map<string, {
+		request?: OID4VPVerifiedRequest;
+		queries: Array<Record<string, unknown>>;
+	}>();
 
 	private reconnectAttempts = 0;
 	private maxReconnectAttempts = 5;
@@ -408,8 +412,14 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (!requestsZkpReq(dcqlQuery)) {
 			return null;
 		}
-		this.zkpReqFlows.add(flowId);
-		return zkpReqRefusal(mapVerifiedRequest(verifiedRequest), 'not-yet-known');
+		const request = mapVerifiedRequest(verifiedRequest);
+		// The engine delivers identical verified inputs to matching and selection.
+		// A later progress message must not replace the request under an existing consent.
+		if (!this.zkpReqFlows.has(flowId)) {
+			const { credentials } = dcqlQuery as { credentials: Array<Record<string, unknown>> };
+			this.zkpReqFlows.set(flowId, { request, queries: credentials });
+		}
+		return zkpReqRefusal(request, 'not-yet-known');
 	}
 
 	/** Tell the engine the wallet declines the request (it answers the verifier access_denied). */
@@ -473,6 +483,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	 */
 	private forgetFlow(flowId: string): void {
 		if (this.currentFlowId === flowId) {
+			this.vpCredentialCache.clear();
 			this.currentFlowId = null;
 		}
 		this.zkpReqFlows.delete(flowId);
@@ -791,6 +802,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				notificationId: entry.notification_id as string | undefined,
 				credentialConfigurationId: entry.credential_configuration_id as string | undefined,
 				...(metadata ? { credentialMetadata: metadata } : {}),
+				...(entry[protectedOpening] && { [protectedOpening]: entry[protectedOpening] }),
 			};
 		});
 	}
@@ -822,12 +834,27 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 
 		if (params.selectedCredentials) {
+			this.vpCredentialCache.clear();
+			const flow = this.currentFlowId ? this.zkpReqFlows.get(this.currentFlowId) : undefined;
+			// A missing proof selection must never turn a zkp_req into an mdoc disclosure.
+			const valid = params.selectedCredentials.every(({ credentialQueryId, zkpReq }) => {
+				if (!flow) return !zkpReq;
+				const [query, duplicate] = flow.queries.filter(q => q?.id === credentialQueryId);
+				if (!query || duplicate || !flow.request?.clientId) return false;
+				if (query.format !== ZKP_REQ_FORMAT) return !zkpReq;
+				return zkpReq?.clientId === flow.request.clientId &&
+					JSON.stringify(zkpReq.query) === JSON.stringify(query) &&
+					JSON.stringify(zkpReq.clientMetadata) === JSON.stringify(flow.request.clientMetadata ?? null);
+			});
+			if (!valid) {
+				return { success: false, error: { code: ZKP_REQ_REFUSED, message: 'Selection does not match the verified zkp_req request' } };
+			}
 			// Cache locally for sign handler, per use of a credential in a query: the
 			// same credential can answer several queries, each with its own claims.
 			for (const c of params.selectedCredentials) {
 				this.vpCredentialCache.set(vpCacheKey(c.walletCredentialRef, c.credentialQueryId), {
 					credentialRaw: c.credentialRaw,
-					disclosedClaims: c.disclosedClaims ?? [],
+					disclosedClaims: c.zkpReq ? [] : c.disclosedClaims ?? [],
 					// The presenter's inputs ride the cache, not the wire: the
 					// backend is told which credential answered which query,
 					// never the seed or the handover the proof was bound to.
@@ -844,7 +871,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 						credential_id: c.walletCredentialRef,
 						credential_query_id: c.credentialQueryId,
 						// The engine and other wallet SDKs speak "."-joined claim paths.
-						disclosed_claims: (c.disclosedClaims ?? []).map(path => path.join('.')),
+						disclosed_claims: c.zkpReq ? [] : (c.disclosedClaims ?? []).map(path => path.join('.')),
 					})),
 				},
 			});
@@ -926,6 +953,9 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		// Fail-safe: whatever message resolved the flow, a zkp_req request that does not meet the
 		// wallet's policy never comes back as a usable result.
 		if (requestsZkpReq(payload?.dcql_query)) {
+			if (response.transaction_data || payload.transaction_data) {
+				return { success: false, error: { code: ZKP_REQ_REFUSED, message: 'Proofs with transaction data are unsupported' } };
+			}
 			const refusal = zkpReqRefusal(result.verifiedRequest, 'not-yet-known');
 			if (refusal) {
 				return { success: false, error: { code: ZKP_REQ_REFUSED, message: refusal } };
@@ -1265,6 +1295,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			const completed: CompletionEntry = {
 				...rest,
 				credential: decrypted.credentials[i],
+				...(decrypted[protectedOpening] && { [protectedOpening]: decrypted[protectedOpening][i] }),
 				...(decrypted.notificationId
 					? { notification_id: decrypted.notificationId }
 					: {}),
@@ -1440,13 +1471,26 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 
 		// A zkp_req presentation is refused unless the request is signed and the response is encrypted;
 		// the refusal path (SIGN_REFUSED) ends the sign request at once instead of leaving it to time out.
-		if (request.action === 'sign_presentation' && this.zkpReqFlows.has(request.flowId)) {
-			const refusal = zkpReqRefusal(request.params.verifiedRequest, request.params.responseEncryption ? 'present' : 'absent');
+		const proofFlow = this.zkpReqFlows.get(request.flowId);
+		const included = request.params.credentialsToInclude ?? [];
+		if (request.action === 'sign_presentation' && (proofFlow || included.some(c => c.zkpReq))) {
+			const { verifiedRequest, responseEncryption, responseUri } = request.params;
+			const approved = [...this.vpCredentialCache.keys()];
+			// The engine echoes verified_request verbatim and the selected slots in consent order.
+			const sameConsent = !rawParams.transaction_data && this.currentFlowId === request.flowId && !!proofFlow?.request?.clientId &&
+				JSON.stringify(verifiedRequest) === JSON.stringify(proofFlow.request) &&
+				!!responseUri && responseUri === proofFlow.request.responseUri &&
+				approved.length > 0 && approved.length === included.length &&
+				included.every((c, i) => approved[i] === vpCacheKey(c.credentialId, c.credentialQueryId));
+			const refusal = zkpReqRefusal(verifiedRequest, responseEncryption?.jwk ? 'present' : 'absent') ??
+				(!sameConsent ? 'The zkp_req sign request does not match wallet consent' : null);
 			if (refusal) {
 				logger.warn('Refusing a zkp_req sign request that does not meet the wallet policy');
 				this.sendSignResponse(request.flowId, request.messageId, signal, {}, refusal, 'SIGN_REFUSED');
 				return;
 			}
+			// An approved proof may be attempted only once, including when proving fails.
+			this.vpCredentialCache.clear();
 		}
 
 		// The issuer's response is decrypted here, with the key this wallet
@@ -1478,6 +1522,15 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (request.action === 'sign_presentation' && request.params.responseEncryption?.jwk) {
 			try {
 				request.params.verifierJwkThumbprint = await verifierJwkThumbprint(request.params.responseEncryption.jwk);
+				const jwks = proofFlow?.request?.clientMetadata?.jwks as { keys?: JWK[] } | undefined;
+				if (jwks) {
+					const keys = Array.isArray(jwks.keys) ? jwks.keys.filter(key => !key.use || key.use === 'enc') : [];
+					const fingerprints = await Promise.all(keys.map(verifierJwkThumbprint));
+					if (!fingerprints.includes(request.params.verifierJwkThumbprint)) {
+						this.sendSignResponse(request.flowId, request.messageId, signal, {}, 'The response key differs from the verified request', 'SIGN_REFUSED');
+						return;
+					}
+				}
 			} catch {
 				this.sendSignResponse(
 					request.flowId,

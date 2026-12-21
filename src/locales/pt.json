@@ -457,7 +457,8 @@
 		"popupTitle": "Credenciais apresentadas",
 		"presentationDetails": {
 			"title": "Detalhes de apresentação"
-		}
+		},
+		"proofUnavailable": "Os detalhes da prova não estão disponíveis."
 	},
 	"pagePending": {
 		"description": "Ver pedidos de emissão pendentes",
@@ -638,6 +639,15 @@
 			"switchCredential": "Trocar credencial",
 			"switchCredentialAria": "Trocar credencial: {{name}}, {{count}} disponíveis",
 			"title": "Pedido para partilhar dados"
+		},
+		"proof": {
+			"atLeast": "Prova de que tem pelo menos {{age}} anos, sem partilhar a sua data de nascimento.",
+			"atMost": "Prova de que tem no máximo {{age}} anos, sem partilhar a sua data de nascimento.",
+			"between": "Prova de que tem entre {{min}} e {{max}} anos, sem partilhar a sua data de nascimento.",
+			"pseudonym": "Um pseudónimo para comparar com uma lista de infratores conhecidos. Este serviço pode reconhecer o mesmo pseudónimo em visitas futuras.",
+			"recipient": "Destinatário da prova",
+			"send": "Enviar prova",
+			"title": "Rever pedido de prova"
 		},
 		"sharing": {
 			"sending": "A enviar..."

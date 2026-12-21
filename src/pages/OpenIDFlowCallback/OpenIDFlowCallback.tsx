@@ -449,7 +449,7 @@ const OpenID4VPFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 			result.verifierInfo,
 			result.dcqlQuery,
 			result.conformantCredentials,
-			result.verifiedRequest?.clientMetadata,
+			result.verifiedRequest,
 		);
 
 		if (!credSelectResult?.success) {
@@ -505,7 +505,7 @@ const OpenID4VPFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 				result.verifierInfo,
 				result.dcqlQuery,
 				result.conformantCredentials,
-				result.verifiedRequest?.clientMetadata,
+				result.verifiedRequest,
 			);
 
 			if (!credSelectResult?.success) {

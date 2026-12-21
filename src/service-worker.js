@@ -77,10 +77,13 @@ registerRoute(
  */
 registerRoute(
 	({ request, url }) =>
-		request.destination === "script" ||
-		request.destination === "style" ||
-		request.destination === "worker" ||
-		url.pathname.endsWith(".wasm"),
+		// The presenter, its WASM and its catalogue keep the same names across releases.
+		!url.pathname.includes("/wallet-prover/") && (
+			request.destination === "script" ||
+			request.destination === "style" ||
+			request.destination === "worker" ||
+			url.pathname.endsWith(".wasm")
+		),
 	async ({ request, event }) => {
 		const cached = await caches.match(request);
 		if (cached) return cached;

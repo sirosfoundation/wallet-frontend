@@ -237,36 +237,25 @@ export function decodeStoredMdoc(raw: string): Map<string, unknown> {
 /**
  * Resolve `docType` + issuer-signed `nameSpaces` from a decoded mdoc, accepting
  * either a full DeviceResponse envelope (`documents[]`) or a bare `IssuerSigned`
- * (`nameSpaces` + `issuerAuth`), both shapes are seen from different issuers.
+ * (`issuerAuth` with optional `nameSpaces`).
  */
 export function resolveMdocIssuerSigned(
 	mdoc: Map<string, unknown>,
 ): MdocIssuerSigned {
 	const documents = mdoc.get('documents');
-
-	if (Array.isArray(documents) && documents.length > 0) {
-		const doc = documents[0] as Map<string, unknown>;
-		const issuerSigned = doc.get('issuerSigned') as Map<string, unknown>;
-
-		return {
-			docType: doc.get('docType') as string,
-			nameSpaces: issuerSigned.get('nameSpaces') as Map<string, unknown[]>,
-			issuerAuth: issuerSigned.get('issuerAuth') as unknown[],
-		};
+	const doc = Array.isArray(documents) && documents[0] instanceof Map ? documents[0] : undefined;
+	const signed = documents === undefined ? mdoc : doc?.get('issuerSigned');
+	const issuerAuth = signed instanceof Map ? signed.get('issuerAuth') : undefined;
+	const nameSpaces = signed instanceof Map ? signed.get('nameSpaces') : undefined;
+	if (!Array.isArray(issuerAuth) || (nameSpaces !== undefined && !(nameSpaces instanceof Map))) {
+		throw new Error('mdoc is neither a DeviceResponse nor a bare IssuerSigned');
 	}
 
-	if (mdoc.get('nameSpaces') && mdoc.get('issuerAuth')) {
-		// Bare IssuerSigned has no docType field; read it from the MSO in issuerAuth.
-		return {
-			docType: extractDocTypeFromIssuerAuth(
-				mdoc.get('issuerAuth') as unknown[],
-			),
-			nameSpaces: mdoc.get('nameSpaces') as Map<string, unknown[]>,
-			issuerAuth: mdoc.get('issuerAuth') as unknown[],
-		};
-	}
-
-	throw new Error('mdoc is neither a DeviceResponse nor a bare IssuerSigned');
+	return {
+		docType: doc?.get('docType') ?? extractDocTypeFromIssuerAuth(issuerAuth),
+		nameSpaces: nameSpaces ?? new Map(),
+		issuerAuth,
+	};
 }
 
 /**

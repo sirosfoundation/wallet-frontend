@@ -8,7 +8,7 @@
  * finishes or fails.
  */
 
-import type { ZkpArtifactSource, ZkpPresentationRequest } from './types';
+import type { Circuit, ZkpArtifactSource, ZkpPresentationRequest, ZkpRefusal } from './types';
 
 /** A request whose binary members survive `postMessage` unchanged. */
 export type TransferableRequest = ZkpPresentationRequest;
@@ -24,16 +24,19 @@ export type ZkpWorkerMessage =
 	| { id: number; type: 'load'; moduleUrl: string; source: ZkpArtifactSource }
 	| { id: number; type: 'call'; moduleUrl: string; fn: StatelessExport; args: unknown[] }
 	| { id: number; type: 'systems' }
-	| { id: number; type: 'begin'; moduleUrl: string; request: TransferableRequest }
+	| { id: number; type: 'begin'; moduleUrl: string; request: TransferableRequest; external: boolean }
+	| { id: number; type: 'supply'; session: number; bytes: Uint8Array }
+	| { id: number; type: 'cancel'; session: number }
 	| { id: number; type: 'finish'; session: number; signature: Uint8Array };
 
 export type ZkpWorkerResponse =
 	| { id: number; result: unknown }
-	| { id: number; error: string };
+	| { id: number; error: string | ZkpRefusal };
 
 /** What `begin` answers. */
 export interface BeginResult {
 	session: number;
+	circuit?: Circuit;
 	dataToSign: Uint8Array;
 }
 

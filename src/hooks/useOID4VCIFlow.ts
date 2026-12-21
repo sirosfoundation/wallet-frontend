@@ -1,8 +1,8 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
-import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
+import { CredentialOfferSchema, isMdoc, VerifiableCredentialFormat } from 'wallet-common';
 import type { ParsingEngineI } from 'wallet-common';
-import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
+import { protectedOpening, type OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
@@ -10,6 +10,7 @@ import { notify } from '@/context/notifier';
 import {
 	acceptAuxiliaryData,
 	deriveHolderKidFromCredential,
+	hasBscOpening,
 	type SeedCommitmentCheck,
 } from '@/lib/verifiable-credentials';
 import { useZkpService } from './useZkpService';
@@ -90,10 +91,6 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 	const { credentialEngine } = useContext(CredentialsContext);
 	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
-	// The receipt-time check lives in the presenter wasm, so it is only
-	// available where the deployment serves one. Absent, a delivered seed
-	// stores as delivered - the engine's own rule - and the proving step is
-	// what validates the document.
 	const zkpService = useZkpService();
 	const seedCommits: SeedCommitmentCheck | undefined = useMemo(
 		() =>
@@ -607,20 +604,16 @@ async function prepareBatch(
 		) {
 			kid = await deriveHolderKidFromCredential(c.credential, format) ?? '';
 		}
-		// The issuer's delivered secrets ride the Credential Response's own
-		// metadata, never the published configuration's. A nym_auth seed that
-		// does not commit to this credential is dropped here rather than
-		// stored: it could only fail later, in a presentation, where nothing
-		// would be able to say why.
+		// Decrypted per-copy data stays separate from display metadata and relay frames.
+		const auxiliary = c[protectedOpening];
 		const { entries: metadata, refusals } = await acceptAuxiliaryData(
-			c.credentialMetadata,
-			c.credential,
-			seedCommits,
+			{ auxiliary_data: auxiliary }, c.credential, seedCommits,
 		);
 		if (refusals.length > 0) {
-			logger.warn(
-				`[OID4VCI] delivered auxiliary data refused: ${refusals.join(', ')}`,
-			);
+			logger.warn(`[OID4VCI] delivered auxiliary data refused: ${refusals.join(', ')}`);
+		}
+		if (hasBscOpening(auxiliary) && (refusals.length || !kid || format !== VerifiableCredentialFormat.MSO_MDOC)) {
+			throw new Error('The issued credential opening or holder key could not be verified');
 		}
 
 		return {
@@ -653,6 +646,7 @@ async function prepareBatch(
  * Infer credential format from the credential string
  */
 function inferFormatFromCredential(credential: string): VerifiableCredentialFormat {
+	if (isMdoc(credential)) return VerifiableCredentialFormat.MSO_MDOC;
 	try {
 		const jwtPart = credential.split('~')[0];
 		const headerB64 = jwtPart.split('.')[0];
@@ -663,18 +657,6 @@ function inferFormatFromCredential(credential: string): VerifiableCredentialForm
 		if (header.typ === 'JWT' || header.typ === 'jwt_vc_json') return VerifiableCredentialFormat.JWT_VC_JSON;
 	} catch (error) {
 		logger.debug('Failed to parse credential as JWT for format inference', { error });
-	}
-
-	try {
-		const bytes = Uint8Array.from(atob(credential.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-		if (
-			(bytes[0] === 0xA2 && bytes[1] === 0x6A) ||
-			(bytes[0] === 0xB9 && bytes[1] === 0x00)
-		) {
-			return VerifiableCredentialFormat.MSO_MDOC;
-		}
-	} catch (error) {
-		logger.debug('Failed to parse credential as MSO for format inference', { error });
 	}
 
 	throw new Error('Unable to infer credential format');

@@ -8,6 +8,9 @@ import type {
 } from 'wallet-common';
 import type { TrustEvaluation } from './TrustTypes';
 
+/** Local decrypted entries only. JSON serialization omits symbol-keyed data. */
+export const protectedOpening = Symbol('wallet credential opening');
+
 /**
  * Parameters for starting or continuing an OID4VCI flow
  */
@@ -154,6 +157,7 @@ export interface OID4VCIFlowResult {
 
 	/** Multiple issued credentials (batch issuance) */
 	credentials?: Array<{
+		[protectedOpening]?: unknown[];
 		format?: string;
 		credential: string;
 		vct?: string;

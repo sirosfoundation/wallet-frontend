@@ -122,6 +122,7 @@ describe('handoverFor', () => {
 	it('builds the DC API handover for an origin channel', async () => {
 		const handover = await handoverFor({
 			kind: 'dc_api',
+			clientId: channel.clientId,
 			origin: 'https://verifier.example',
 			nonce: 'n-1',
 		});
@@ -179,16 +180,23 @@ describe('zkpRequestFactsFor', () => {
 		).toEqual({ refusal: 'no_usable_system' });
 	});
 
-	it('names the origin as the verifier on a DC API channel', async () => {
+	it('leaves the choice among compatible pinned systems to the Rust presenter', async () => {
+		const systems = ['urn:circuits:sha256:fixed', 'urn:circuits:sha256:item'];
+		const answer = await zkpRequestFactsFor({ query, clientMetadata: clientMetadata(...systems), channel, loaded: systems });
+		expect(answer).toHaveProperty('facts');
+		expect('facts' in answer && answer.facts).not.toHaveProperty('system');
+	});
+
+	it('keeps the signed verifier identity separate from the DC API origin', async () => {
 		const answer = await zkpRequestFactsFor({
 			query,
 			clientMetadata: clientMetadata(LONGFELLOW),
-			channel: { kind: 'dc_api', origin: 'https://verifier.example', nonce: 'n-1' },
+			channel: { kind: 'dc_api', clientId: channel.clientId, origin: 'https://wallet-request.example', nonce: 'n-1' },
 			loaded: [LONGFELLOW],
 		});
 
 		expect(answer).toMatchObject({
-			facts: { verifierIdForm: 'semantic', verifierId: 'https://verifier.example' },
+			facts: { verifierIdForm: 'x509_san_dns', verifierId: channel.clientId },
 		});
 	});
 });

@@ -35,6 +35,7 @@ import {
 import { logger } from '@/logger';
 import SessionContext from '@/context/SessionContext';
 import { formatDate } from 'wallet-common';
+import { ProofDetails } from './ProofDetails';
 
 type PresentCredentialsFlowProps = {
 	view: PresentCredentialsFlowView;
@@ -142,10 +143,12 @@ const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = ({
 	// Derived, display-ready. The render map just reads this.
 	const view = requested.map((q) => ({
 		id: q.id,
+		proof: q.proof,
 		selected: q.matches.find((m) => m.batchId === selection[q.id]),
 		alternatives: q.matches.filter((m) => m.batchId !== selection[q.id]),
 		total: q.matches.length,
 	}));
+	const proofOnly = view.length > 0 && view.every(entry => entry.proof);
 
 	const buttons = (
 		<>
@@ -162,7 +165,7 @@ const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = ({
 					)
 				}
 			>
-				{t('presentCredentialsFlow.overview.share')}
+				{proofOnly ? t('presentCredentialsFlow.proof.send') : t('presentCredentialsFlow.overview.share')}
 			</Button>
 			{/* TODO: We need a outline delete variant... */}
 			<Button variant="outline" size="lg" onClick={onDecline}>
@@ -177,7 +180,7 @@ const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = ({
 	return (
 		<FlowScreen buttons={buttons}>
 			<div className="mt-4">
-				<H1 heading={t('presentCredentialsFlow.overview.title')} />
+				<H1 heading={proofOnly ? t('presentCredentialsFlow.proof.title') : t('presentCredentialsFlow.overview.title')} />
 			</div>
 			<dl>
 				<dt className="font-bold not-first:mt-4">{t('presentCredentialsFlow.overview.requester')}</dt>
@@ -222,7 +225,7 @@ const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = ({
 									)}
 								</div>
 								<dl>
-									{entry.selected?.fields.map((field) => (
+									{entry.proof ? <ProofDetails proof={entry.proof} /> : entry.selected?.fields.map((field) => (
 										<ClaimDetails key={field.path} name={field.name} value={field.value} />
 									))}
 								</dl>

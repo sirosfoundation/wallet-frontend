@@ -16,6 +16,7 @@ import type {
 	OID4VPFlowResult,
 	OID4VPSelectedCredential,
 	OID4VPVerifierInfo,
+	OID4VPVerifiedRequest,
 } from '@/lib/openid-flow/types/OID4VPTypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DcqlQuery } from 'dcql';
@@ -37,7 +38,9 @@ import { LocalStorageKeystore } from '@/services/LocalStorageKeystore';
 import { BackendApi } from '@/api';
 import { parseClientIdScheme, KeyMaterial } from 'wallet-common';
 import { logger } from '@/logger';
-import { ConformantCredentials } from '@/components/flows/PresentCredentialsFlow';
+import type { ConformantCredentials } from '@/components/flows/PresentCredentialsFlow';
+import { proofReview } from '@/components/flows/PresentCredentialsFlow/proofReview';
+import { requestsZkpReq, ZKP_REQ_REFUSED } from '@/lib/openid-flow/utils/zkp-req-policy';
 
 export interface OID4VPErrorActions {
 	/**
@@ -80,8 +83,7 @@ export interface UseOID4VPFlowReturn {
 		verifierInfo: OID4VPVerifierInfo,
 		dcqlQuery?: DcqlQuery.Input,
 		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>,
-		/** The verifier's `client_metadata`, which a `zkp_req` query needs. */
-		clientMetadata?: Record<string, unknown>,
+		verifiedRequest?: OID4VPVerifiedRequest,
 	) => Promise<OID4VPFlowResult>;
 	/**
 	 * Send authorization response with selected credentials
@@ -165,6 +167,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	const verifierAudienceRef = useRef<string>('');
 	// Set only by the engine-orchestrated flow, so a DC API no-match never reports to a stale engine flow.
 	const noMatchPendingRef = useRef(false);
+	const dcProofSession = useRef<{ request: DCAPIRequest; origin: string; slots?: [string, string][] } | null>(null);
 
 	useEffect(() => {
 		vcEntityListRef.current = vcEntityList;
@@ -285,12 +288,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		verifierInfo: OID4VPVerifierInfo,
 		dcqlQuery?: DcqlQuery.Input,
 		preMatchedCredentials?: Map<string, { credentials: number[]; requestedFields: Array<{ name?: string; path?: string[] }> }>,
-		/**
-		 * The verifier's `client_metadata`, which a `zkp_req` query needs: it
-		 * names the proof backends and systems the verifier accepts, and the
-		 * presenter reads them to choose a pair.
-		 */
-		clientMetadata?: Record<string, unknown>,
+		verifiedRequest?: OID4VPVerifiedRequest,
 	): Promise<OID4VPFlowResult> => {
 		setIsLoading(true);
 		setError(null);
@@ -301,36 +299,23 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 				message: 'No credential selection popup configured'
 			});
 
+			noMatchPendingRef.current = false;
 			const credentials = await waitForCredentials();
 
-			// TODO: Remove preMatchedCredentials once http_proxy flow fully migrated to use
-			// matchCredentials in the hook instead of backend matching in wallet-common
-			let conformantCredentialsMap: ConformantCredentials = new Map();
-
-			if (preMatchedCredentials) {
+			const proofRequested = requestsZkpReq(dcqlQuery);
+			const dcSession = proofRequested && verifiedRequest?.responseMode === 'dc_api.jwt' ? dcProofSession.current : null;
+			if (proofRequested && verifiedRequest?.responseMode === 'dc_api.jwt' && dcSession?.request.dcqlQuery !== dcqlQuery) throw invalidProof('The proof request changed');
+			let conformantCredentialsMap: ConformantCredentials;
+			if (preMatchedCredentials && (!proofRequested || dcSession)) {
+				// DC API matches have already been filtered to the caller's selection.
 				conformantCredentialsMap = new Map(preMatchedCredentials);
 			} else if (dcqlQuery) {
-				// The `dcql` library parses neither `_req` nor `_req_sets`, so a
-				// `zkp_req` credential query is matched separately - through the
-				// presenter, which is the only reader of `zkp_req` the wallet
-				// has - and the ordinary queries go to the library without it.
-				const ordinary = withoutZkpReqQueries(dcqlQuery);
-				const matchResult = ordinary.credentials.length > 0
-					? matchCredentials(credentials, ordinary)
-					: { matches: [] } as CredentialsMatchedResult;
-
-				const zkp = await matchZkpReq(dcqlQuery, credentials, clientMetadata, zkpService);
-				const matches = [...matchResult.matches, ...zkp.matches];
-
-				if (matches.length === 0) {
-					noMatchPendingRef.current = true;
-					throw noMatchError(withZkpRefusals(matchResult, zkp.refusals));
+				try {
+					conformantCredentialsMap = await matchForReview(credentials, dcqlQuery, verifiedRequest, zkpService);
+				} catch (error) {
+					noMatchPendingRef.current = error instanceof OIDFlowError && error.code === 'NO_MATCHING_CREDENTIALS';
+					throw error;
 				}
-
-				conformantCredentialsMap = new Map(buildConformantCredentialsMap(
-					matches,
-					dcqlQuery,
-				));
 			} else {
 				throw new OIDFlowError({ code: 'NO_DCQL_QUERY_OR_PREMATCHED_CREDENTIALS', message: 'No dcqlQuery or preMatchedCredentials provided' });
 			}
@@ -348,13 +333,16 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 
 			// Convert to OID4VPSelectedCredential[]
 			const selected: OID4VPSelectedCredential[] = [];
+			if (proofRequested && !selectionMap.size) throw new OIDFlowError({ code: 'USER_CANCELLED', message: 'No selection' });
 			for (const [descriptorId, batchId] of selectionMap.entries()) {
+				const approved = conformantCredentialsMap.get(descriptorId);
+				if (proofRequested && !approved?.credentials.includes(batchId)) throw invalidProof('Selection is no longer available');
 				// Pick least-used instance for unlinkability
 				const walletState = keystore?.getCalculatedWalletState();
 				if (!walletState) throw new OIDFlowError({ code: 'WALLET_STATE_UNAVAILABLE', message: 'Wallet state not available' });
 
 				const instance = await getLeastUsedCredentialInstance(batchId, credentials, walletState);
-				if (!instance) continue;
+				if (!instance) throw new OIDFlowError({ code: 'INSUFFICIENT_CREDENTIALS', message: 'Credential no longer available' });
 
 				// A `zkp_req` query discloses nothing, so it carries no claims to
 				// select; what the proof needs instead is the query itself, the
@@ -364,8 +352,12 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					dcqlQuery,
 					descriptorId,
 					metadata: instance.metadata,
-					clientMetadata,
+					clientMetadata: verifiedRequest?.clientMetadata,
+					clientId: verifiedRequest?.clientId,
 				});
+				if (zkpSelection.zkpReq && (!approved.proof || !zkpSelection.zkpSeed)) {
+					throw invalidProof('The selected credential cannot produce the reviewed proof');
+				}
 
 				selected.push({
 					batchId,
@@ -373,13 +365,17 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					walletCredentialRef: String(instance.credentialId),
 					credentialRaw: instance.data,
 					holderKeyKid: instance.kid,
-					disclosedClaims: dcqlQuery
+					disclosedClaims: zkpSelection.zkpReq ? [] : dcqlQuery
 						? dcqlQuery.credentials.find(c => c.id === descriptorId)?.claims?.flatMap(c => c.path ? [c.path] : []) ?? []
 						: preMatchedCredentials?.get(descriptorId)?.requestedFields?.flatMap(f => f.path ? [f.path] : []) ?? [],
 					...zkpSelection,
 				});
 			}
 
+			if (proofRequested && selectionMap.size !== conformantCredentialsMap.size) {
+				throw invalidProof('The selection does not cover the reviewed request');
+			}
+			if (dcSession) dcSession.slots = selected.map(c => [c.credentialQueryId, c.walletCredentialRef]);
 			return {
 				success: true,
 				selectedCredentials: selected,
@@ -442,14 +438,10 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 					: () => {};
 
 				try {
+					checkProofCredentials(keystore, selectedCredentials);
 					const result = await transport.startOID4VPFlow({
 						selectedCredentials,
 					});
-
-					// Record presentation history for sigCount tracking
-					if (keystore) {
-						await recordPresentationHistory(keystore, api, selectedCredentials, verifierAudienceRef.current);
-					}
 
 					if (!result.success) {
 						throw new OIDFlowError({
@@ -457,6 +449,11 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 							message: result.error?.message || 'Authorization response failed',
 							details: result.error?.details,
 						});
+					}
+
+					// Record presentation history for sigCount tracking
+					if (keystore) {
+						await recordPresentationHistory(keystore, api, selectedCredentials, verifierAudienceRef.current);
 					}
 
 					return result;
@@ -503,6 +500,8 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 	): Promise<OID4VPFlowResult> => {
 		setIsLoading(true);
 		try {
+			dcProofSession.current = null;
+			noMatchPendingRef.current = false;
 			const clientIdForTrust = request.clientId ?? verifiedOrigin;
 			const clientIdScheme = parseClientIdScheme(clientIdForTrust);
 
@@ -531,21 +530,23 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			const credentials = (await waitForCredentials())
 				.filter(vc => selectedCredentialIDs.length === 0 || selectedCredentialIDs.includes(String(vc.batchId)));
 
-			const matchResult = matchCredentials(credentials, request.dcqlQuery);
-
-			if (matchResult.matches.length === 0) {
-				throw noMatchError(matchResult);
+			let verifiedRequest: OID4VPVerifiedRequest | undefined;
+			if (requestsZkpReq(request.dcqlQuery)) {
+				if (!request.signatureVerified || request.responseMode !== 'dc_api.jwt' ||
+					!request.expectedOrigins?.includes(verifiedOrigin) || !request.clientMetadata?.jwks?.keys.some(key => key.use === 'enc')) {
+					throw invalidProof('A signed and encrypted request bound to this origin is required');
+				}
+				verifiedRequest = {
+					clientId: request.clientId, clientMetadata: request.clientMetadata,
+					signed: true, signatureVerification: 'verified', responseMode: request.responseMode,
+				};
 			}
-
-			// Build conformant credentials map
-			const conformantCredentials = buildConformantCredentialsMap(
-				matchResult.matches,
-				request.dcqlQuery
-			);
-
+			const conformantCredentials = await matchForReview(credentials, request.dcqlQuery, verifiedRequest, zkpService);
+			if (verifiedRequest) dcProofSession.current = { request, origin: verifiedOrigin };
 			return {
 				success: true,
 				conformantCredentials,
+				verifiedRequest,
 				dcqlQuery: request.dcqlQuery,
 				verifierInfo: {
 					name: trustResult?.name ?? verifiedOrigin,
@@ -573,7 +574,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 		} finally {
 			setIsLoading(false);
 		}
-	}, [waitForCredentials, reportError, transportContext?.trustEvaluators]);
+	}, [waitForCredentials, reportError, transportContext?.trustEvaluators, zkpService]);
 
 	/**
 	 * Send DC API response - sign, record history, send via session
@@ -589,28 +590,51 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			// DC API audience format per OpenID4VP spec
 			const audience = `origin:${session.verifiedOrigin}`;
 
+			const pending = dcProofSession.current;
+			dcProofSession.current = null;
+			if (requestsZkpReq(session.request.dcqlQuery)) {
+				const slots = pending?.slots;
+				if (pending?.request !== session.request || pending.origin !== session.verifiedOrigin ||
+					!slots?.length || slots.length !== selectedCredentials.length ||
+					slots.some(([id, ref], i) => id !== selectedCredentials[i].credentialQueryId || ref !== selectedCredentials[i].walletCredentialRef)) {
+					throw invalidProof('No approval for this proof session');
+				}
+			}
+			const thumbprint = await session.verifierJwkThumbprint();
+			checkProofCredentials(keystore, selectedCredentials);
+			const proofs = zkpReqQueriesOf(session.request.dcqlQuery);
+			for (const choice of selectedCredentials) {
+				const proof = proofs.find(q => q.queryId === choice.credentialQueryId);
+				if (!proof && !choice.zkpReq) continue;
+				if (!proof || !thumbprint || !choice.zkpSeed || !choice.zkpReq ||
+					choice.zkpReq.query !== proof.query || choice.zkpReq.clientId !== session.request.clientId ||
+					choice.zkpReq.clientMetadata !== session.request.clientMetadata) {
+					throw invalidProof('The proof selection does not match this session');
+				}
+			}
 			const signResponse = await signPresentation({
 				audience,
 				nonce: session.request.nonce,
 				origin: session.verifiedOrigin,
-				verifierJwkThumbprint: await session.verifierJwkThumbprint(),
+				verifierJwkThumbprint: thumbprint,
 				credentialsToInclude: selectedCredentials.map(c => ({
 					credentialId: c.walletCredentialRef,
 					credentialQueryId: c.credentialQueryId,
 					disclosedClaims: c.disclosedClaims,
 					credentialRaw: c.credentialRaw,
+					...(c.zkpReq && { zkpReq: c.zkpReq, zkpSeed: c.zkpSeed }),
 				})),
 			});
-
-			if (keystore) {
-				await recordPresentationHistory(keystore, api, selectedCredentials, audience);
-			}
 
 			if (!signResponse.vpToken) {
 				throw new OIDFlowError({ code: 'SIGNING_FAILED', message: 'Failed to generate VP token' });
 			}
 
 			await session.sendResponse(JSON.parse(signResponse.vpToken));
+			if (keystore) {
+				await recordPresentationHistory(keystore, api, selectedCredentials, audience);
+			}
+
 			return { success: true };
 		} catch (err) {
 			const error = err instanceof OIDFlowError
@@ -642,6 +666,62 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 
 export default useOID4VPFlow;
 
+
+function checkProofCredentials(keystore: LocalStorageKeystore, choices: OID4VPSelectedCredential[]) {
+	if (!choices.some(c => c.zkpReq)) return;
+	const live = keystore?.getCalculatedWalletState()?.credentials;
+	if (!choices.every(choice => live?.some(c => String(c.credentialId) === choice.walletCredentialRef &&
+		c.batchId === choice.batchId && c.data === choice.credentialRaw && c.kid === choice.holderKeyKid))) {
+		throw invalidProof('A reviewed credential has changed or was removed');
+	}
+}
+
+function invalidProof(message: string) {
+	return new OIDFlowError({ code: ZKP_REQ_REFUSED, message });
+}
+
+function singlePlan(sets: DcqlQuery.Input['credential_sets'], ids: string[]): boolean {
+	if (!Array.isArray(sets) || !sets.every(set => set?.required !== false &&
+		Array.isArray(set.options) && set.options.length === 1 && Array.isArray(set.options[0]) && set.options[0].length > 0)) return false;
+	const requested = sets.flatMap(set => set.options[0]);
+	return requested.length === ids.length && ids.every(id => requested.includes(id));
+}
+
+/** Both transports review the original request, including the verified recipient. */
+async function matchForReview(
+	credentials: ExtendedVcEntity[], dcqlQuery: DcqlQuery.Input,
+	request: OID4VPVerifiedRequest | undefined, service: ZkpService | null,
+): Promise<ConformantCredentials> {
+	const proofs = zkpReqQueriesOf(dcqlQuery);
+	if (requestsZkpReq(dcqlQuery) && (!proofs.length || !request?.signed ||
+		request.signatureVerification !== 'verified' || !request.clientId ||
+		dcqlQuery.credentials.some(q => !q?.id) ||
+		new Set(dcqlQuery.credentials.map(q => q.id)).size !== dcqlQuery.credentials.length)) {
+		throw invalidProof('Proof queries require a unique ID and a verified recipient');
+	}
+	const ordinary = withoutZkpReqQueries(dcqlQuery);
+	const result = ordinary.credentials.length ? matchCredentials(credentials, ordinary) : { matches: [] } as CredentialsMatchedResult;
+	const zkp = await matchZkpReq(dcqlQuery, credentials, request?.clientMetadata, service);
+	const matches = [...result.matches, ...zkp.matches];
+	if (!matches.length) throw noMatchError(withZkpRefusals(result, zkp.refusals));
+	const map: ConformantCredentials = buildConformantCredentialsMap(matches, dcqlQuery);
+	if (!proofs.length) return map;
+	// The existing overview flattens alternatives. Only offer proof requests
+	// with one explicit plan so alternatives cannot become extra disclosures.
+	const ids = dcqlQuery.credentials.map(q => q.id);
+	if (dcqlQuery.credential_sets && !singlePlan(dcqlQuery.credential_sets, ids)) {
+		throw invalidProof('A proof needs one unambiguous set of credentials');
+	}
+	if (!ids.every(id => map.has(id))) throw noMatchError(withZkpRefusals(result, zkp.refusals));
+	for (const { queryId, query } of proofs) {
+		const entry = map.get(queryId);
+		if (!entry) continue;
+		const proof = proofReview(query, request.clientId);
+		if (!proof) throw invalidProof('The wallet cannot display the requested assertions');
+		entry.proof = proof;
+	}
+	return map;
+}
 
 /**
  * The `zkp_req` matches, or the reason there are none. Without a presenter
@@ -722,7 +802,9 @@ async function recordPresentationHistory(
 	const transactionId = crypto.getRandomValues(new Uint32Array(1))[0];
 	const presentations = await Promise.all(selectedCredentials.map(async (cred) => ({
 		transactionId,
-		data: await applySelectiveDisclosure(cred.credentialRaw, cred.disclosedClaims ?? []),
+		data: cred.zkpReq
+			? JSON.stringify({ kind: 'zkp_req', proof: proofReview(cred.zkpReq.query, cred.zkpReq.clientId) })
+			: await applySelectiveDisclosure(cred.credentialRaw, cred.disclosedClaims ?? []),
 		usedCredentialIds: [Number.parseInt(cred.walletCredentialRef)],
 		audience,
 	})));

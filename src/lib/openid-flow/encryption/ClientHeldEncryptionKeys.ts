@@ -13,7 +13,46 @@ import { compactDecrypt, exportJWK, generateKeyPair } from 'jose';
 import type { JWK, KeyLike } from 'jose';
 import { ClientHeldEncryptionError, LEGACY_SECRET_MEMBER } from '../errors';
 import { isSupportedAlg, isSupportedEnc } from './algorithms';
+import { protectedOpening } from '../types/OID4VCITypes';
 import { carriesLegacySecretMember } from './legacy-secret-members';
+
+function hasAuxiliary(value: unknown): value is { auxiliary_data: unknown } {
+	return !!value && typeof value === 'object' && Object.hasOwn(value, 'auxiliary_data');
+}
+
+// The decrypted response is a JSON tree. A member anywhere outside
+// the two permitted locations must never make it to the display or event log.
+function auxiliarySources(body: Record<string, unknown>) {
+	const pending: unknown[] = [body];
+	const found = new Set<{ auxiliary_data: unknown }>();
+	while (pending.length) {
+		const value = pending.pop();
+		if (!value || typeof value !== 'object') continue;
+		if (hasAuxiliary(value)) found.add(value);
+		for (const child of Object.values(value)) pending.push(child);
+	}
+	return found;
+}
+
+// A shared opening belongs to every copy. A per-instance opening belongs to its
+// exact position in the issuer's decrypted array, never the outer relay frame.
+function openings(body: Record<string, unknown>, count: number) {
+	const sources = auxiliarySources(body);
+	if (!sources.size) return;
+	const invalid = () => new ClientHeldEncryptionError('Unsupported credential auxiliary data');
+	if (!count || typeof body.notification_id !== 'string' || !body.notification_id.trim()) throw invalid();
+	const shared = body.credential_metadata;
+	const owners = hasAuxiliary(shared) ? [shared] : body.credentials;
+	if (!Array.isArray(owners) || owners.length !== sources.size ||
+		(!hasAuxiliary(shared) && owners.length !== count)) throw invalid();
+	const entries = owners.map(owner => {
+		if (!hasAuxiliary(owner) || !sources.has(owner)) throw invalid();
+		const data = owner.auxiliary_data;
+		if (!Array.isArray(data) || !data.length) throw invalid();
+		return data as unknown[];
+	});
+	return hasAuxiliary(shared) ? Array<unknown[]>(count).fill(entries[0]) : entries;
+}
 
 /** Credentials per response the engine accepts as a count (go-wallet-backend contract F.5). */
 const MAX_CREDENTIAL_COUNT = 256;
@@ -33,9 +72,10 @@ export interface GeneratedResponseKey {
 
 /** What the wallet keeps from ONE decrypted Credential Response (never merged across responses). */
 export interface DecryptedCredentialResponse {
+	[protectedOpening]?: unknown[][];
 	/** Credential values, in response order. */
 	credentials: string[];
-	/** This response's own response-level `credential_metadata`, as received. */
+	/** This response's credential metadata without the protected openings. */
 	credentialMetadata?: Record<string, unknown>;
 	/** This response's own `notification_id`, as received. */
 	notificationId?: string;
@@ -261,6 +301,7 @@ export class ClientHeldEncryptionKeys {
 			throw new ClientHeldEncryptionError('The decrypted response carries no usable number of credentials');
 		}
 
+		const protectedData = openings(body, credentials.length);
 		const metadata =
 			body.credential_metadata && typeof body.credential_metadata === 'object' && !Array.isArray(body.credential_metadata)
 				? (body.credential_metadata as Record<string, unknown>)
@@ -276,7 +317,10 @@ export class ClientHeldEncryptionKeys {
 		const responses = this.#responses.get(flowId) ?? new Map<string, DecryptedCredentialResponse>();
 		responses.set(credentialConfigurationId, {
 			credentials,
-			credentialMetadata: metadata,
+			credentialMetadata: metadata && hasAuxiliary(metadata)
+				? Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== 'auxiliary_data'))
+				: metadata,
+			...(protectedData && { [protectedOpening]: protectedData }),
 			notificationId:
 				typeof body.notification_id === 'string' && body.notification_id !== '' ? body.notification_id : undefined,
 		});

@@ -8,12 +8,13 @@ import CredentialsContext, { type ExtendedVcEntity } from '@/context/Credentials
 
 import { useOID4VPFlow, type OID4VPErrorActions } from './useOID4VPFlow';
 import type { OID4VPFlowResult } from '@/lib/openid-flow/types/OID4VPTypes';
-import type { DCAPIRequest } from '@/lib/openid-flow/platforms/dc-api';
+import type { DCAPIRequest, DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import type { DcqlQuery } from 'dcql';
 
 const mocks = vi.hoisted(() => ({
 	matchCredentials: vi.fn(),
+	signPresentation: vi.fn(),
 	reportNoMatchingCredentials: vi.fn(),
 	releaseFlow: vi.fn(),
 	transport: { transportType: 'websocket' as string },
@@ -46,7 +47,7 @@ vi.mock('@/context/CredentialsContext', async () => {
 });
 
 vi.mock('./useOIDFlowSignHandler', () => ({
-	useOIDFlowSignHandler: () => ({ signPresentation: vi.fn() }),
+	useOIDFlowSignHandler: () => ({ signPresentation: mocks.signPresentation }),
 }));
 
 // A deployment with no presenter, which is what these cases are about: the
@@ -273,7 +274,7 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 		id: 'nym',
 		format: 'zkp_req',
 		meta: { source_format: 'mso_mdoc', doctype_value: NYM_AUTH },
-		_req: [{ fn_id: 'pseudonym', return: 'nym' }],
+		_req: [{ fn_id: 'pseudonym', params: { config: 'known-offender-matching-ssc' }, return: 'nym' }],
 	};
 	const zkpDcqlQuery = { credentials: [zkpCredentialQuery] } as unknown as DcqlQuery.Input;
 	const clientMetadata = {
@@ -283,6 +284,11 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 				system_id_values: ['nym_auth-longfellow-mdoc-1'],
 			},
 		},
+	};
+
+	const verifiedRequest = {
+		clientId: 'x509_san_dns:verifier.example',
+		clientMetadata, signed: true, signatureVerification: 'verified' as const, responseMode: 'direct_post.jwt',
 	};
 
 	/** The record as stored: the delivered opening rides its metadata. */
@@ -308,13 +314,14 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 	] as unknown as ExtendedVcEntity[];
 
 	const keystore = {
-		getCalculatedWalletState: () => ({ credentials: [storedCredential] }),
+		getCalculatedWalletState: vi.fn(() => ({ credentials: [storedCredential] })),
+		addPresentations: vi.fn(async (_entries: { data: string }[]) => [[], {}, vi.fn()]),
 	};
 
 	function renderWithCredentials() {
 		const onError = vi.fn<(error: Error, actions?: OID4VPErrorActions) => void>();
 		const wrapper = ({ children }: { children: ReactNode }) => (
-			<SessionContext.Provider value={{ keystore, api: {} } as never}>
+			<SessionContext.Provider value={{ keystore, api: { updatePrivateData: vi.fn() } } as never}>
 				<CredentialsContext.Provider value={{ vcEntityList } as never}>
 					{children}
 				</CredentialsContext.Provider>
@@ -339,7 +346,7 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 				verifierInfo,
 				zkpDcqlQuery,
 				undefined,
-				clientMetadata,
+				verifiedRequest,
 			);
 		});
 		return { flowResult: flowResult!, onError };
@@ -370,7 +377,7 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 				credentialRaw,
 				holderKeyKid: 'kid-nym',
 				disclosedClaims: [],
-				zkpReq: { query: zkpCredentialQuery, clientMetadata },
+				zkpReq: { query: zkpCredentialQuery, clientMetadata, clientId: verifiedRequest.clientId },
 				zkpSeed: SEED,
 			},
 		]);
@@ -420,43 +427,73 @@ describe('useOID4VPFlow / a zkp_req query', () => {
 		expect(flowResult.error?.message).toContain('nym: review_unavailable');
 	});
 
-	// The attestation can still be selected: it just cannot prove, and the
-	// signer refuses with a reason the user can act on (re-receive it).
-	it('selects a credential whose record carries no seed, without one', async () => {
-		const withoutSeed = { ...storedCredential, metadata: [] };
-		const onError = vi.fn();
-		const wrapper = ({ children }: { children: ReactNode }) => (
-			<SessionContext.Provider
-				value={{ keystore: { getCalculatedWalletState: () => ({ credentials: [withoutSeed] }) }, api: {} } as never}
-			>
-				<CredentialsContext.Provider
-					value={{ vcEntityList: [{ ...withoutSeed, instances: [{ instanceId: 0, sigCount: 0 }] }] } as never}
-				>
-					{children}
-				</CredentialsContext.Provider>
-			</SessionContext.Provider>
-		);
-		const { result } = renderHook(
-			() =>
-				useOID4VPFlow({
-					onError,
-					onCredentialSelection: vi.fn().mockResolvedValue(new Map([['nym', BATCH_ID]])),
-				}),
-			{ wrapper },
-		);
+	it('refuses before signing if the selected record no longer has an opening', async () => {
+		keystore.getCalculatedWalletState.mockReturnValueOnce({ credentials: [{ ...storedCredential, metadata: [] }] });
+		const { flowResult } = await select();
+		expect(flowResult.error?.code).toBe('ZKP_REQ_REFUSED');
+		expect(flowResult.selectedCredentials).toBeUndefined();
+	});
 
-		let flowResult: OID4VPFlowResult | undefined;
+	const origin = 'https://verifier.example';
+	const request = {
+		...verifiedRequest, clientMetadata: { ...clientMetadata, jwks: { keys: [{ use: 'enc' }] } },
+		isSigned: true, signatureVerified: true, keyMaterial: { type: 'jwk', value: {} },
+		dcqlQuery: zkpDcqlQuery, responseMode: 'dc_api.jwt', nonce: 'challenge', expectedOrigins: [origin],
+	} as unknown as DCAPIRequest;
+
+	it.each([
+		{ signatureVerified: false }, { responseMode: 'dc_api' }, { expectedOrigins: ['https://other.example'] },
+		{ clientMetadata }, { dcqlQuery: { credentials: [zkpCredentialQuery, zkpCredentialQuery] } },
+		{ dcqlQuery: { credentials: [zkpCredentialQuery], credential_sets: [{ options: [['nym'], ['other']] }] } },
+	])('refuses unverified, incomplete or ambiguous DC API proof requests %j', async change => {
+		const { result } = renderWithCredentials();
 		await act(async () => {
-			flowResult = await result.current.handleCredentialSelection(
-				verifierInfo,
-				zkpDcqlQuery,
-				undefined,
-				clientMetadata,
-			);
+			const review = await result.current.handleDCAPIRequest({ ...request, ...change } as DCAPIRequest, [], origin);
+			expect(review.error?.code).toBe('ZKP_REQ_REFUSED');
 		});
+	});
 
-		expect(flowResult!.success).toBe(true);
-		expect(flowResult!.selectedCredentials?.[0]).toMatchObject({ zkpReq: expect.any(Object) });
-		expect(flowResult!.selectedCredentials?.[0]).not.toHaveProperty('zkpSeed');
+	it.each(['approved', 'changed origin', 'changed slot', 'removed credential', 'failed proof'])('binds DC API approval to the session and records only successful proof details (%s)', async scenario => {
+		mocks.signPresentation.mockReset().mockResolvedValue({ vpToken: '{"nym":["proof"]}' });
+		keystore.addPresentations.mockClear();
+		const { result } = renderWithCredentials();
+		const sendResponse = vi.fn();
+		const session = {
+			request, verifiedOrigin: scenario === 'changed origin' ? 'https://other.example' : origin,
+			verifierJwkThumbprint: async () => 'thumbprint', sendResponse,
+		} as unknown as DCAPISession;
+
+		await act(async () => {
+			const review = await result.current.handleDCAPIRequest(request, [String(BATCH_ID)], origin);
+			expect(review.success).toBe(true);
+			const picked = await result.current.handleCredentialSelection(
+				review.verifierInfo!, review.dcqlQuery, review.conformantCredentials, review.verifiedRequest,
+			);
+			expect(picked.success).toBe(true);
+			if (scenario === 'changed slot') picked.selectedCredentials![0].credentialQueryId = 'another';
+			if (scenario === 'removed credential') keystore.getCalculatedWalletState.mockReturnValueOnce({ credentials: [] });
+			if (scenario === 'failed proof') mocks.signPresentation.mockRejectedValueOnce(new Error('Proof failed'));
+			const sent = await result.current.sendDCAPIResponse(session, picked.selectedCredentials!);
+			expect(sent.success).toBe(scenario === 'approved');
+			expect((await result.current.sendDCAPIResponse(session, picked.selectedCredentials!)).success).toBe(false);
+		});
+		if (scenario !== 'approved') {
+			expect(sendResponse).not.toHaveBeenCalled();
+			expect(keystore.addPresentations).not.toHaveBeenCalled();
+			expect(mocks.signPresentation).toHaveBeenCalledTimes(scenario === 'failed proof' ? 1 : 0);
+			return;
+		}
+		expect(mocks.signPresentation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			origin, nonce: request.nonce, verifierJwkThumbprint: 'thumbprint',
+			credentialsToInclude: [expect.objectContaining({
+				zkpReq: { query: zkpCredentialQuery, clientId: request.clientId, clientMetadata: request.clientMetadata },
+				zkpSeed: SEED, disclosedClaims: [],
+			})],
+		}));
+		expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ nym: ['proof'] });
+		const [[history]] = keystore.addPresentations.mock.calls;
+		expect(JSON.parse(history[0].data)).toEqual({
+			kind: 'zkp_req', proof: { recipient: request.clientId, assertions: [{ kind: 'pseudonym', config: 'known-offender-matching-ssc' }] },
+		});
 	});
 });

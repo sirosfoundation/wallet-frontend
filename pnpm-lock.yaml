@@ -33,6 +33,9 @@ importers:
       '@hpke/dhkem-x25519':
         specifier: ^1.8.1
         version: 1.8.1
+      '@noble/curves':
+        specifier: 1.9.7
+        version: 1.9.7
       '@owf/mdoc':
         specifier: ^0.10.0
         version: 0.10.0

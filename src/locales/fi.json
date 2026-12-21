@@ -457,7 +457,8 @@
 		"popupTitle": "Esitetyt todistukset",
 		"presentationDetails": {
 			"title": "Esityksen tiedot"
-		}
+		},
+		"proofUnavailable": "Todistuksen tietoja ei ole saatavilla."
 	},
 	"pagePending": {
 		"description": "Näytä odottavat myöntämispyynnöt",
@@ -638,6 +639,15 @@
 			"switchCredential": "Vaihda todistus",
 			"switchCredentialAria": "Vaihda todistus: {{name}}, {{count}} saatavilla",
 			"title": "Pyyntö jakaa tietoja"
+		},
+		"proof": {
+			"atLeast": "Todiste siitä, että olet vähintään {{age}}-vuotias. Syntymäaikaasi ei jaeta.",
+			"atMost": "Todiste siitä, että olet enintään {{age}}-vuotias. Syntymäaikaasi ei jaeta.",
+			"between": "Todiste siitä, että olet {{min}}–{{max}}-vuotias. Syntymäaikaasi ei jaeta.",
+			"pseudonym": "Pseudonyymi, jota verrataan tunnettujen rikoksentekijöiden luetteloon. Palvelu voi tunnistaa saman pseudonyymin tulevilla käynneillä.",
+			"recipient": "Todisteen vastaanottaja",
+			"send": "Lähetä todiste",
+			"title": "Tarkista todistepyyntö"
 		},
 		"sharing": {
 			"sending": "Lähetetään..."

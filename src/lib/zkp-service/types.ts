@@ -31,6 +31,8 @@ export type VerifierIdForm = 'x509_san_dns' | 'semantic';
  * presenter trusts them because they were checked before they arrived.
  */
 export interface ZkpQueryFacts {
+	/** Verified request object client_id. DC API binds the origin separately. */
+	clientId?: string;
 	/** The verifier's `zkp_req` credential query. */
 	query: unknown;
 	/** The `client_metadata` the request carried. */
@@ -51,8 +53,8 @@ export interface ZkpQueryFacts {
  * guessed at selection time would be binding it to the wrong one.
  */
 export interface ZkpRequestFacts extends ZkpQueryFacts {
-	/** The system to prove with, e.g. `urn:circuits:longfellow:nym_auth:v1`. */
-	system: string;
+	/** Omit for v2. Rust selects a circuit from the query and the actual credential. */
+	system?: string;
 	/** The channel's `Handover`, CBOR (OpenID4VP 1.0, B.2.6). */
 	handover: Uint8Array;
 	verifierIdForm: VerifierIdForm;
@@ -78,7 +80,16 @@ export interface ZkpPresentationResult {
 	pseudonym?: Uint8Array;
 }
 
-/** Where the circuit artifacts come from. */
+/** Host-supplied bytes are checked against the Rust catalogue before signing. */
+export interface Circuit {
+	readonly system: string;
+	readonly file: string;
+	readonly size: number;
+}
+
+export type CircuitLoader = (circuit: Circuit) => Uint8Array | Promise<Uint8Array>;
+
+/** Explicit legacy circuit URLs. V2 uses the presenter's own catalogue. */
 export interface ZkpArtifactSource {
 	/** The Longfellow circuits (`circuits.zst`). */
 	longfellowUrl?: string;

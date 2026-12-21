@@ -1,3 +1,5 @@
+import type { ProofReview } from './proofReview';
+
 /**
  * Information about the verifier requesting credentials.
  */
@@ -34,6 +36,7 @@ export type PresentCredentialsMatch = {
 export type PresentCredentialsQuery = {
 	id: string;
 	matches: PresentCredentialsMatch[];
+	proof?: ProofReview;
 };
 
 /**
@@ -88,6 +91,7 @@ export type ConformantCredentials = Map<
 	string,
 	{
 		credentials: number[];
+		proof?: ProofReview;
 		requestedFields: Array<{
 			name?: string;
 			path?: string[];

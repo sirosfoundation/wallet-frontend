@@ -79,6 +79,28 @@ describe('DCAPIRequest', () => {
 	});
 
 	describe('signed request parsing', () => {
+		it('keeps the original proof query and marks it verified only after checking the signature', async () => {
+			const query = { credentials: [{ id: 'age', format: 'zkp_req', _req: [{ fn_id: 'age_check', params: { range: '18+' } }] }] };
+			const payload = {
+				nonce: 'proof', dcql_query: query, client_id: 'x509_san_dns:verifier.example',
+				expected_origins: ['https://verifier.example'], response_mode: 'dc_api.jwt',
+			};
+			const url = new URL('https://wallet.example.com/dc');
+			url.searchParams.set('dcql_query', JSON.stringify(query));
+			expect(() => new DCAPIRequest(url)).toThrow('must be signed');
+			url.searchParams.delete('dcql_query');
+			url.searchParams.set('request', (await createSignedJwt(payload)).jwt);
+			const request = new DCAPIRequest(url);
+			expect(request.signatureVerified).toBe(false);
+			await request.verifySignature();
+			expect(request.signatureVerified).toBe(true);
+			expect(request.dcqlQuery).toEqual(query);
+			url.searchParams.set('request', (await createSignedJwt(payload, { includeJwk: false, includeKid: true })).jwt);
+			await expect(new DCAPIRequest(url).verifySignature()).rejects.toThrow('verified signature');
+			url.searchParams.set('request', (await createSignedJwt({ ...payload, transaction_data: ['unreviewed'] })).jwt);
+			expect(() => new DCAPIRequest(url)).toThrow('transaction data');
+		});
+
 		it('parses valid signed JWT request', async () => {
 			const { jwt } = await createSignedJwt({
 				nonce: 'test-nonce',

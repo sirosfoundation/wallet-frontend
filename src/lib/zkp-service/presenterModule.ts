@@ -1,37 +1,32 @@
-/**
- * The presenter wasm, as this wallet calls it.
- *
- * The module is not an npm dependency: it is built from
- * `siros-wallet-core/proving/siros-zkp-req-wasm` with `wasm-pack build
- * --target web` and served beside the app, the same way the realeyes
- * demonstrator and the mini-wallet load it. So it arrives at runtime, from a
- * configured URL, and this file is the only place that knows its shape.
- *
- * Declaring the surface rather than importing types has one more use: a test
- * substitutes a plain object for the module, and the service under test never
- * needs a wasm runtime.
- */
+/** Runtime interface of the wallet-core wasm-bindgen presenter. */
+import type { StatelessExport } from './workerProtocol';
+
+interface WasmHandle {
+	free?(): void;
+}
 
 /** The proof a prover produced. */
-export interface ProofOutput {
-	pseudonym(): Uint8Array;
+export interface ProofOutput extends WasmHandle {
+	pseudonym(): Uint8Array | undefined;
 	zkProof(): Uint8Array;
 }
 
 /** A prepared proof job; opaque, and only the prover reads it. */
-export interface ProofJob {
+export interface ProofJob extends WasmHandle {
 	readonly __brand?: 'ProofJob';
 }
 
 /** The presenter's prepared state, held between the chain's steps. */
-export interface PreparedPresenter {
+export interface PreparedPresenter extends WasmHandle {
+	system?(): string;
 	dataToSign(): Uint8Array;
 	job(deviceSignature: Uint8Array): ProofJob;
 	assemble(output: ProofOutput): Uint8Array;
 }
 
 /** The provers of whatever artifacts were loaded. */
-export interface Provers {
+export interface Provers extends WasmHandle {
+	add(prover: WasmHandle): void;
 	loadLongfellow(circuitsZst: Uint8Array): void;
 	loadVega(shapesZst: Uint8Array): void;
 	systems(): string[];
@@ -48,6 +43,10 @@ export interface ZkpPresenterModule {
 	default?: (input?: unknown) => Promise<unknown>;
 	ZkpPresenter: { prepare(input: unknown): PreparedPresenter };
 	ZkpProvers: new () => Provers;
+	circuitFile(id: string): string;
+	circuitSize(id: string): number;
+	loadProver(id: string, bytes: Uint8Array): WasmHandle;
+	obtainProver(input: { system: string; mirrors: string[] }): Promise<WasmHandle>;
 	reviewZkpReqRequest(query: unknown, clientMetadata: unknown): unknown;
 	seedCommits(credential: string, seed: Uint8Array): { commits: boolean } | null;
 	credentialUsable(credential: string): { usable: boolean; code: string } | null;
@@ -58,7 +57,7 @@ export interface ZkpPresenterModule {
 export type ModuleLoader = (url: string) => Promise<ZkpPresenterModule>;
 
 const importModule: ModuleLoader = (url) =>
-	/* @vite-ignore */ import(url) as Promise<ZkpPresenterModule>;
+	import(/* @vite-ignore */ url) as Promise<ZkpPresenterModule>;
 
 /**
  * Loads and initialises the module at `url`, once per URL.
@@ -93,3 +92,26 @@ export function createPresenterModuleLoader(load: ModuleLoader = importModule) {
 
 /** The shared loader, which is all the app needs. */
 export const loadPresenterModule = createPresenterModuleLoader();
+
+export async function loadSystems(moduleUrl: string): Promise<string[]> {
+	const url = new URL('systems.js', moduleUrl);
+	const { proofSystems } = await import(/* @vite-ignore */ url.href);
+	if (!Array.isArray(proofSystems) || !proofSystems.every(id => typeof id === 'string')) {
+		throw new Error('Invalid proof system catalogue');
+	}
+	return proofSystems;
+}
+
+// The same allowlist applies in the worker and the page.
+export function callPresenter(module: ZkpPresenterModule, fn: StatelessExport, args: unknown[]) {
+	if (typeof module[fn] !== 'function') {
+		throw new Error(`the presenter module serves no ${fn}: it is older than this wallet expects`);
+	}
+	switch (fn) {
+		case 'reviewZkpReqRequest': return module.reviewZkpReqRequest(args[0], args[1]);
+		case 'seedCommits': return module.seedCommits(args[0] as string, args[1] as Uint8Array);
+		case 'credentialUsable': return module.credentialUsable(args[0] as string);
+		case 'vpTokenJson': return module.vpTokenJson(args[0]);
+		default: throw new Error('Unknown presenter operation');
+	}
+}

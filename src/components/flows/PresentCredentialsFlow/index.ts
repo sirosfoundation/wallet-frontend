@@ -1,5 +1,6 @@
 export * from './PresentCredentialsFlow';
 export * from './usePresentCredentialsFlow';
+export { proofReview, type ProofReview } from './proofReview';
 export type * from './types';
 
 /**

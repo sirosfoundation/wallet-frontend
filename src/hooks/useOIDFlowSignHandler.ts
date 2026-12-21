@@ -455,6 +455,8 @@ async function createVpTokenFromZkpReq(
 		throw new Error('The attestation carries no device key to sign the proof with');
 	}
 
+	if (channel.origin && !zkpReq.clientId) throw new Error('Missing signed verifier identity');
+	const clientId = zkpReq.clientId ?? channel.audience;
 	// The channel's half of the facts is settled here and not at selection: the
 	// handover binds the response URI, the nonce and the verifier's encryption
 	// key, and a proof bound to a channel guessed earlier would be bound to the
@@ -463,10 +465,10 @@ async function createVpTokenFromZkpReq(
 		query: zkpReq.query as Record<string, unknown>,
 		clientMetadata: zkpReq.clientMetadata,
 		channel: channel.origin
-			? { kind: 'dc_api', origin: channel.origin, nonce: channel.nonce }
+			? { kind: 'dc_api', clientId, origin: channel.origin, nonce: channel.nonce }
 			: {
 					kind: 'response_uri',
-					clientId: channel.audience,
+					clientId,
 					responseUri: channel.responseUri ?? '',
 					nonce: channel.nonce,
 				},

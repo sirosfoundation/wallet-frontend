@@ -457,7 +457,8 @@
 		"popupTitle": "Presented Credentials",
 		"presentationDetails": {
 			"title": "Presentation Details"
-		}
+		},
+		"proofUnavailable": "Proof details are unavailable."
 	},
 	"pagePending": {
 		"description": "View pending issuance requests",
@@ -638,6 +639,15 @@
 			"switchCredential": "Switch credential",
 			"switchCredentialAria": "Switch credential: {{name}}, {{count}} available",
 			"title": "Request to Share Data"
+		},
+		"proof": {
+			"atLeast": "Proof that you are at least {{age}} years old, without sharing your date of birth.",
+			"atMost": "Proof that you are at most {{age}} years old, without sharing your date of birth.",
+			"between": "Proof that you are {{min}}–{{max}} years old, without sharing your date of birth.",
+			"pseudonym": "A pseudonym for matching against a list of known offenders. This service can recognize the same pseudonym on future visits.",
+			"recipient": "Proof recipient",
+			"send": "Send proof",
+			"title": "Review proof request"
 		},
 		"sharing": {
 			"sending": "Sending..."

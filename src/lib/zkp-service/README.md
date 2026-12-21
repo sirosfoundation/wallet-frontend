@@ -1,53 +1,73 @@
-# The ZKP service
+# Wallet proofs
 
-The wallet's side of a `zkp_req` presentation: a nym_auth attestation proven
-rather than disclosed.
+`ZkpService` uses the wallet-core presenter for `zkp_req` request review,
+credential checks and proof generation. The worker asks the wallet to sign
+the prepared bytes. Device keys stay with the WSCD. Locking or changing
+accounts disposes of the worker.
 
-Every protocol rule lives in the presenter wasm, built from
-`siros-wallet-core/proving/siros-zkp-req-wasm`. This service is the host around
-it — it loads the module and the circuit artifacts, runs the presenter's chain
-in order, and keeps the heavy work off the main thread.
+## Enable experimental Longfellow v2
 
-```text
-prepare → dataToSign → (the WSCD signs) → job → prove → assemble
+From the frontend root, run `pnpm wallet-prover` before `pnpm start`,
+`pnpm build` or `docker build .`. For Docker, stage on the host and use the
+local directory as the build context. The image build does not run Rust.
+
+The script builds a pinned Git revision in a temporary directory. It needs
+Git, tar, Python 3, Node, Clang, the core Rust toolchain with
+`wasm32-unknown-unknown`, wasm-bindgen-cli 0.2.129 and Binaryen's `wasm-opt`.
+To reuse local Git repositories containing the pinned commits, set
+`SIROS_WALLET_CORE_DIR` and/or `LONGFELLOW_DIR`. Uncommitted edits are ignored.
+
+Set this in the frontend environment or Docker runtime configuration.
+
+```dotenv
+ZKP_PRESENTER_URL=/wallet-prover/siros_zkp_req_wasm.js
 ```
 
-The chain is split where the device key is. `dataToSign` comes out, a signature
-goes back in, and the key never reaches the service: in the browser the proof
-runs in a Worker while the key stays with the WSCD on the main thread.
+Serve the generated `public/wallet-prover/` contents together on the wallet
+origin. Include any deployment path prefix in the URL. Keep the module,
+WASM, `systems.js` and `circuits/` in sync and allow HTTP revalidation on
+upgrades. The PWA skips precaching them. The catalogue advertises four
+systems covering fixed and item layouts with pseudonym or age-only proofs.
+Rust selects a system and verifies its compressed archive before signing.
+Only the selected archive loads.
 
-## The pieces
+Leave the presenter URL unset to disable proofs. Existing v1 deployments
+keep their v1 presenter and matching `ZKP_LONGFELLOW_URL` or `ZKP_VEGA_URL`.
+Leave both artifact URLs empty for v2.
 
-| File | What it is |
-| --- | --- |
-| `types.ts` | the request facts, the host seam, the refusal shape |
-| `presenterModule.ts` | the module's surface, and the loader that instantiates it once |
-| `chain.ts` | the two halves of the presenter's chain, in one place |
-| `resources.ts` | the circuit artifacts, fetched once per URL |
-| `hosts/ZkpWorkerHost.ts` | the browser's host: the presenter in a Worker |
-| `hosts/ZkpInPageHost.ts` | the fallback: the presenter on the main thread |
-| `worker.ts` | what runs inside the Worker |
-| `ZkpService.ts` | the one object the app asks |
+## Custom circuit storage
 
-## Configuration
+The default host loads from the presenter's sibling `circuits/` directory.
+To use another store, pass an optional loader when constructing the host.
+Return the complete compressed archive as a `Uint8Array`. The same Rust
+checks apply.
 
-`ZKP_PRESENTER_URL` is the wasm module, `ZKP_LONGFELLOW_URL` and `ZKP_VEGA_URL`
-are the circuit artifacts. Nothing is bundled: the artifacts are tens of
-megabytes, pinned by digest, fetched by
-`siros-wallet-core/proving/scripts/fetch-artifacts.sh`, and served by the
-deployment. Unset, `useZkpService()` answers `null` and a wallet simply cannot
-make a zero-knowledge presentation — it refuses those and nothing else.
+```ts
+const host = createZkpHost({
+  moduleUrl,
+  createWorker,
+  loadCircuit: ({ system, file, size }) => store.read(system, file, size),
+});
+const service = new ZkpService({ host, artifacts: {} });
+```
 
-## One module, one implementation
+## Browser and verifier interoperability
 
-`reviewZkpReqRequest`, `seedCommits` and `credentialUsable` are routed through
-the same host as the proof, so the wasm is instantiated once per wallet rather
-than once per thread with a question — and so the wallet keeps no second
-implementation of any `zkp_req` rule. That was the deliberate choice over
-reading the protocol in TypeScript.
+Use a wallet-core checkout at the script's revision and a SIROS VC checkout
+with the [v2 service test](https://github.com/sirosfoundation/siros-vc/pull/103).
+Stage the prover above and install the Playwright Chromium browser.
+With both checkout paths exported, run the opt-in test.
 
-## The native wrapper
+```sh
+export SIROS_WALLET_CORE_DIR=/path/to/siros-wallet-core
+export SIROS_VC_DIR=/path/to/siros-vc
+pnpm test:e2e zkp-v2
+```
 
-A third host. `ZkpHost` is its contract and `createZkpHost` is where it would be
-chosen; the wrapper's side of the protocol does not exist yet, so neither does
-the host.
+The test uses the real worker and signer callback with a synthetic device key
+and a fixed clock. It writes ten JSON files under the Playwright output directory.
+For a verifier replay, use VC's own pinned Go bundle as described in
+`docs/verifier/NYM_AUTH_V2.md`. In a disposable VC checkout, replace only
+`internal/nymauth/verifier/testdata/v2/*.json` with these files and run
+`make test-nymv2`. The service test simulates issuer trust. Live issuance,
+transport and hardware signing need a separate deployment check.

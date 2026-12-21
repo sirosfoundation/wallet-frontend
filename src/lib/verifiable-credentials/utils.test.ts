@@ -81,6 +81,15 @@ describe('deriveHolderKidFromCredential', () => {
 			expect(kid).toBe(await jose.calculateJwkThumbprint(COSEKeyToJWK(coseKey), 'sha256'));
 		});
 
+		it('derives the same kid from a compressed P-256 device key', async () => {
+			const { jwk, coseKey } = await generateEcKeyMaterial();
+			coseKey.set(-3, Boolean(fromBase64Url(jwk.y!)[31] & 1));
+			const credential = buildMdocCredential(coseKey, undefined, { bare: true });
+
+			expect(await deriveHolderKidFromCredential(credential, VerifiableCredentialFormat.MSO_MDOC))
+				.toBe(await jose.calculateJwkThumbprint(jwk, 'sha256'));
+		});
+
 		it('returns undefined when the MSO cannot be decoded', async () => {
 			const { coseKey } = await generateEcKeyMaterial();
 			const credential = buildMdocCredential(coseKey, cborEncode(42));
@@ -103,7 +112,7 @@ function buildJwtCredential(payloadObj: Record<string, unknown>): string {
 
 async function generateEcKeyMaterial(): Promise<{
 	jwk: jose.JWK;
-	coseKey: Map<number, number | Uint8Array>;
+	coseKey: Map<number, number | Uint8Array | boolean>;
 }> {
 	const keyPair = await crypto.subtle.generateKey(
 		{ name: 'ECDSA', namedCurve: 'P-256' },
@@ -128,7 +137,7 @@ function cborToBase64Url(value: unknown): string {
 }
 
 function buildMdocCredential(
-	coseKey: Map<number, number | Uint8Array>,
+	coseKey: Map<number, number | Uint8Array | boolean>,
 	msoPayload?: Uint8Array,
 	{ bare = false }: { bare?: boolean } = {},
 ): string {

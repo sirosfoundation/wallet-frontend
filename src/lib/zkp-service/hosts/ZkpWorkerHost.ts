@@ -18,6 +18,7 @@ import type {
 	ZkpWorkerResponse,
 } from '../workerProtocol';
 import type {
+	CircuitLoader,
 	DeviceSigner,
 	ZkpArtifactSource,
 	ZkpHost,
@@ -31,6 +32,7 @@ export type WorkerFactory = () => Worker;
 export interface ZkpWorkerHostOptions {
 	/** Where the `wasm-pack --target web` module is served. */
 	moduleUrl: string;
+	loadCircuit?: CircuitLoader;
 	/** The worker to drive. */
 	createWorker: WorkerFactory;
 	/**
@@ -48,6 +50,8 @@ export class ZkpWorkerHost implements ZkpHost {
 	readonly #moduleUrl: string;
 	readonly #createWorker: WorkerFactory;
 	readonly #timeoutMs: number;
+	readonly #loadCircuit?: CircuitLoader;
+	#disposed = false;
 
 	#worker?: Worker;
 	#nextId = 0;
@@ -55,6 +59,7 @@ export class ZkpWorkerHost implements ZkpHost {
 
 	constructor(options: ZkpWorkerHostOptions) {
 		this.#moduleUrl = options.moduleUrl;
+		this.#loadCircuit = options.loadCircuit;
 		this.#createWorker = options.createWorker;
 		this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	}
@@ -76,9 +81,21 @@ export class ZkpWorkerHost implements ZkpHost {
 			type: 'begin',
 			moduleUrl: this.#moduleUrl,
 			request,
+			external: !!this.#loadCircuit,
 		})) as BeginResult;
 
-		const signature = await sign(begun.dataToSign);
+		let signature: Uint8Array;
+		try {
+			if (begun.circuit) {
+				const bytes = await this.#loadCircuit(begun.circuit);
+				await this.#send({ type: 'supply', session: begun.session, bytes });
+			}
+			if (this.#disposed) throw new Error('The ZKP worker was disposed of');
+			signature = await sign(begun.dataToSign);
+		} catch (error) {
+			if (!this.#disposed) await this.#send({ type: 'cancel', session: begun.session });
+			throw error;
+		}
 
 		const finished = (await this.#send({
 			type: 'finish',
@@ -97,12 +114,14 @@ export class ZkpWorkerHost implements ZkpHost {
 	}
 
 	dispose(): void {
+		this.#disposed = true;
 		this.#failAllPending('the ZKP worker was disposed of');
 		this.#worker?.terminate();
 		this.#worker = undefined;
 	}
 
 	#workerOnce(): Worker {
+		if (this.#disposed) throw new Error('The ZKP worker was disposed of');
 		if (this.#worker) return this.#worker;
 
 		const worker = this.#createWorker();
@@ -110,12 +129,18 @@ export class ZkpWorkerHost implements ZkpHost {
 			const pending = this.#pending.get(data.id);
 			if (!pending) return;
 			this.#pending.delete(data.id);
-			'error' in data ? pending.reject(new Error(data.error)) : pending.resolve(data.result);
+			if ('error' in data) {
+				pending.reject(typeof data.error === 'string' ? new Error(data.error) : data.error);
+			} else {
+				pending.resolve(data.result);
+			}
 		};
 		// A worker that died takes every request in flight with it; leaving them
 		// pending would hang the presentation instead of refusing it.
-		worker.onerror = (event) =>
+		worker.onerror = (event) => {
 			this.#failAllPending(event.message ?? 'the ZKP worker failed');
+			this.dispose();
+		};
 
 		this.#worker = worker;
 		return worker;
@@ -129,6 +154,7 @@ export class ZkpWorkerHost implements ZkpHost {
 			const timer = setTimeout(() => {
 				this.#pending.delete(id);
 				reject(new Error(`the ZKP worker did not answer ${message.type} in time`));
+				this.dispose();
 			}, this.#timeoutMs);
 
 			this.#pending.set(id, {

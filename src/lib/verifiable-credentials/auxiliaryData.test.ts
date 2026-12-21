@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { base64url } from 'jose';
+import { cborEncode, DataItem } from '@auth0/mdl/lib/cbor';
 import {
 	acceptAuxiliaryData,
 	readAuxiliaryData,
@@ -77,12 +78,16 @@ describe('acceptAuxiliaryData', () => {
 	};
 
 	it('stores an opening the check accepts', async () => {
-		const check = vi.fn(commits);
+		const check = vi.fn<SeedCommitmentCheck>(async (credential, seed) => {
+			expect(credential).toBe(CREDENTIAL);
+			expect(seed).toEqual(SEED);
+			return { commits: true };
+		});
 
 		const result = await acceptAuxiliaryData(responseWith(entry()), CREDENTIAL, check);
 
 		expect(result).toEqual({ entries: [stored], refusals: [], unchecked: 0 });
-		expect(check).toHaveBeenCalledWith(CREDENTIAL, SEED);
+		expect(check.mock.calls[0][1]).toEqual(new Uint8Array(SEED.length));
 	});
 
 	// The seed of another credential. It would fail later, in a presentation,
@@ -129,23 +134,69 @@ describe('secretSeedOf', () => {
 	it('reads back the seed stored for a path', async () => {
 		const { entries } = await acceptAuxiliaryData(responseWith(entry()), CREDENTIAL, commits);
 
-		expect(secretSeedOf(entries, [NAMESPACE, 'ssc'])).toEqual(SEED);
+		expect(secretSeedOf(entries, NAMESPACE)).toEqual(SEED);
 	});
 
 	it('has no seed for another path, or for a credential with no metadata', () => {
-		expect(secretSeedOf([], [NAMESPACE, 'ssc'])).toBeUndefined();
-		expect(secretSeedOf(undefined, [NAMESPACE, 'ssc'])).toBeUndefined();
+		expect(secretSeedOf([], NAMESPACE)).toBeUndefined();
+		expect(secretSeedOf(undefined, NAMESPACE)).toBeUndefined();
 		expect(
 			secretSeedOf(
 				[{ type: 'hash_commitment', value: { path: [NAMESPACE, 'psc'], opening: 'AA' } }],
-				[NAMESPACE, 'ssc'],
+				NAMESPACE,
 			),
 		).toBeUndefined();
 	});
 
 	it('ignores metadata entries that are not commitments', () => {
 		expect(
-			secretSeedOf([{ type: 'display', value: { name: 'Nym' } }], [NAMESPACE, 'ssc']),
+			secretSeedOf([{ type: 'display', value: { name: 'Nym' } }], NAMESPACE),
 		).toBeUndefined();
+	});
+});
+
+describe('issuer-delivered BSC openings', () => {
+	const item = { type: 'commitment', alg: 'aes-128', path: ['eu.nym_auth.v1', 'bsc'], opening: base64url.encode(SEED) };
+	const fixed = {
+		type: 'commitment', alg: 'aes-128',
+		value_digest: { namespace: 'eu.nym_auth.v1', digest_id: 0 }, opening: item.opening,
+	};
+
+	const bsc = DataItem.fromData(new Map([['elementIdentifier', 'bsc']]));
+	const issuerAuth = [null, null, cborEncode({ docType: NAMESPACE }), null];
+	const withItems = base64url.encode(cborEncode({ issuerAuth, nameSpaces: new Map([['eu.nym_auth.v1', [bsc]]]) }));
+	const compact = base64url.encode(cborEncode(new Map([['issuerAuth', issuerAuth]])));
+
+	it.each([
+		{ opening: item, matching: withItems, other: compact },
+		{ opening: fixed, matching: compact, other: withItems },
+	])('binds a verified opening to the declared layout', async ({ opening, matching, other }) => {
+		const { entries, refusals } = await acceptAuxiliaryData(responseWith(opening), matching, commits);
+		expect(refusals).toEqual([]);
+		expect(entries).toEqual([{ type: 'auxiliary_data', value: [opening] }]);
+		expect(secretSeedOf(entries, NAMESPACE)).toEqual(SEED);
+		expect(secretSeedOf([...entries, ...entries], NAMESPACE)).toBeUndefined();
+		const mismatch = await acceptAuxiliaryData(responseWith(opening), other, commits);
+		expect(mismatch.entries).toEqual([]);
+		expect(mismatch.refusals).toEqual(['path_invalid']);
+	});
+
+	it.each([doesNotCommit, cannotJudge, undefined])('requires a positive commitment check', async check => {
+		const result = await acceptAuxiliaryData(responseWith(item), CREDENTIAL, check);
+		expect(result.entries).toEqual([]);
+		expect(result.refusals.length).toBe(1);
+	});
+
+	it.each([
+		[{ ...item, path: ['eu.nym_auth.v1', 'psc'] }],
+		[{ ...fixed, value_digest: { namespace: 'eu.nym_auth.v1', digest_id: 1 } }],
+		[{ ...item, value_digest: fixed.value_digest }],
+		[{ ...item, opening: 'AA' }],
+		[[item, fixed]],
+	])('refuses another location, a malformed opening or ambiguous entries', async value => {
+		const metadata = responseWith(...(Array.isArray(value) ? value : [value]));
+		const { entries, refusals } = await acceptAuxiliaryData(metadata, CREDENTIAL, commits);
+		expect(entries).toEqual([]);
+		expect(refusals.length).toBe(1);
 	});
 });

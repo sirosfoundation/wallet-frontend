@@ -1,5 +1,6 @@
 import { DcqlQuery } from 'dcql';
 import { z } from 'zod';
+import { requestsZkpReq } from '../../utils/zkp-req-policy';
 
 export interface DCAPIMode {
 	readonly verifiedOrigin: string;
@@ -37,6 +38,13 @@ export const ClientMetadataSchema = z
 export const dcqlQuerySchema = z.custom<DcqlQuery.Input>(
 	(val) => {
 		if (!val || typeof val !== 'object') return false;
+		// Rust reviews the raw proof queries. Parsing them with the ordinary
+		// DCQL package would reject the extension before signature verification.
+		if (requestsZkpReq(val)) {
+			const entries = (val as { credentials: unknown[] }).credentials;
+			return entries.every(entry => entry && typeof entry === 'object' &&
+				'id' in entry && typeof entry.id === 'string' && entry.id.length > 0);
+		}
 		try {
 			DcqlQuery.parse(val as DcqlQuery.Input);
 			return true;

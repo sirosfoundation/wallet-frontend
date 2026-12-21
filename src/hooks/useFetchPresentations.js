@@ -4,6 +4,7 @@ import { logger } from '../logger';
 
 // Context
 import CredentialsContext from '@/context/CredentialsContext';
+import { readProofReceipt } from '@/components/flows/PresentCredentialsFlow/proofReview';
 
 import { CredentialVerificationError } from "wallet-common";
 
@@ -55,6 +56,8 @@ const useFetchPresentations = (keystore, batchId = null, transactionId = null) =
 				const presentationsTransformed = await Promise.all(presentations
 					.sort(reverse(compareBy(presentation => presentation.presentationTimestampSeconds)))
 					.map(async (presentation) => {
+						const receipt = readProofReceipt(presentation.data);
+						if (receipt) return { presentation, ...receipt };
 
 						const firstUsedId = String(presentation.usedCredentialIds?.[0] ?? "");
 						const firstVC = credentialById.get(firstUsedId);

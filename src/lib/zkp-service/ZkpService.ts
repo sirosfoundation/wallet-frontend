@@ -39,15 +39,12 @@ export class ZkpService {
 		return this.#host.name;
 	}
 
-	/**
-	 * The systems this wallet can prove with: the artifacts it loaded, which it
-	 * loads on the first ask and keeps.
-	 */
+	/** V2 advertises its catalogue first. The selected archive loads on presentation. */
 	systems(): Promise<string[]> {
 		this.#loaded ??= this.#host
 			.load(this.#artifacts)
 			.then((systems) => {
-				logger.info(`[zkp] ${this.#host.name} host loaded systems: ${systems.join(', ')}`);
+				logger.info(`[zkp] ${this.#host.name} host supports systems: ${systems.join(', ')}`);
 				return systems;
 			})
 			.catch((error) => {
@@ -84,7 +81,7 @@ export class ZkpService {
 	/**
 	 * Whether a delivered seed commits to the credential's own commitment —
 	 * the receipt-time check. `null` means the module could not judge, which
-	 * the caller reads as "store it as delivered" (the engine's rule).
+	 * makes a v2 opening unusable. Only earlier v1 records allow it.
 	 */
 	seedCommits(
 		credential: string,

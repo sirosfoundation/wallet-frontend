@@ -160,7 +160,7 @@ describe('ZkpInPageHost', () => {
 	it('answers a query with no pseudonym without one', async () => {
 		const { module } = fakeModule();
 		(module.ZkpProvers as unknown as { prototype: { prove: () => unknown } }).prototype.prove =
-			() => ({ pseudonym: () => new Uint8Array(), zkProof: () => new Uint8Array([1]) });
+			() => ({ pseudonym: () => undefined, zkProof: () => new Uint8Array([1]) });
 		const host = inPageHost(module);
 		await host.load({});
 
@@ -187,6 +187,61 @@ describe('ZkpInPageHost', () => {
 
 		expect(await host.call('seedCommits', ['the-mdoc', SEED])).toEqual({ commits: true });
 		expect(module.seedCommits).toHaveBeenCalledWith('the-mdoc', SEED);
+	});
+});
+
+describe('V2 circuit selection', () => {
+	const selected = 'item-age';
+	const offered = ['fixed', selected];
+	const url = 'https://wallet.test/prover/siros_zkp_req_wasm.js';
+
+	function v2() {
+		const { module } = fakeModule();
+		const prepared = module.ZkpPresenter.prepare({});
+		prepared.system = () => selected;
+		prepared.free = vi.fn();
+		module.ZkpPresenter.prepare = vi.fn(() => prepared);
+		const handle = { free: vi.fn() };
+		const provers = new module.ZkpProvers();
+		provers.add = vi.fn(() => provers.systems().push(selected));
+		module.ZkpProvers = class { constructor() { return provers; } } as never;
+		module.circuitFile = () => 'item-age.lfa2.zst';
+		module.circuitSize = () => 1;
+		module.obtainProver = vi.fn(async () => handle);
+		module.loadProver = vi.fn(() => handle);
+		const options = { moduleUrl: url, loadModule: async () => module, loadSystems: async () => offered };
+		return { module, prepared, options };
+	}
+
+	it('loads only the Rust-selected circuit on demand, before signing, and reuses it', async () => {
+		const { module, options } = v2();
+		const host = new ZkpInPageHost(options);
+		expect(await host.load({})).toEqual(offered);
+		expect(module.obtainProver).not.toHaveBeenCalled();
+		const sign = async () => {
+			expect(module.obtainProver).toHaveBeenCalledWith({ system: selected, mirrors: ['https://wallet.test/prover/circuits/'] });
+			return SIGNATURE;
+		};
+		await host.present({ ...request, system: undefined }, sign);
+		await host.present({ ...request, system: undefined }, sign);
+		expect(module.ZkpPresenter.prepare).toHaveBeenCalledWith(expect.not.objectContaining({ system: expect.anything() }));
+		expect(module.obtainProver).toHaveBeenCalledTimes(1);
+	});
+
+	it('rejects invalid external bytes and releases the prepared state before asking for a signature', async () => {
+		const { module, prepared, options } = v2();
+		const bytes = new Uint8Array([0]);
+		const loadCircuit = vi.fn(() => bytes);
+		const host = new ZkpInPageHost({ ...options, loadCircuit });
+		await host.load({});
+		vi.mocked(module.loadProver).mockImplementation(() => { throw new Error('artifact_pin'); });
+		const sign = vi.fn();
+		await expect(host.present({ ...request, system: undefined }, sign)).rejects.toThrow('artifact_pin');
+		expect(loadCircuit).toHaveBeenCalledWith({ system: selected, file: 'item-age.lfa2.zst', size: 1 });
+		expect(module.loadProver).toHaveBeenCalledWith(selected, bytes);
+		expect(module.obtainProver).not.toHaveBeenCalled();
+		expect(prepared.free).toHaveBeenCalledOnce();
+		expect(sign).not.toHaveBeenCalled();
 	});
 });
 

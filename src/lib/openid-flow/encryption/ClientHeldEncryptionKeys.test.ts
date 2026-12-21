@@ -460,6 +460,32 @@ describe('superseded secret-bearing members are refused, on every response (LEGA
 	});
 });
 
+describe('protected issuer openings', () => {
+	it.each([
+		['missing notification', { credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }] }],
+		['an unsupported top-level member', {
+			notification_id: 'n', credentials: [{ credential: ISSUED }], auxiliary_data: [SECRET],
+		}],
+		['a secret inside display metadata', {
+			notification_id: 'n', credentials: [{ credential: ISSUED }],
+			credential_metadata: { display: [{ name: 'PID', auxiliary_data: [SECRET] }] },
+		}],
+		['ambiguous sources', {
+			notification_id: 'n', credential_metadata: { auxiliary_data: [SECRET] },
+			credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }],
+		}],
+		['incomplete batch', {
+			notification_id: 'n', credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }, { credential: 'second' }],
+		}],
+	])('declines encrypted auxiliary data with %s', async (_, body) => {
+		const keys = new ClientHeldEncryptionKeys();
+		const { jwk } = await keyFor(keys);
+		const ciphertext = await issuerEncrypt(jwk, 'ECDH-ES', 'A256GCM', body);
+		await expect(keys.decrypt('flow-1', ciphertext)).rejects.toThrow('Unsupported credential auxiliary data');
+		expect(keys.response('flow-1')).toBeUndefined();
+	});
+});
+
 describe('credential_metadata across responses', () => {
 	it('does not carry credential_metadata or notification_id from a pending response to the deferred one', async () => {
 		const keys = new ClientHeldEncryptionKeys();

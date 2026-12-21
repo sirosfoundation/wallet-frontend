@@ -457,7 +457,8 @@
 		"popupTitle": "Presenterade intyg",
 		"presentationDetails": {
 			"title": "Presentationsdetaljer"
-		}
+		},
+		"proofUnavailable": "Uppgifter om beviset är inte tillgängliga."
 	},
 	"pagePending": {
 		"description": "Visa väntande utfärdningsförfrågningar",
@@ -638,6 +639,15 @@
 			"switchCredential": "Byt intyg",
 			"switchCredentialAria": "Byt intyg: {{name}}, {{count}} tillgängliga",
 			"title": "Begäran om att dela data"
+		},
+		"proof": {
+			"atLeast": "Bevis på att du är minst {{age}} år utan att dela ditt födelsedatum.",
+			"atMost": "Bevis på att du är högst {{age}} år utan att dela ditt födelsedatum.",
+			"between": "Bevis på att du är {{min}}–{{max}} år utan att dela ditt födelsedatum.",
+			"pseudonym": "En pseudonym för jämförelse med en lista över kända lagöverträdare. Tjänsten kan känna igen samma pseudonym vid framtida besök.",
+			"recipient": "Mottagare av beviset",
+			"send": "Skicka bevis",
+			"title": "Granska begäran om bevis"
 		},
 		"sharing": {
 			"sending": "Skickar..."

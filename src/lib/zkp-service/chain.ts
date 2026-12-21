@@ -12,12 +12,13 @@ import type {
 	Provers,
 	ZkpPresenterModule,
 } from './presenterModule';
-import type { ZkpPresentationRequest, ZkpPresentationResult } from './types';
+import type { Circuit, ZkpPresentationRequest, ZkpPresentationResult } from './types';
 
 /** The first half's state: what the second half needs to carry on. */
 export interface PreparedPresentation {
 	prepared: PreparedPresenter;
 	dataToSign: Uint8Array;
+	circuit?: Circuit;
 }
 
 /**
@@ -31,7 +32,7 @@ export function preparePresentation(
 	request: ZkpPresentationRequest,
 ): PreparedPresentation {
 	const prepared = module.ZkpPresenter.prepare({
-		system: request.system,
+		...(request.system === undefined ? {} : { system: request.system }),
 		...(request.rulebook === undefined ? {} : { rulebook: request.rulebook }),
 		query: JSON.stringify(request.query),
 		clientMetadata: JSON.stringify(request.clientMetadata),
@@ -42,7 +43,12 @@ export function preparePresentation(
 		verifierId: request.verifierId,
 	});
 
-	return { prepared, dataToSign: prepared.dataToSign() };
+	try {
+		return { prepared, dataToSign: prepared.dataToSign() };
+	} catch (error) {
+		prepared.free?.();
+		throw error;
+	}
 }
 
 /**
@@ -54,15 +60,17 @@ export function completePresentation(
 	{ prepared }: PreparedPresentation,
 	deviceSignature: Uint8Array,
 ): ZkpPresentationResult {
-	const output = provers.prove(prepared.job(deviceSignature));
-	const presentation = prepared.assemble(output);
-
-	// The pseudonym is the proof's own output, and a query that asked for none
-	// still answers bytes; an empty answer is "no pseudonym".
-	const pseudonym = output.pseudonym();
-
-	return {
-		presentation,
-		...(pseudonym.length > 0 ? { pseudonym } : {}),
-	};
+	const job = prepared.job(deviceSignature);
+	try {
+		const output = provers.prove(job);
+		try {
+			const presentation = prepared.assemble(output);
+			const pseudonym = output.pseudonym();
+			return pseudonym?.length ? { presentation, pseudonym } : { presentation };
+		} finally {
+			output.free?.();
+		}
+	} finally {
+		job.free?.();
+	}
 }

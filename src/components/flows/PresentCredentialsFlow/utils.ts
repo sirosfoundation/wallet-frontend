@@ -43,7 +43,7 @@ export async function resolveCredentialPresentationRequest(
 		const conformant = conformantCredentials.get(id);
 
 		const seen = new Set<string>();
-		const requestedFields = (conformant?.requestedFields ?? []).filter((f) => {
+		const requestedFields = conformant?.proof ? [] : (conformant?.requestedFields ?? []).filter((f) => {
 			const key = JSON.stringify(normalizePath(f.path ?? []));
 			if (seen.has(key)) return false;
 			seen.add(key);
@@ -98,6 +98,7 @@ export async function resolveCredentialPresentationRequest(
 		return {
 			id,
 			matches,
+			proof: conformant?.proof,
 		};
 	}));
 

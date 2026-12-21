@@ -162,20 +162,10 @@ export const POWERED_BY = config.powered_by;
  */
 export const WIA_ENABLED: boolean = config.wia_enabled === 'true';
 
-/**
- * The `zkp_req` presenter wasm, built from siros-wallet-core's
- * `proving/siros-zkp-req-wasm` with `wasm-pack build --target web` and served
- * beside the app. Unset, the wallet cannot make a zero-knowledge presentation
- * and says so when one is asked for.
- */
+/** Same-origin wallet-core module. The bundled v2 catalogue lives beside it. */
 export const ZKP_PRESENTER_URL: string | undefined = config.zkp_presenter_url;
 
-/**
- * The circuit artifacts, pinned by digest and fetched by
- * `proving/scripts/fetch-artifacts.sh`. They are tens of megabytes and are
- * never committed, so a deployment serves them and names them here. A system
- * whose artifact is absent cannot prove.
- */
+/** Explicit legacy v1 archives. */
 export const ZKP_LONGFELLOW_URL: string | undefined = config.zkp_longfellow_url;
 export const ZKP_VEGA_URL: string | undefined = config.zkp_vega_url;
 
