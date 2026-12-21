@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ClaimChangeSchema } from '@/lib/verifiable-credentials';
 
 export enum NotificationType {
 	/**
@@ -65,16 +66,6 @@ namespace NotificationSubjectKind {
 }
 
 export { NotificationSubjectKind };
-
-/**
- * One changed claim. Large values (e.g. images) carry only the path.
- */
-export type ClaimChange = z.infer<typeof ClaimChangeSchema>;
-export const ClaimChangeSchema = z.object({
-	path: z.array(z.union([z.string(), z.number(), z.null()])),
-	before: z.json().optional(),
-	after: z.json().optional(),
-});
 
 export type CredentialChangedNotification = z.infer<typeof CredentialChangedNotificationSchema>;
 export const CredentialChangedNotificationSchema = notificationSchema(

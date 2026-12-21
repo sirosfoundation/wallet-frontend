@@ -10,7 +10,33 @@ import { cborDecode } from '@auth0/mdl/lib/cbor';
 import { COSEKeyToJWK } from 'cose-kit';
 import { TokenEntity } from '@sirosfoundation/token-status-list';
 import { IssuerSigned } from '@owf/mdoc';
-import { extractIssuerSignedB64 } from './formats/mdoc';
+import { extractIssuerSignedB64, getMdocUserClaims } from './formats/mdoc';
+import { getSdJwtUserClaims } from './formats/sd-jwt';
+import { getJwtVcJsonUserClaims, getVcdm2UserClaims } from './formats/vcdm2';
+
+/**
+ * The user data in a credential's signedClaims, or undefined for an unsupported format.
+ */
+export function getUserClaims(
+	format: VerifiableCredentialFormat,
+	signedClaims: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+	switch (format) {
+		case VerifiableCredentialFormat.VC_SDJWT:
+		case VerifiableCredentialFormat.DC_SDJWT:
+			return getSdJwtUserClaims(signedClaims);
+		case VerifiableCredentialFormat.MSO_MDOC:
+			return getMdocUserClaims(signedClaims);
+		case VerifiableCredentialFormat.VCDM2_JOSE:
+		case VerifiableCredentialFormat.VCDM2_SDJWT:
+		case VerifiableCredentialFormat.LDP_VC:
+			return getVcdm2UserClaims(signedClaims);
+		case VerifiableCredentialFormat.JWT_VC_JSON:
+			return getJwtVcJsonUserClaims(signedClaims);
+		default:
+			return undefined;
+	}
+}
 
 export async function deriveHolderKidFromCredential(
 	credential: string,

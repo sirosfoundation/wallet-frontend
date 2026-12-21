@@ -387,3 +387,12 @@ export function mdocCrypto(): MdocContext['crypto'] {
 		},
 	};
 }
+
+/**
+ * The user data of a parsed mdoc. Its signedClaims hold only the namespaces.
+ */
+export function getMdocUserClaims(
+	signedClaims: Record<string, unknown>,
+): Record<string, unknown> {
+	return signedClaims;
+}

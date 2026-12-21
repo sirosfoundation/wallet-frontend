@@ -4,7 +4,7 @@ import { COSEKeyToJWK } from 'cose-kit';
 import { cborEncode, DataItem } from '@auth0/mdl/lib/cbor';
 import { VerifiableCredentialFormat } from 'wallet-common';
 import { fromBase64Url, toBase64Url } from '@/lib/utils';
-import { deriveHolderKidFromCredential, getTokenStatusListEntity } from './utils';
+import { deriveHolderKidFromCredential, getTokenStatusListEntity, getUserClaims } from './utils';
 
 describe('deriveHolderKidFromCredential', () => {
 	describe('JWT-based formats', () => {
@@ -138,6 +138,50 @@ describe('getTokenStatusListEntity', () => {
 		expect(getTokenStatusListEntity(credential, VerifiableCredentialFormat.LDP_VC)).toBeUndefined();
 		expect(getTokenStatusListEntity('not-a-credential', VerifiableCredentialFormat.DC_SDJWT)).toBeUndefined();
 		expect(getTokenStatusListEntity('not-a-credential', VerifiableCredentialFormat.MSO_MDOC)).toBeUndefined();
+	});
+});
+
+describe('getUserClaims', () => {
+	const signedClaims = {
+		iss: 'https://issuer.example.com',
+		given_name: 'Alice',
+		credentialSubject: { name: 'Alice' },
+		vc: { credentialSubject: { degree: 'BSc' } },
+	};
+
+	it.each([
+		VerifiableCredentialFormat.VC_SDJWT,
+		VerifiableCredentialFormat.DC_SDJWT,
+	])('drops technical claims for %s', (format) => {
+		expect(getUserClaims(format, signedClaims)).toEqual({
+			given_name: 'Alice',
+			credentialSubject: { name: 'Alice' },
+			vc: { credentialSubject: { degree: 'BSc' } },
+		});
+	});
+
+	it('keeps everything for mso_mdoc', () => {
+		expect(getUserClaims(VerifiableCredentialFormat.MSO_MDOC, signedClaims)).toEqual(signedClaims);
+	});
+
+	it.each([
+		VerifiableCredentialFormat.VCDM2_JOSE,
+		VerifiableCredentialFormat.VCDM2_SDJWT,
+		VerifiableCredentialFormat.LDP_VC,
+	])('keeps only credentialSubject for %s', (format) => {
+		expect(getUserClaims(format, signedClaims)).toEqual({
+			credentialSubject: { name: 'Alice' },
+		});
+	});
+
+	it('keeps only vc.credentialSubject for jwt_vc_json', () => {
+		expect(getUserClaims(VerifiableCredentialFormat.JWT_VC_JSON, signedClaims)).toEqual({
+			vc: { credentialSubject: { degree: 'BSc' } },
+		});
+	});
+
+	it('returns undefined for an unknown format', () => {
+		expect(getUserClaims('unknown' as VerifiableCredentialFormat, signedClaims)).toBeUndefined();
 	});
 });
 
