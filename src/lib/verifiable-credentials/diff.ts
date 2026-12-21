@@ -48,6 +48,24 @@ export function diffCredentials(
 	return ok(changes);
 }
 
+/**
+ * A batch MUST share one Credential Dataset.
+ */
+export function assertSameDataset([first, ...rest]: DiffInput[]): void {
+	for (const other of rest) {
+		const result = diffCredentials(first, other);
+
+		if (result.ok === false) {
+			if (result.error === 'unsupported-format') return;
+			throw new Error(`Credentials in a batch don't match: ${result.error}`);
+		}
+
+		if (result.value.length > 0) {
+			throw new Error('Credentials in a batch have different claims');
+		}
+	}
+}
+
 function credentialType(
 	credential: ParsedCredential['metadata']['credential'],
 ): string {

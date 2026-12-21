@@ -1,22 +1,21 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
-import { CredentialOfferSchema, CredentialReusePolicySchema, VerifiableCredentialFormat } from 'wallet-common';
-import type { ParsingEngineI } from 'wallet-common';
+import { CredentialOfferSchema, CredentialReusePolicySchema } from 'wallet-common';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
 import { toast } from '@/context/toaster';
-import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
-import type { DiffInput } from '@/lib/verifiable-credentials';
-import { diffCredentials } from '@/lib/verifiable-credentials/diff';
+import { groupByConfiguration, prepareBatch } from '@/lib/verifiable-credentials/batch';
 import CredentialsContext from '@/context/CredentialsContext';
 import { logger } from '@/logger';
 import { dispatchCredentialNotifications } from '@/lib/openid-flow/utils/credentialNotifications';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { SerializedClientAuthMaterial } from '@/lib/openid-flow/OIDFlowClientAuthMaterial';
 import { WalletStateExtension } from '@/services/WalletStateSchema';
+import { toNotificationEntry } from '@/services/extensions/notifications';
+import { credentialChangedNotification } from '@/lib/notifications/producers/credential-changed';
 import { generateRandomIdentifier } from '@/lib/utils/generateRandomIdentifier';
 import { parseOID4VCIRefreshEntry, serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { useOpenID4VCIHelper } from '@/lib/services/OpenID4VCIHelper';
@@ -535,6 +534,25 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 				}
 			}
 
+			if (replacesBatchId !== undefined) {
+				const oldCredential = keystore
+					.getCalculatedWalletState()
+					?.credentials.find((c) => c.batchId === replacesBatchId);
+
+				const notification = await credentialChangedNotification({
+					oldCredential,
+					newBatchId: plannedBatches[0].batchId,
+					newCredential: {
+						format: prepared[0].credentialsToStore[0].format,
+						parsedCredential: prepared[0].parsedCredential,
+					},
+					parsingEngine: credentialParsingEngine,
+				});
+
+				if (notification) extensions.push(toNotificationEntry(notification));
+			}
+
+
 			const [, privateData, commit] = await keystore.addCredentials(
 				credentialsToStore,
 				extensions,
@@ -755,142 +773,6 @@ function loadAndClearPendingFlow(): PendingOID4VCIFlow | null {
 	} catch {
 		return null;
 	}
-}
-
-type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
-
-/**
- * A batch holds one kind of credential, so each configuration gets its own.
- */
-function groupByConfiguration(
-	credentials: IssuedCredential[],
-	fallbackId: string,
-): Map<string, IssuedCredential[]> {
-	const batches = new Map<string, IssuedCredential[]>();
-	for (const c of credentials) {
-		const id = c.credentialConfigurationId ?? fallbackId;
-		batches.set(id, [...(batches.get(id) ?? []), c]);
-	}
-	return batches;
-}
-
-/**
- * Validates a batch and builds its storage entries.
- */
-async function prepareBatch(
-	batch: IssuedCredential[],
-	{ batchId, credentialIssuer, credentialConfigurationId, parsingEngine }: {
-		batchId: number;
-		credentialIssuer: string;
-		credentialConfigurationId: string;
-		parsingEngine: ParsingEngineI;
-	},
-) {
-	const formats = batch.map(c =>
-		c.format ? c.format as VerifiableCredentialFormat : inferFormatFromCredential(c.credential)
-	);
-	const format = formats[0];
-	if (formats.some(f => f !== format)) {
-		throw new Error('Mixed credential formats in a single batch are not supported');
-	}
-
-	const credentialsToStore = await Promise.all(batch.map(async (c, idx) => {
-		let kid = '';
-		if (
-			format === VerifiableCredentialFormat.VC_SDJWT ||
-			format === VerifiableCredentialFormat.DC_SDJWT ||
-			format === VerifiableCredentialFormat.MSO_MDOC
-		) {
-			kid = await deriveHolderKidFromCredential(c.credential, format) ?? '';
-		}
-		return {
-			data: c.credential,
-			format,
-			kid,
-			batchId,
-			credentialIssuerIdentifier: credentialIssuer,
-			credentialConfigurationId,
-			instanceId: idx,
-		};
-	}));
-
-	const parsedCredentials = await Promise.all(credentialsToStore.map(async ({ data }) => {
-		const parseResult = await parsingEngine.parse({
-			rawCredential: data,
-			credentialIssuer: {
-				credentialIssuerIdentifier: credentialIssuer,
-				credentialConfigurationId,
-			},
-		});
-		if (parseResult.success === false) {
-			throw new Error(`Credential parsing failed: ${parseResult.error}`);
-		}
-		return parseResult.value;
-	}));
-
-	assertSameDataset(
-		parsedCredentials.map(parsedCredential => ({
-			format,
-			parsedCredential,
-		}))
-	);
-
-	const parsedCredential = parsedCredentials[0];
-
-	return {
-		credentialsToStore,
-		parsedCredential,
-		warnings: parsedCredential.warnings ?? [],
-	};
-}
-
-/**
- * A batch MUST share one Credential Dataset.
- */
-function assertSameDataset([first, ...rest]: DiffInput[]): void {
-	for (const other of rest) {
-		const result = diffCredentials(first, other);
-
-		if (result.ok === false) {
-			if (result.error === 'unsupported-format') return;
-			throw new Error(`Credentials in a batch don't match: ${result.error}`);
-		}
-
-		if (result.value.length > 0) {
-			throw new Error('Credentials in a batch have different claims');
-		}
-	}
-}
-
-/**
- * Infer credential format from the credential string
- */
-function inferFormatFromCredential(credential: string): VerifiableCredentialFormat {
-	try {
-		const jwtPart = credential.split('~')[0];
-		const headerB64 = jwtPart.split('.')[0];
-		const header = JSON.parse(atob(headerB64.replace(/-/g, '+').replace(/_/g, '/')));
-
-		if (header.typ === 'dc+sd-jwt') return VerifiableCredentialFormat.DC_SDJWT;
-		if (header.typ === 'vc+sd-jwt') return VerifiableCredentialFormat.VC_SDJWT;
-		if (header.typ === 'JWT' || header.typ === 'jwt_vc_json') return VerifiableCredentialFormat.JWT_VC_JSON;
-	} catch (error) {
-		logger.debug('Failed to parse credential as JWT for format inference', { error });
-	}
-
-	try {
-		const bytes = Uint8Array.from(atob(credential.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-		if (
-			(bytes[0] === 0xA2 && bytes[1] === 0x6A) ||
-			(bytes[0] === 0xB9 && bytes[1] === 0x00)
-		) {
-			return VerifiableCredentialFormat.MSO_MDOC;
-		}
-	} catch (error) {
-		logger.debug('Failed to parse credential as MSO for format inference', { error });
-	}
-
-	throw new Error('Unable to infer credential format');
 }
 
 export default useOID4VCIFlow;

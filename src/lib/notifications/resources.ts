@@ -3,10 +3,8 @@ import { ClaimChangeSchema } from '@/lib/verifiable-credentials';
 
 export enum NotificationType {
 	/**
-	 * Stored. Added on reissue when claims changed.
+	 * Stored. Added on reissue when claims changed, or when they couldn't be compared.
 	 * Action: review changes.
-	 *
-	 * @todo produce in handleReceivedCredentials (ISSU_59).
 	 */
 	CREDENTIAL_CHANGED = 'credential-changed',
 	/**

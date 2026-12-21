@@ -10,6 +10,7 @@ import { cborDecode } from '@auth0/mdl/lib/cbor';
 import { COSEKeyToJWK } from 'cose-kit';
 import { TokenEntity } from '@sirosfoundation/token-status-list';
 import { IssuerSigned } from '@owf/mdoc';
+import { logger } from '@/logger';
 import { extractIssuerSignedB64, getMdocUserClaims } from './formats/mdoc';
 import { getSdJwtUserClaims } from './formats/sd-jwt';
 import { getJwtVcJsonUserClaims, getVcdm2UserClaims } from './formats/vcdm2';
@@ -150,4 +151,47 @@ export function getTokenStatusListEntity(data: string, format: string) {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * Infer credential format from the credential string
+ */
+export function inferFormatFromCredential(
+	credential: string,
+): VerifiableCredentialFormat {
+	try {
+		const jwtPart = credential.split('~')[0];
+		const headerB64 = jwtPart.split('.')[0];
+		const header = JSON.parse(
+			atob(headerB64.replace(/-/g, '+').replace(/_/g, '/')),
+		);
+
+		if (header.typ === 'dc+sd-jwt') return VerifiableCredentialFormat.DC_SDJWT;
+		if (header.typ === 'vc+sd-jwt') return VerifiableCredentialFormat.VC_SDJWT;
+		if (header.typ === 'JWT' || header.typ === 'jwt_vc_json')
+			return VerifiableCredentialFormat.JWT_VC_JSON;
+	} catch (error) {
+		logger.debug('Failed to parse credential as JWT for format inference', {
+			error,
+		});
+	}
+
+	try {
+		const bytes = Uint8Array.from(
+			atob(credential.replace(/-/g, '+').replace(/_/g, '/')),
+			(c) => c.charCodeAt(0),
+		);
+		if (
+			(bytes[0] === 0xa2 && bytes[1] === 0x6a) ||
+			(bytes[0] === 0xb9 && bytes[1] === 0x00)
+		) {
+			return VerifiableCredentialFormat.MSO_MDOC;
+		}
+	} catch (error) {
+		logger.debug('Failed to parse credential as MSO for format inference', {
+			error,
+		});
+	}
+
+	throw new Error('Unable to infer credential format');
 }
