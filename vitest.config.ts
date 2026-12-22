@@ -26,10 +26,15 @@ export default defineConfig({
 			provider: 'v8',
 			reporter: ['text', 'lcov'],
 			reportsDirectory: 'coverage',
-			include: ['src/**/*.{ts,tsx,js,jsx}'],
+			include: [
+				'src/**/*.{ts,tsx,js,jsx}',
+				'packages/*/src/**/*.{ts,tsx}',
+			],
 			exclude: [
 				'src/**/*.test.{ts,tsx,js,jsx}',
 				'src/**/*.d.ts',
+				'packages/*/src/**/*.test.{ts,tsx}',
+				'packages/*/src/**/*.d.ts',
 			],
 		},
 		projects: [

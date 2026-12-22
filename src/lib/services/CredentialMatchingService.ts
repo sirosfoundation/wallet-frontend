@@ -14,8 +14,10 @@ import { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { DcqlQuery, DcqlCredential, DcqlQueryResult } from 'dcql';
 import { logger } from '@/logger';
 import { isVcdm2Credential, toTypeArray } from 'wallet-common';
+import { TokenStatus } from '@sirosfoundation/token-status-list';
 import {
 	decodeStoredMdoc,
+	isUsedUp,
 	mdocNameSpacesToClaims,
 	resolveMdocIssuerSigned,
 } from '@/lib/verifiable-credentials';
@@ -31,15 +33,47 @@ export interface CredentialMatch {
 export interface CredentialsMatchedResult {
 	matches: CredentialMatch[];
 	no_match_reason?: string;
-	code?: 'NO_MATCHING_CREDENTIALS' | 'INSUFFICIENT_CREDENTIALS';
+	code?:
+		| 'NO_MATCHING_CREDENTIALS'
+		| 'INSUFFICIENT_CREDENTIALS'
+		| 'CREDENTIAL_EXPIRED'
+		| 'CREDENTIAL_REVOKED_OR_SUSPENDED'
+		| 'CREDENTIAL_USED_UP';
 	/** Types requested by query entries that nothing in the wallet satisfied. */
 	missing_types?: string[];
 }
 
 /**
  * Match local credentials against a DCQL query using the dcql library.
+ * Expired, revoked, suspended and used up credentials are never offered for presentation.
  */
 export function matchCredentials(
+	credentials: ExtendedVcEntity[],
+	dcqlQuery: DcqlQuery.Input
+): CredentialsMatchedResult {
+	const notRevoked = credentials.filter((credential) => !TokenStatus.isBlocked(credential.status));
+	const notExpired = notRevoked.filter((credential) => !credential.isExpired);
+	const usable = notExpired.filter((credential) => !isUsedUp(credential));
+	const result = runMatch(usable, dcqlQuery);
+	if (result.matches.length > 0 || usable.length === credentials.length) {
+		return result;
+	}
+
+	// Say why when only unusable credentials would have satisfied the request.
+	if (notExpired.length > usable.length && runMatch(notExpired, dcqlQuery).matches.length > 0) {
+		return { matches: [], code: 'CREDENTIAL_USED_UP', no_match_reason: 'Only used up credentials match the request' };
+	}
+	if (notRevoked.length > notExpired.length && runMatch(notRevoked, dcqlQuery).matches.length > 0) {
+		return { matches: [], code: 'CREDENTIAL_EXPIRED', no_match_reason: 'Only expired credentials match the request' };
+	}
+	if (credentials.length > notRevoked.length && runMatch(credentials, dcqlQuery).matches.length > 0) {
+		return { matches: [], code: 'CREDENTIAL_REVOKED_OR_SUSPENDED', no_match_reason: 'Only revoked or suspended credentials match the request' };
+	}
+
+	return result;
+}
+
+function runMatch(
 	credentials: ExtendedVcEntity[],
 	dcqlQuery: DcqlQuery.Input
 ): CredentialsMatchedResult {
@@ -56,21 +90,7 @@ export function matchCredentials(
 		}
 	}
 
-	// Shaping and matching fail silently otherwise: the caller only sees a
-	// generic selection error, with nothing saying which credential was
-	// rejected or why. These make a failed match self-explanatory in the
-	// console without having to reproduce it against a local build.
-	logger.debug('DCQL query requested:', JSON.stringify(dcqlQuery));
-	logger.debug('DCQL shaped credentials:', shaped.map((c) => {
-		const r = c as Record<string, unknown>;
-		return {
-			credential_format: r.credential_format,
-			vct: r.vct,
-			type: r.type,
-			doctype: r.doctype,
-			batchId: r._batchId,
-		};
-	}));
+	logShapedCredentials(dcqlQuery, shaped);
 
 	if (shaped.length === 0) {
 		logger.error('DCQL: no credentials could be shaped', {
@@ -93,6 +113,51 @@ export function matchCredentials(
 	}
 
 	// 3. Map results back to CredentialMatch format
+	const { matches, unmatched } = collectMatches(dcqlQuery, result, shaped, credentialMap);
+
+	if (!result.can_be_satisfied) {
+		return unsatisfiedResult(dcqlQuery, matches, unmatched);
+	}
+
+	return { matches };
+}
+
+/**
+ * Shaping and matching fail silently otherwise: the caller only sees a
+ * generic selection error, with nothing saying which credential was
+ * rejected or why. These make a failed match self-explanatory in the
+ * console without having to reproduce it against a local build.
+ */
+function logShapedCredentials(
+	dcqlQuery: DcqlQuery.Input,
+	shaped: (DcqlCredential & { _batchId?: number })[],
+): void {
+	logger.debug('DCQL query requested:', JSON.stringify(dcqlQuery));
+	logger.debug('DCQL shaped credentials:', shaped.map((c) => {
+		const r = c as Record<string, unknown>;
+		return {
+			credential_format: r.credential_format,
+			vct: r.vct,
+			type: r.type,
+			doctype: r.doctype,
+			batchId: r._batchId,
+		};
+	}));
+}
+
+/**
+ * Turn the dcql result back into CredentialMatch entries, keeping the query
+ * entries that nothing satisfied so the caller can name what was missing.
+ */
+function collectMatches(
+	dcqlQuery: DcqlQuery.Input,
+	result: DcqlQueryResult,
+	shaped: (DcqlCredential & { _batchId?: number })[],
+	credentialMap: ExtendedVcEntity[],
+): {
+	matches: CredentialMatch[];
+	unmatched: DcqlQuery.Input['credentials'][number][];
+} {
 	const matches: CredentialMatch[] = [];
 	const unmatched: DcqlQuery.Input['credentials'][number][] = [];
 
@@ -129,20 +194,28 @@ export function matchCredentials(
 		}
 	}
 
-	if (!result.can_be_satisfied) {
-		const base: CredentialsMatchedResult = matches.length > 0
-			? { matches: [], code: 'INSUFFICIENT_CREDENTIALS', no_match_reason: 'Not all required credentials are available' }
-			: { matches: [], code: 'NO_MATCHING_CREDENTIALS', no_match_reason: 'No credentials match DCQL query' };
+	return { matches, unmatched };
+}
 
-		// With credential_sets, an unmatched entry may be an alternative the user does not need.
-		const missing_types = dcqlQuery.credential_sets
-			? []
-			: [...new Set(unmatched.map(typeLabel).filter((type): type is string => !!type))];
+/**
+ * The query could not be satisfied: say whether nothing matched at all or
+ * only part of the request, and name the missing types where that is useful.
+ */
+function unsatisfiedResult(
+	dcqlQuery: DcqlQuery.Input,
+	matches: CredentialMatch[],
+	unmatched: DcqlQuery.Input['credentials'][number][],
+): CredentialsMatchedResult {
+	const base: CredentialsMatchedResult = matches.length > 0
+		? { matches: [], code: 'INSUFFICIENT_CREDENTIALS', no_match_reason: 'Not all required credentials are available' }
+		: { matches: [], code: 'NO_MATCHING_CREDENTIALS', no_match_reason: 'No credentials match DCQL query' };
 
-		return missing_types.length > 0 ? { ...base, missing_types } : base;
-	}
+	// With credential_sets, an unmatched entry may be an alternative the user does not need.
+	const missing_types = dcqlQuery.credential_sets
+		? []
+		: [...new Set(unmatched.map(typeLabel).filter((type): type is string => !!type))];
 
-	return { matches };
+	return missing_types.length > 0 ? { ...base, missing_types } : base;
 }
 
 /**

@@ -311,17 +311,39 @@ export type PrivateDataErrorCode =
 	| 'no_etag';
 
 export type PrivateDataAction =
-	| { type: 'store_credentials', credentials: IssuedCredential[] }
+	| StoreCredentialsAction
 	| { type: 'delete_credential', batchId: number }
 	| { type: 'record_presentation', presentations: Presentation[] }
 	| {
 		type: 'change_settings',
 		settings: Partial<CurrentSchema.WalletStateSettings>,
 	}
+	| { type: 'set_extensions', entries: ExtensionEntry[] }
 	| {
 		type: 'import_from_wscd_container',
 		container: ExportedWscdContainer,
 	};
+
+export type StoreCredentialsAction = {
+	type: 'store_credentials',
+	credentials: IssuedCredential[],
+	extensions: ExtensionEntry[],
+	replacesBatchId?: number,
+}
+
+export type StoreCredentialsOptions = {
+	extensions?: ExtensionEntry[],
+	replacesBatchId?: number,
+}
+
+/**
+ * A `null` value deletes the entry.
+ */
+export type ExtensionEntry = {
+	namespace: string,
+	key: string,
+	value: string | null,
+}
 
 export type PrivateDataStoreErrorCode =
 	| 'open_failed'

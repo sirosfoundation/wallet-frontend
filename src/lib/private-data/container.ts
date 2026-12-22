@@ -1,16 +1,15 @@
 import {
 	addAlterSettingsEvent,
-	addDeleteCredentialEvent,
-	addDeleteKeypairEvent,
-	addDeletePresentationEvent,
+	addDeleteBatchEvents,
 	addNewCredentialEvent,
 	addNewKeypairEvent,
 	addNewPresentationEvent,
+	addSetExtensionEvent,
 	foldOldEventsIntoBaseState,
 	mergeEventHistories,
 	CurrentSchema,
 } from '@/services/WalletStateSchema';
-import { DID_KEY_VERSION, PRESERVE_PRESENTATION_HISTORY } from '@/config';
+import { DID_KEY_VERSION } from '@/config';
 import type {
 	ExportedWscdContainer,
 	WscdContainer,
@@ -27,13 +26,14 @@ import {
 import type {
 	DecryptedLocalData,
 	EncryptedContainer,
-	IssuedCredential,
+	ExtensionEntry,
 	OnDecrypt,
 	OnEncryptForSession,
 	OpenContainersOptions,
 	MergedLocalData,
 	Presentation,
 	PrivateDataAction,
+	StoreCredentialsAction,
 	UploadContainersOptions,
 	UploadedLocalData,
 } from './types';
@@ -321,9 +321,9 @@ export async function applyAction(
 
 	switch (action.type) {
 		case 'store_credentials':
-			return storeCredentials(folded, action.credentials);
+			return storeCredentials(folded, action);
 		case 'delete_credential':
-			return deleteCredential(folded, state, action.batchId);
+			return addDeleteBatchEvents(folded, action.batchId);
 		case 'record_presentation':
 			return recordPresentation(folded, action.presentations);
 		case 'change_settings':
@@ -331,14 +331,24 @@ export async function applyAction(
 				...state.settings,
 				...action.settings,
 			});
+		case 'set_extensions':
+			return setExtensions(folded, action.entries);
 		case 'import_from_wscd_container':
 			return importFromWscdContainer(folded, state, action.container);
 	}
 }
 
+/**
+ * The replaced batch is deleted after the new one is stored, so that a key the
+ * new batch reuses is kept.
+ */
 async function storeCredentials(
 	events: CurrentSchema.WalletStateContainer,
-	credentials: IssuedCredential[],
+	{
+		credentials,
+		extensions,
+		replacesBatchId,
+	}: StoreCredentialsAction,
 ): Promise<CurrentSchema.WalletStateContainer> {
 	let result = events;
 
@@ -356,46 +366,23 @@ async function storeCredentials(
 		);
 	}
 
-	return result;
+	result = await setExtensions(result, extensions);
+
+	if (replacesBatchId === undefined) return result;
+
+	return addDeleteBatchEvents(result, replacesBatchId, {
+		replacedBy: credentials[0].batchId,
+	});
 }
 
-/**
- * Also deletes the credentials' keypairs, and their presentations unless the
- * deployment keeps presentation history.
- */
-async function deleteCredential(
+async function setExtensions(
 	events: CurrentSchema.WalletStateContainer,
-	state: CurrentSchema.WalletState,
-	batchId: number,
+	entries: ExtensionEntry[],
 ): Promise<CurrentSchema.WalletStateContainer> {
-	const credentials = state.credentials.filter(
-		(credential) => credential.batchId === batchId,
-	);
-	const credentialIds = new Set(
-		credentials.map((credential) => credential.credentialId),
-	);
-
 	let result = events;
 
-	for (const credential of credentials) {
-		result = await addDeleteCredentialEvent(result, credential.credentialId);
-
-		if (credential.kid) {
-			result = await addDeleteKeypairEvent(result, credential.kid);
-		}
-	}
-
-	if (PRESERVE_PRESENTATION_HISTORY) return result;
-
-	const presentations = state.presentations.filter((presentation) =>
-		presentation.usedCredentialIds.some((id) => credentialIds.has(id)),
-	);
-
-	for (const presentation of presentations) {
-		result = await addDeletePresentationEvent(
-			result,
-			presentation.presentationId,
-		);
+	for (const { namespace, key, value } of entries) {
+		result = await addSetExtensionEvent(result, namespace, key, value);
 	}
 
 	return result;

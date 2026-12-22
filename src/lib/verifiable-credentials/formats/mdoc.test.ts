@@ -19,6 +19,7 @@ import {
 	buildOid4vpSessionTranscript,
 	buildOid4vpDcApiSessionTranscript,
 	claimsToNamespaces,
+	getMdocUserClaims,
 	mdocCrypto,
 	mdocNameSpacesToClaims,
 	resolveMdocIssuerSigned,
@@ -664,6 +665,21 @@ describe('mdocCrypto', () => {
 
 		expect(out).toBeInstanceOf(Uint8Array);
 		expect(out.length).toBe(32);
+	});
+});
+
+describe('getMdocUserClaims', () => {
+	it('keeps every namespace and element, since mdoc claims hold no technical fields', () => {
+		const signedClaims = {
+			'eu.europa.ec.eudi.pid.1': {
+				family_name: 'Smith',
+				birth_date: new Date('1990-01-01'),
+				portrait: new Uint8Array([1, 2, 3]),
+			},
+			'eu.europa.ec.eudi.pid.se.1': { personal_number: '199001011234' },
+		};
+
+		expect(getMdocUserClaims(signedClaims)).toEqual(signedClaims);
 	});
 });
 

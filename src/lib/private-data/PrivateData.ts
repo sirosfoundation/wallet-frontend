@@ -7,7 +7,9 @@ import {
 	foldState,
 } from '@/services/WalletStateSchema';
 import type {
+	ExtensionEntry,
 	IssuedCredential,
+	StoreCredentialsOptions,
 	PasskeyPrf,
 	PendingActivation,
 	RegistrationData,
@@ -38,7 +40,7 @@ import {
 	openContainers,
 	uploadContainers,
 } from './container';
-import { notify } from '@/context/notifier';
+import { toast } from '@/context/toaster';
 import { AuthError } from '@/lib/auth';
 import { logger } from '@/logger';
 
@@ -98,8 +100,14 @@ export class PrivateData {
 
 	public async storeIssuedCredentials(
 		credentials: IssuedCredential[],
+		{ extensions = [], replacesBatchId }: StoreCredentialsOptions = {},
 	): Promise<void> {
-		await this.#apply({ type: 'store_credentials', credentials });
+		await this.#apply({
+			type: 'store_credentials',
+			credentials,
+			extensions,
+			replacesBatchId,
+		});
 	}
 
 	public async deleteCredential(batchId: number): Promise<void> {
@@ -116,6 +124,10 @@ export class PrivateData {
 		settings: Partial<CurrentSchema.WalletStateSettings>,
 	): Promise<void> {
 		await this.#apply({ type: 'change_settings', settings });
+	}
+
+	public async setExtensions(entries: ExtensionEntry[]): Promise<void> {
+		await this.#apply({ type: 'set_extensions', entries });
 	}
 
 	// ===========================================================================
@@ -323,7 +335,7 @@ export class PrivateData {
 			this.#setSession(userId, opened.events);
 			this.#setNeedsPasskey(false);
 
-			if (opened.unsynced.length > 0) notify('offlineChangesWaiting');
+			if (opened.unsynced.length > 0) toast('offlineChangesWaiting');
 			if (opened.pendingUpload) void this.#settled(this.#flushUpload());
 		});
 	}

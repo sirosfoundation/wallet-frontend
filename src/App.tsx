@@ -7,10 +7,10 @@ import Snowfalling from './components/ChristmasAnimation/Snowfalling';
 import Spinner from './components/Shared/Spinner';
 
 import UpdateNotification from './components/Notifications/UpdateNotification';
-import CredentialDetails from './pages/Home/CredentialDetails';
 import { TenantProvider } from './context/TenantContext';
 import { isMultiTenant } from './lib/tenant';
 import { HocProvider } from './HocProvider';
+import { LOG_LEVEL } from './config';
 
 const lazyWithDelay = (importFunction, delay = 1000) => {
 	return React.lazy(() =>
@@ -22,11 +22,12 @@ const lazyWithDelay = (importFunction, delay = 1000) => {
 };
 
 const PrivateRoute = React.lazy(() => import('./components/Auth/PrivateRoute'));
-const NotificationOfflineWarning = React.lazy(() => import('./components/Notifications/NotificationOfflineWarning'));
+const NotificationBanners = React.lazy(() => import('./components/Notifications/NotificationBanners'));
 const AddCredentials = React.lazy(() => import('./pages/AddCredentials/AddCredentials'));
 const ScanPhysicalID = React.lazy(() => import('./pages/AddCredentials/ScanPhysicalID'));
 const Credential = React.lazy(() => import('./pages/Home/Credential'));
 const CredentialHistory = React.lazy(() => import('./pages/Home/CredentialHistory'));
+const CredentialDebug = React.lazy(() => import('./pages/Home/CredentialDebug'));
 const History = React.lazy(() => import('./pages/History/History'));
 const Pending = React.lazy(() => import('./pages/Pending/Pending'));
 const HistoryDetail = React.lazy(() => import('./pages/History/HistoryDetail'));
@@ -49,7 +50,7 @@ const ProtectedRouteWrapper = ({ layout = true }) => {
 	const content = (
 		<Suspense fallback={<Spinner size='small' />}>
 			<FadeInContentTransition appear reanimateKey={location.pathname}>
-				<NotificationOfflineWarning />
+				{layout && <NotificationBanners />}
 				<Outlet />
 			</FadeInContentTransition>
 		</Suspense>
@@ -109,7 +110,9 @@ function App() {
 							<Route path="settings" element={<Settings />} />
 							<Route path="credential/:batchId" element={<Credential />} />
 							<Route path="credential/:batchId/history" element={<CredentialHistory />} />
-							<Route path="credential/:batchId/details" element={<CredentialDetails />} />
+							{LOG_LEVEL === 'debug' && (
+								<Route path="credential/:batchId/debug" element={<CredentialDebug />} />
+							)}
 							<Route path="history" element={<History />} />
 							<Route path="pending" element={<Pending />} />
 							<Route path="history/:transactionId" element={<HistoryDetail />} />

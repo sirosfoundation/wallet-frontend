@@ -21,7 +21,7 @@ const HistoryDetailContent = ({ historyItem }) => {
 			key={index}
 			className="relative rounded-xl w-full transition-shadow shadow-md hover:shadow-lg"
 		>
-			<CredentialImage vcEntity={vcEntity} showRibbon={false} className="w-full h-full rounded-xl" />
+			<CredentialImage vcEntity={vcEntity} className="w-full h-full rounded-xl" />
 		</div>
 	);
 
