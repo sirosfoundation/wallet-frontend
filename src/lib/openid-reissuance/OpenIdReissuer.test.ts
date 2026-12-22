@@ -178,6 +178,24 @@ describe('OpenIdReissuer', () => {
 		expect(reissuer.getSnapshot().notices.get(1)).toBe(ReissueNotice.OFFLINE);
 	});
 
+	it('waits silently until it knows whether it is online', async () => {
+		const reissue = vi.fn<OpenIdReissue>().mockResolvedValue(true);
+		reissuer = createReissuer(reissue);
+
+		reissuer.setOnline(null);
+		reissuer.setCanRun(true);
+		reissuer.setCredentials([credential(1)]);
+		await settle();
+
+		expect(reissue).not.toHaveBeenCalled();
+		expect(reissuer.getSnapshot().notices.size).toBe(0);
+
+		reissuer.setOnline(true);
+		await settle();
+
+		expect(reissue).toHaveBeenCalledWith(1, expect.any(AbortSignal));
+	});
+
 	it('tells listeners only when the notices change', async () => {
 		vi.mocked(reissueBlocker).mockReturnValue(ReissueNotice.HARDWARE_BOUND);
 		reissuer = createReissuer(vi.fn<OpenIdReissue>());
@@ -288,11 +306,14 @@ function createReissuer(
 	reissue: OpenIdReissue,
 	withLock: WithLock = (task) => task(new AbortController().signal),
 ): OpenIdReissuer {
-	return new OpenIdReissuer({
+	const instance = new OpenIdReissuer({
 		reissue,
 		getRefreshEntry: () => null,
 		withLock,
 	});
+	instance.setOnline(true);
+
+	return instance;
 }
 
 function credential(batchId: number): ExtendedVcEntity {

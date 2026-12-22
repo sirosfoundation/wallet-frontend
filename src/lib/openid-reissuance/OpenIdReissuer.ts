@@ -29,8 +29,8 @@ export class OpenIdReissuer {
 	 * Reissued batches that are still in the credential list until its next update.
 	 */
 	readonly #replaced: Set<number> = new Set();
+	#online: boolean | null = null;
 	#canRun = false;
-	#online = true;
 	#running = false;
 	#disposed = false;
 
@@ -59,7 +59,7 @@ export class OpenIdReissuer {
 		this.#update();
 	}
 
-	setOnline(online: boolean): void {
+	setOnline(online: boolean | null): void {
 		this.#online = online;
 		this.#update();
 	}
@@ -159,7 +159,7 @@ export class OpenIdReissuer {
 
 			const held = this.#heldBack(credential, refreshEntry, now);
 			if (held) {
-				notices.set(batchId, held.notice);
+				if (held.notice) notices.set(batchId, held.notice);
 				if (held.retryAt) noteEarliest(held.retryAt);
 				continue;
 			}
@@ -184,7 +184,7 @@ export class OpenIdReissuer {
 		credential: ExtendedVcEntity,
 		refreshEntry: OID4VCIRefreshEntry | null,
 		now: Date,
-	): { notice: ReissueNotice; retryAt?: Date } | null {
+	): { notice?: ReissueNotice; retryAt?: Date } | null {
 		const blocker = reissueBlocker(credential, refreshEntry);
 		if (blocker) return { notice: blocker };
 
@@ -193,6 +193,8 @@ export class OpenIdReissuer {
 			return { notice: ReissueNotice.REISSUE_FAILED, retryAt: failure.retryAt };
 		}
 
+		// Not known yet: wait for the first check without telling the user anything.
+		if (this.#online === null) return {};
 		if (!this.#online) return { notice: ReissueNotice.OFFLINE };
 
 		return null;

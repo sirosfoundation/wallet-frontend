@@ -116,10 +116,10 @@ describe('OpenIdReissuanceContextProvider', () => {
 			expect(instances[0].setOnline).toHaveBeenCalledWith(isOnline);
 		});
 
-		it('pushes online and credentials before canRun, treating an unknown online state as online', () => {
+		it('pushes online and credentials before canRun, passing an unknown online state through', () => {
 			renderProvider({ isOnline: null });
 
-			expect(calls).toEqual(['setOnline:true', 'setCredentials', 'setCanRun:true']);
+			expect(calls).toEqual(['setOnline:null', 'setCredentials', 'setCanRun:true']);
 		});
 	});
 

@@ -95,7 +95,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 
 	useEffect(() => {
 		if (!reissuer) return;
-		reissuer.setOnline(isOnline !== false);
+		reissuer.setOnline(isOnline);
 		reissuer.setCredentials(vcEntityList ?? []);
 		reissuer.setCanRun(isSafeToUpdate); // last: the only one that can start work
 	}, [reissuer, isOnline, vcEntityList, isSafeToUpdate]);
