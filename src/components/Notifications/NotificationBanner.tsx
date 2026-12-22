@@ -15,8 +15,8 @@ export type NotificationBannerLevel = 'info' | 'warning' | 'error';
 
 export type NotificationBannerAction = { label: string; onClick: () => void };
 
-// Intentionally duplicated from the credential status themes: the two sets
-// drift independently for now. Unifying them is tracked separately.
+// Copied from the credential status themes.
+// TODO: maybe unify with the credential status themes.
 const LEVEL_STYLES: Record<
 	NotificationBannerLevel,
 	{ Icon: LucideIcon; panelClassName: string; iconClassName: string }

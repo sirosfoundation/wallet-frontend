@@ -324,7 +324,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 				const walletState = keystore?.getCalculatedWalletState();
 				if (!walletState) throw new OIDFlowError({ code: 'WALLET_STATE_UNAVAILABLE', message: 'Wallet state not available' });
 
-				const instance = await getLeastUsedCredentialInstance(batchId, credentials, walletState);
+				const instance = getLeastUsedCredentialInstance(batchId, credentials, walletState);
 				if (!instance) continue;
 
 				selected.push({

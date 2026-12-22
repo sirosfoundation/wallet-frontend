@@ -113,14 +113,6 @@ export async function deriveHolderKidFromCredential(
 /**
  * Get token status list entity from credential.
  */
-function toTokenEntity(
-	status: unknown,
-	iat: number | undefined,
-): TokenEntity | undefined {
-	const ref = extractStatusListReference(status);
-	return ref && { ...ref, iat: iat !== undefined ? Math.floor(iat) : undefined };
-}
-
 export function getTokenStatusListEntity(data: string, format: string) {
 	try {
 		switch (format) {
@@ -151,6 +143,14 @@ export function getTokenStatusListEntity(data: string, format: string) {
 	}
 }
 
+function toTokenEntity(
+	status: unknown,
+	iat: number | undefined,
+): TokenEntity | undefined {
+	const ref = extractStatusListReference(status);
+	return ref && { ...ref, iat: iat !== undefined ? Math.floor(iat) : undefined };
+}
+
 /**
  * Infer credential format from the credential string
  */
@@ -177,7 +177,7 @@ export function inferFormatFromCredential(
 	try {
 		const bytes = Uint8Array.from(
 			atob(credential.replaceAll('-', '+').replaceAll('_', '/')),
-			(c) => c.codePointAt(0) ?? 0,
+			(c) => c.charCodeAt(0),
 		);
 		if (
 			(bytes[0] === 0xa2 && bytes[1] === 0x6a) ||

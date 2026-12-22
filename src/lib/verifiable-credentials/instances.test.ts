@@ -7,14 +7,14 @@ import { getLeastUsedCredentialInstance, isUsedUp } from './instances';
 const BATCH = 7;
 
 describe('getLeastUsedCredentialInstance', () => {
-	it('picks the least used instance', async () => {
+	it('picks the least used instance', () => {
 		const { cList, walletState } = batch([
 			{ sigCount: 2 },
 			{ sigCount: 0 },
 			{ sigCount: 1 },
 		]);
 
-		const credential = await getLeastUsedCredentialInstance(
+		const credential = getLeastUsedCredentialInstance(
 			BATCH,
 			cList,
 			walletState,
@@ -23,7 +23,7 @@ describe('getLeastUsedCredentialInstance', () => {
 		expect(credential?.instanceId).toBe(1);
 	});
 
-	it('skips revoked, suspended and rejected instances', async () => {
+	it('skips revoked, suspended and rejected instances', () => {
 		const { cList, walletState } = batch([
 			{ sigCount: 0, status: TokenStatus.INVALID },
 			{ sigCount: 0, status: TokenStatus.SUSPENDED },
@@ -31,7 +31,7 @@ describe('getLeastUsedCredentialInstance', () => {
 			{ sigCount: 3, status: TokenStatus.VALID },
 		]);
 
-		const credential = await getLeastUsedCredentialInstance(
+		const credential = getLeastUsedCredentialInstance(
 			BATCH,
 			cList,
 			walletState,
@@ -40,32 +40,32 @@ describe('getLeastUsedCredentialInstance', () => {
 		expect(credential?.instanceId).toBe(3);
 	});
 
-	it('returns null when every instance is blocked', async () => {
+	it('returns null when every instance is blocked', () => {
 		const { cList, walletState } = batch([
 			{ sigCount: 0, status: TokenStatus.INVALID },
 			{ sigCount: 1, status: TokenStatus.SUSPENDED },
 		]);
 
 		expect(
-			await getLeastUsedCredentialInstance(BATCH, cList, walletState),
+			getLeastUsedCredentialInstance(BATCH, cList, walletState),
 		).toBeNull();
 	});
 
-	it('returns null for an unknown batch', async () => {
+	it('returns null for an unknown batch', () => {
 		const { cList, walletState } = batch([{ sigCount: 0 }]);
 
 		expect(
-			await getLeastUsedCredentialInstance(BATCH + 1, cList, walletState),
+			getLeastUsedCredentialInstance(BATCH + 1, cList, walletState),
 		).toBeNull();
 	});
 
-	it('picks only unused instances when the issuer forbids reuse', async () => {
+	it('picks only unused instances when the issuer forbids reuse', () => {
 		const { cList, walletState } = batch(
 			[{ sigCount: 1 }, { sigCount: 0 }],
 			{ isReuseForbidden: true },
 		);
 
-		const credential = await getLeastUsedCredentialInstance(
+		const credential = getLeastUsedCredentialInstance(
 			BATCH,
 			cList,
 			walletState,
@@ -74,14 +74,14 @@ describe('getLeastUsedCredentialInstance', () => {
 		expect(credential?.instanceId).toBe(1);
 	});
 
-	it('returns null for a used up batch when the issuer forbids reuse', async () => {
+	it('returns null for a used up batch when the issuer forbids reuse', () => {
 		const { cList, walletState } = batch(
 			[{ sigCount: 1 }, { sigCount: 2 }],
 			{ isReuseForbidden: true },
 		);
 
 		expect(
-			await getLeastUsedCredentialInstance(BATCH, cList, walletState),
+			getLeastUsedCredentialInstance(BATCH, cList, walletState),
 		).toBeNull();
 	});
 });

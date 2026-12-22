@@ -49,14 +49,15 @@ enum NotificationSubjectKind {
 
 namespace NotificationSubjectKind {
 	export function schema(kind: NotificationSubjectKind) {
-		if (kind === NotificationSubjectKind.CREDENTIAL) {
-			return z.object({
-				kind: z.literal(NotificationSubjectKind.CREDENTIAL),
-				/**
-				 * The credential's batchId.
-				 */
-				id: z.string()
-			});
+		switch (kind) {
+			case NotificationSubjectKind.CREDENTIAL:
+				return z.object({
+					kind: z.literal(NotificationSubjectKind.CREDENTIAL),
+					/**
+					 * The credential's batchId.
+					 */
+					id: z.string()
+				});
 		}
 	}
 }
@@ -81,11 +82,13 @@ export const CredentialChangedNotificationSchema = notificationSchema(
 	]),
 );
 
-export type Notification = StoredNotification | RefreshNeededNotification;
+export type Notification = StoredNotification | ComputedNotification;
 
 /**
  * Derived from current state, never stored. Can't be dismissed through the inbox.
  */
+export type ComputedNotification = RefreshNeededNotification;
+
 export type RefreshNeededNotification = {
 	id: string;
 	type: NotificationType.REFRESH_NEEDED;
