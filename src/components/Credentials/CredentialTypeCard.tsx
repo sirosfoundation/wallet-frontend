@@ -78,7 +78,7 @@ export const CredentialTypeCard: FC<CredentialTypeCardProps> = ({
 								className="
 									flex w-full px-2 py-1 text-sm rounded-md items-center gap-2
 									font-bold bg-primary text-white
-									whitespace-nowrap justify-between
+									whitespace-normal wrap-anywhere text-start justify-between
 								"
 								style={{ backgroundColor, color: textColor }}
 							>
