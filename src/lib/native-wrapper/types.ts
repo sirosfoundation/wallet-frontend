@@ -45,6 +45,7 @@ export interface NativeWrapper {
 	updateAllCredentials?(credentials: string, callbackUrl?: string): void;
 	/** Legacy bridge detected to display an update prompt. Cannot bind a reply to a caller. */
 	sendDcApiResponse?(response: string, error?: string): void;
+	getDcApiLanguage?(): string;
 	getDcApiRequest?(requestId: string): string | null;
 	sendDcApiResponseForRequest?(requestId: string, response: string, error?: string): boolean;
 	isKeystoreOpen(): Promise<boolean>;

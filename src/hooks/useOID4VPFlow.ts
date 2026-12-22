@@ -1,6 +1,6 @@
 // Copyright 2026 SIROS Foundation. BSD 2-Clause License.
 import { useEffect, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import i18n, { getLanguage } from '@/i18n';
 import type { Act, ReviewChoice } from '@sirosfoundation/siros-wallet-core';
 import { abortable } from '@sirosfoundation/siros-wallet-core/browser.js';
 import type { PresentCredentialsFlowView } from '@/components/flows/PresentCredentialsFlow';
@@ -28,11 +28,10 @@ export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () =
 	const wallet = useWalletCore();
 	const { type, url: { href } } = callback;
 	const { blockUpdates } = useStatusContext();
-	const { t } = useTranslation();
 	const [view, setView] = useState<PresentCredentialsFlowView>({ status: 'loading' });
 	const owner = useRef(wallet);
-	const latest = useRef({ finish, t, blockUpdates });
-	latest.current = { finish, t, blockUpdates };
+	const latest = useRef({ finish, blockUpdates });
+	latest.current = { finish, blockUpdates };
 
 	useEffect(() => {
 		// Never replay a one-use request on the next unlocked wallet.
@@ -42,6 +41,8 @@ export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () =
 		const controller = new AbortController();
 		const { signal } = controller;
 		const session = type === 'dc_api_request' ? new DCAPISession(new URL(href)) : undefined;
+
+		const t = i18n.getFixedT(null);
 
 		function close(redirectUri?: string) {
 			if (signal.aborted) return;
@@ -60,12 +61,12 @@ export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () =
 
 		function message(reason: string) {
 			const code = errors.get(reason) ?? reason;
-			return translateOIDFlowError(latest.current.t, new OIDFlowError({ code, message: code }), 'vpFlowError');
+			return translateOIDFlowError(t, new OIDFlowError({ code, message: code }), 'vpFlowError');
 		}
 
 		function fail(reason: ReturnType<typeof message> | string, redirectUri?: string) {
 			const copy = typeof reason === 'string'
-				? { title: latest.current.t('openIdCallback.vpFlowError.title'), description: reason }
+				? { title: t('openIdCallback.vpFlowError.title'), description: reason }
 				: reason;
 			setView({ status: 'error', state: { ...copy, redirectUri, onClose: () => close(redirectUri) } });
 		}
@@ -73,12 +74,25 @@ export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () =
 		// Let Strict Mode dispose its first mount before touching the one-use link.
 		queueMicrotask(async () => {
 			if (signal.aborted) return;
-			const { blockUpdates, t } = latest.current;
+			const { blockUpdates } = latest.current;
 			const release = blockUpdates('oid4vp-flow');
 			signal.addEventListener('abort', release, { once: true });
 			try {
 				window.history.replaceState(window.history.state, '', window.location.pathname);
 				if (!session && !ALLOWED_TRANSPORTS.length) return fail(t('openIdCallback.vpFlowError.transportDisabled'));
+				// Only a platform-owned picker can override this review's language.
+				if (session) {
+					const companion = window.WalletCompanion as { getUILanguage?(): Promise<string | undefined> } | undefined;
+					const language = getLanguage(window.opener
+						? await companion?.getUILanguage?.().catch(() => undefined)
+						: window.nativeWrapper?.getDcApiLanguage?.());
+					signal.throwIfAborted();
+					const previous = i18n.language;
+					if (language && language !== previous && i18n.hasResourceBundle(language, 'translation')) {
+						signal.addEventListener('abort', () => void i18n.changeLanguage(previous), { once: true });
+						await i18n.changeLanguage(language);
+					}
+				}
 				const request = session ? await session.initialize(signal) : href;
 				signal.throwIfAborted();
 				let verifierName = '';
@@ -91,7 +105,7 @@ export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () =
 						const label = name ?? client_name;
 						verifierName = (typeof label === 'string' ? label : label?.text) || domain || id;
 						const choice = await ask<ReviewChoice | null>(answer => ({
-							status: 'request', request: screen, strongAuthentication: wallet.strongAuthentication,
+							status: 'request', request: screen, dcApi: !!session, strongAuthentication: wallet.strongAuthentication,
 							onAccept: answer, onDecline: () => answer(null),
 						}));
 						if (choice && !signal.aborted) setView({ status: 'sharing', messages: [t('presentCredentialsFlow.sharing.sending')] });

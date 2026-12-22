@@ -19,6 +19,7 @@ export type PresentCredentialsFlowView =
 	| {
 			status: 'request';
 			request: ReviewScreen;
+			dcApi?: boolean;
 			strongAuthentication: boolean;
 			onAccept: (choice: ReviewChoice) => void;
 			onDecline: () => void;

@@ -107,6 +107,7 @@ export const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = (
 
 const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 	request,
+	dcApi,
 	strongAuthentication,
 	onAccept,
 	onDecline,
@@ -122,16 +123,22 @@ const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 	const { ready, actions, choice, transactions, confirming, slots, complete, missingAuthentication } = review;
 	const active = slots.find(({ index }) => index === switching);
 
+	// A transaction screen hides non-transaction slots. Only combine the two
+	// actions when this screen also shows the entire disclosure.
+	const combined = dcApi && confirming && review.plan !== undefined && slots.length === plans[review.plan].slots.length;
+
 	function accept() {
-		if (!choice) return setReview(review.confirm());
+		const next = choice ? review : review.confirm();
+		if ((!choice && !combined) || !next.choice) return setReview(next);
 		setReview(null);
-		onAccept(choice);
+		onAccept(next.choice);
 	}
 
 	const buttons = (
 		<>
 			<Button variant="primary" size="lg" disabled={!ready} onClick={accept}>
 				{text(actions.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}
+				{combined && <> · {text(labels.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}</>}
 			</Button>
 			<Button variant="outline" size="lg" onClick={() => { setReview(null); onDecline(); }}>
 				{text(actions.denial_action_label || t('presentCredentialsFlow.overview.decline'))}

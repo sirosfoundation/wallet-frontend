@@ -17,7 +17,7 @@ vi.mock('@/lib/wallet-core/network', () => ({
 
 const vectors = process.env.WALLET_CORE_VECTORS;
 
-it.skipIf(!vectors)('waits for sharing after payment confirmation and records the delivered copy without claims', async () => {
+it.skipIf(!vectors)('authenticates directly after one complete DC API payment and disclosure approval', async () => {
 	initSync({ module: readFileSync('vendor/siros-wallet-core/engine_adapter_wasm_bg.wasm') });
 	await i18n.changeLanguage('en');
 	const read = (file: string) => readFileSync(join(vectors!, file));
@@ -61,13 +61,12 @@ it.skipIf(!vectors)('waits for sharing after payment confirmation and records th
 			heldError: async () => ({ act: 'dismiss' }),
 			async review(plan) {
 				const answer = vi.fn();
-				render(<PresentationOverviewScreen request={plan} strongAuthentication={wallet.strongAuthentication}
+				render(<PresentationOverviewScreen request={plan} dcApi strongAuthentication={wallet.strongAuthentication}
 					onAccept={answer} onDecline={() => answer(null)} />);
 				expect(screen.getByText(/€129.95/)).toBeTruthy();
-				fireEvent.click(screen.getByRole('button', { name: 'Confirm Payment' }));
-				expect(answer).not.toHaveBeenCalled();
 				expect(screen.getByText(/NL91ABNA0417164300/)).toBeTruthy();
-				fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+				expect(events).toEqual([]);
+				fireEvent.click(screen.getByRole('button', { name: 'Confirm Payment · Share' }));
 				return answer.mock.calls[0][0];
 			},
 		});

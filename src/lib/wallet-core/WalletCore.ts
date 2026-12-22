@@ -89,7 +89,7 @@ export function createWalletCore(
 			...walletNetwork(current),
 			...sirosInventory({
 				account, prover, openProofs,
-				locales: () => [i18n.resolvedLanguage || 'en', ...navigator.languages],
+				locales: () => [i18n.resolvedLanguage || 'en'],
 				...matching,
 				read() {
 					const state = current().keystore.getCalculatedWalletState();

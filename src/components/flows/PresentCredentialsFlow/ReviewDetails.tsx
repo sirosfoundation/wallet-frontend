@@ -77,7 +77,7 @@ export function useReviewDetails(image: (value: ReviewImage, loaded: boolean) =>
 				const { label, value, items: children } = item;
 				const finding = requester && registrationFinding(item);
 				if (finding) return <div key={index}>
-					<dt className="sr-only">{text(label)} {text(children[0].label)}</dt>
+					<dt className="sr-only">{t('presentCredentialsFlow.overview.requester')}</dt>
 					<dd><Hint value={t(`presentCredentialsFlow.overview.registration.${finding}`)} /></dd>
 				</div>;
 				return <React.Fragment key={index}>

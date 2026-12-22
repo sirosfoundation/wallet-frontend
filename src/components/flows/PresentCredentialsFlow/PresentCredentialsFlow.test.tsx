@@ -5,7 +5,7 @@ import type { ReviewOption } from '@sirosfoundation/siros-wallet-core';
 import i18n from '@/i18n';
 import { PresentationOverviewScreen } from './PresentCredentialsFlow';
 
-it('requires confirmation again when switching to another account before sharing', async () => {
+it('keeps review for a DC API disclosure missing from payment and reconfirms a changed account', async () => {
 	await i18n.changeLanguage('en');
 	Modal.setAppElement(document.createElement('div'));
 	const onAccept = vi.fn();
@@ -20,12 +20,15 @@ it('requires confirmation again when switching to another account before sharing
 		payment: { counterparty: field('To', 'Bookshop'), amount: field('Total', '€42') },
 	};
 	const bank = { required: true, multiple: false, selected: [1], options: [account('101', 'NL01'), account('102', 'NL02')], transaction };
-	render(<PresentationOverviewScreen strongAuthentication onAccept={onAccept} onDecline={vi.fn()} request={{
-		verifier: { type: 'origin', id: 'https://shop.example' }, ui_labels: labels, plans: [{ slots: [bank] }],
+	const other = { required: true, multiple: false, selected: [0], options: [account('103', 'NL03')] };
+	render(<PresentationOverviewScreen dcApi strongAuthentication onAccept={onAccept} onDecline={vi.fn()} request={{
+		verifier: { type: 'origin', id: 'https://shop.example' }, ui_labels: labels, plans: [{ slots: [bank, other] }],
 	}} />);
 	const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 	expect(screen.getByText('NL02')).toBeTruthy();
+	expect(screen.queryByText('NL03')).toBeNull();
 	click('Pay');
+	expect(screen.getByText('NL03')).toBeTruthy();
 	click(/Switch credential/);
 	click(/101/);
 	expect(screen.getByText('NL01')).toBeTruthy();
@@ -33,5 +36,5 @@ it('requires confirmation again when switching to another account before sharing
 	expect(onAccept).not.toHaveBeenCalled();
 	click('Pay');
 	click('Share');
-	expect(onAccept).toHaveBeenCalledWith({ plan: 0, slots: [[0]] });
+	expect(onAccept).toHaveBeenCalledWith({ plan: 0, slots: [[0], [0]] });
 });

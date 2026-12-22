@@ -1,4 +1,5 @@
 import React, { useContext, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import CredentialsContext from '@/context/CredentialsContext';
 import { prepareCredentialsForNativeWrapper } from '@/lib/native-wrapper';
 import { logger } from '@/logger';
@@ -21,6 +22,8 @@ export const NativeWrapperProvider = ({
 	const { isMultiTenant, buildPath } = useTenant();
 	// Android keys its picker registry by callback URL. Each tenant needs its own.
 	const callback = isMultiTenant ? new URL(buildPath('cb'), window.location.origin).href : OPENID4VCI_REDIRECT_URI;
+	const { i18n } = useTranslation();
+	const language = window.nativeWrapper?.getDcApiLanguage?.() || i18n.resolvedLanguage || 'en';
 	const vcEntityList = useContext(CredentialsContext)?.vcEntityList;
 
 	useEffect(() => {
@@ -45,12 +48,12 @@ export const NativeWrapperProvider = ({
 		})) return;
 
 		let active = true;
-		prepareCredentialsForNativeWrapper(vcEntityList).then(entries => {
+		prepareCredentialsForNativeWrapper(vcEntityList, [language, language.split('-')[0], 'en']).then(entries => {
 			if (!active || getCalculatedWalletState() !== wallet || window.nativeWrapper !== bridge) return;
 			bridge.updateAllCredentials?.(JSON.stringify(entries), callback);
 		}).catch(() => logger.warn('Native credential registry update failed'));
 		return () => { active = false; };
-	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback]);
+	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language]);
 
 	return children;
 };

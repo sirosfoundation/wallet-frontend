@@ -20,7 +20,6 @@ const { log, flow, transport } = vi.hoisted(() => ({
 vi.mock('@/logger', () => ({ logger: log, jsonToLog: (value: unknown) => JSON.stringify(value) }));
 vi.mock('@/context/TenantContext', () => ({ useTenant: () => ({ buildPath: () => '/' }) }));
 vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn(), useLocation: () => ({ state: null }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useErrorDialog', () => ({ default: () => ({ displayError: vi.fn() }) }));
 vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: vi.fn(() => flow), OID4VCI_FLOW_LOCK: 'oid4vci-flow' }));
 vi.mock('@/lib/utils/lock', () => ({ withLockOrSteal: (_name: string, task: () => Promise<unknown>) => task() }));

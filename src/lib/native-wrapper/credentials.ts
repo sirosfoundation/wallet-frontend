@@ -30,10 +30,9 @@ export async function prepareCredentialsForNativeWrapper(
 		if (!type) continue;
 		const { metadata: { credential, issuer }, signedClaims } = parsedCredential;
 		const id = String(batchId);
-		const issuerName = getReadableIssuerName(issuer?.name);
 		const display = {
 			title: (await credential.name?.(preferredLangs)) || type,
-			subtitle: issuerName ? `Issued by ${issuerName}` : null,
+			subtitle: getReadableIssuerName(issuer?.name) || null,
 		};
 		const labels: Labels = new Map();
 		for (const claim of credential.TypeMetadata?.claims ?? []) {
