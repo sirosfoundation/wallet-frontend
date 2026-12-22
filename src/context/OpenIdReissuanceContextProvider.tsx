@@ -91,17 +91,11 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 	}, [isLoggedIn]);
 
 	useEffect(() => {
-		if (!vcEntityList) return;
-		reissuer?.setCredentials(vcEntityList);
-	}, [reissuer, vcEntityList]);
-
-	useEffect(() => {
-		reissuer?.setCanRun(isSafeToUpdate);
-	}, [reissuer, isSafeToUpdate]);
-
-	useEffect(() => {
-		reissuer?.setOnline(isOnline);
-	}, [reissuer, isOnline]);
+		if (!reissuer) return;
+		reissuer.setOnline(isOnline !== false);
+		reissuer.setCredentials(vcEntityList ?? []);
+		reissuer.setCanRun(isSafeToUpdate); // last: the only one that can start work
+	}, [reissuer, isOnline, vcEntityList, isSafeToUpdate]);
 
 	// Timers are throttled in hidden tabs and paused while the device sleeps.
 	useEffect(() => {
