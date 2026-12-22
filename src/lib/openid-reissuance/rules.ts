@@ -9,11 +9,11 @@ import { ReissueNotice } from './resources';
 
 type ReuseOption = CredentialReusePolicy['options'][number];
 
-// Method D (per-relying-party) is not supported.
+// Method D (per_relying_party) is not supported.
 const SUPPORTED_REUSE_METHODS = new Set([
 	'once_only',
 	'limited_time',
-	'rotating-batch',
+	'rotating_batch',
 ]);
 
 /**
@@ -40,7 +40,7 @@ function selectReuseOption(
 ): ReuseOption | undefined {
 	return reusePolicy?.options.find(({ details }) =>
 		details?.length &&
-		details.every((method) => SUPPORTED_REUSE_METHODS.has(method)),
+		details.every((method) => SUPPORTED_REUSE_METHODS.has(reuseMethod(method))),
 	);
 }
 
@@ -48,7 +48,12 @@ function selectReuseOption(
  * Whether the issuer's policy says each instance may be presented only once.
  */
 export function forbidsReuse(reusePolicy?: CredentialReusePolicy): boolean {
-	return selectReuseOption(reusePolicy)?.details?.includes('once_only') ?? false;
+	return selectReuseOption(reusePolicy)?.details
+		?.some((method) => reuseMethod(method) === 'once_only') ?? false;
+}
+
+function reuseMethod(method: string): string {
+	return method.replaceAll('-', '_');
 }
 
 function validityDueAt(

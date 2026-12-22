@@ -255,6 +255,26 @@ describe('forbidsReuse', () => {
 	it('allows reuse without a policy', () => {
 		expect(forbidsReuse(undefined)).toBe(false);
 	});
+
+	it.each([
+		['once_only', true],
+		['once-only', true],
+		['rotating_batch', false],
+		['rotating-batch', false],
+	])('accepts %s', (method, forbidden) => {
+		expect(forbidsReuse({ options: [{ details: [method] }] })).toBe(forbidden);
+	});
+
+	it('skips an option with per_relying_party', () => {
+		const reusePolicy = {
+			options: [
+				{ details: ['once_only', 'per_relying_party'] },
+				{ details: ['once-only'] },
+			],
+		};
+
+		expect(forbidsReuse(reusePolicy)).toBe(true);
+	});
 });
 
 describe('reissueBlocker', () => {
