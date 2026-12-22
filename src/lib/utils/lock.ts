@@ -35,11 +35,19 @@ export async function withLock(
 		return;
 	}
 
-	await navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
-		if (lock) {
-			await run();
-		}
-	});
+	let running: Promise<void> | undefined;
+	try {
+		await navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
+			if (lock) {
+				running = run();
+				await running;
+			}
+		});
+	} catch (error) {
+		// Stolen by another tab: our task keeps running, so wait for its real result.
+		if (!(running && isStolen(error))) throw error;
+		await running;
+	}
 }
 
 /**
@@ -65,25 +73,39 @@ export async function withLockOrSteal<T>(
 		return task();
 	}
 
-	let started = false;
+	let running: Promise<T> | undefined;
+	const run = () => {
+		running = task();
+		return running;
+	};
+
 	try {
 		return await navigator.locks.request(
 			name,
 			{ signal: AbortSignal.timeout(timeout) },
-			() => {
-				started = true;
-				return task();
-			},
+			run,
 		);
 	} catch (error) {
+		// Stolen by another tab: our task keeps running, so wait for its real result.
+		if (running && isStolen(error)) return running;
 		if (
-			started ||
+			running ||
 			!(error instanceof DOMException && error.name === 'TimeoutError')
 		) {
 			throw error;
 		}
 
 		logger.warn(`Lock "${name}" still held after ${timeout} ms; taking it`);
-		return navigator.locks.request(name, { steal: true }, task);
 	}
+
+	try {
+		return await navigator.locks.request(name, { steal: true }, run);
+	} catch (error) {
+		if (running && isStolen(error)) return running;
+		throw error;
+	}
+}
+
+function isStolen(error: unknown): boolean {
+	return error instanceof DOMException && error.name === 'AbortError';
 }

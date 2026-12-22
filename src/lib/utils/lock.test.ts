@@ -59,12 +59,46 @@ describe('withLock', () => {
 		).rejects.toThrow('boom');
 
 		const task = vi.fn().mockResolvedValue('ok');
-		await expect(
-			withLockOrSteal('flow', task, { timeout: 10 }),
-		).resolves.toBe('ok');
+		await expect(withLockOrSteal('flow', task, { timeout: 10 })).resolves.toBe(
+			'ok',
+		);
 
 		// A stale local holder would have been aborted by the steal.
 		expect(signal.aborted).toBe(false);
+	});
+
+	it('waits for its task instead of failing when another tab steals the lock', async () => {
+		installStolenLocks();
+
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let settled = false;
+
+		const done = (async () => {
+			await withLock('flow', () => blocked);
+			settled = true;
+		})();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(settled).toBe(false);
+
+		release();
+		await done;
+
+		expect(settled).toBe(true);
+	});
+
+	it('still reports the task error after another tab steals the lock', async () => {
+		installStolenLocks();
+
+		await expect(
+			withLock('flow', async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				throw new Error('boom');
+			}),
+		).rejects.toThrow('boom');
 	});
 });
 
@@ -90,7 +124,9 @@ describe('withLockOrSteal', () => {
 
 		const order: string[] = [];
 		let release!: () => void;
-		const blocked = new Promise<void>((resolve) => { release = resolve; });
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
 
 		const holder = withLock('flow', async (signal) => {
 			signal.addEventListener('abort', () => {
@@ -104,9 +140,13 @@ describe('withLockOrSteal', () => {
 		// Let withLock register itself as the local holder.
 		await Promise.resolve();
 
-		await withLockOrSteal('flow', async () => {
-			order.push('stealer ran');
-		}, { timeout: 100 });
+		await withLockOrSteal(
+			'flow',
+			async () => {
+				order.push('stealer ran');
+			},
+			{ timeout: 100 },
+		);
 
 		await holder;
 
@@ -118,9 +158,9 @@ describe('withLockOrSteal', () => {
 		installLocks(fake);
 
 		const task = vi.fn().mockResolvedValue('stolen');
-		await expect(
-			withLockOrSteal('flow', task, { timeout: 5 }),
-		).resolves.toBe('stolen');
+		await expect(withLockOrSteal('flow', task, { timeout: 5 })).resolves.toBe(
+			'stolen',
+		);
 
 		expect(task).toHaveBeenCalledTimes(1);
 		// First attempt waits on a signal, second one steals.
@@ -135,13 +175,32 @@ describe('withLockOrSteal', () => {
 		installLocks(fake);
 
 		await expect(
-			withLockOrSteal('flow', async () => {
-				throw new Error('task failed');
-			}, { timeout: 100 }),
+			withLockOrSteal(
+				'flow',
+				async () => {
+					throw new Error('task failed');
+				},
+				{ timeout: 100 },
+			),
 		).rejects.toThrow('task failed');
 
 		// The task did start, so no steal was attempted.
 		expect(fake.calls).toHaveLength(1);
+	});
+
+	it('returns its task result when another tab steals the lock', async () => {
+		installStolenLocks();
+
+		await expect(
+			withLockOrSteal(
+				'flow',
+				async () => {
+					await new Promise((resolve) => setTimeout(resolve, 0));
+					return 'done';
+				},
+				{ timeout: 100 },
+			),
+		).resolves.toBe('done');
 	});
 });
 
@@ -153,27 +212,28 @@ describe('withLockOrSteal', () => {
 function fakeLocks({ held = new Set<string>() }: { held?: Set<string> } = {}) {
 	const calls: { name: string; options: LockOptions }[] = [];
 
-	const request = vi.fn(
-		async (name: string, options: any, callback?: any) => {
-			const cb = callback ?? options;
-			const opts = callback ? options : {};
-			calls.push({ name, options: opts });
+	const request = vi.fn(async (name: string, options: any, callback?: any) => {
+		const cb = callback ?? options;
+		const opts = callback ? options : {};
+		calls.push({ name, options: opts });
 
-			if (opts.ifAvailable && held.has(name)) return cb(null);
+		if (opts.ifAvailable && held.has(name)) return cb(null);
 
-			if (opts.signal && held.has(name)) {
-				// Mimic the browser: reject when the caller's own signal fires.
-				await new Promise((_, reject) => {
-					opts.signal.addEventListener('abort', () =>
-						reject(opts.signal.reason), { once: true });
-				});
-			}
+		if (opts.signal && held.has(name)) {
+			// Mimic the browser: reject when the caller's own signal fires.
+			await new Promise((_, reject) => {
+				opts.signal.addEventListener(
+					'abort',
+					() => reject(opts.signal.reason),
+					{ once: true },
+				);
+			});
+		}
 
-			if (opts.steal) held.delete(name);
+		if (opts.steal) held.delete(name);
 
-			return cb({ name, mode: 'exclusive' } as Lock);
-		},
-	);
+		return cb({ name, mode: 'exclusive' } as Lock);
+	});
 
 	return { calls, request, held };
 }
@@ -189,6 +249,29 @@ function installLocks(fake: ReturnType<typeof fakeLocks>) {
 function removeLocks() {
 	Object.defineProperty(navigator, 'locks', {
 		value: undefined,
+		configurable: true,
+		writable: true,
+	});
+}
+
+/**
+ * Locks that grant the request, then reject it the way a browser does when
+ * another tab steals the lock, while the callback keeps running.
+ */
+function installStolenLocks() {
+	Object.defineProperty(navigator, 'locks', {
+		value: {
+			request: async (
+				_name: string,
+				_options: LockOptions,
+				callback: LockGrantedCallback<unknown>,
+			) => {
+				void Promise.allSettled([
+					callback({ name: 'flow', mode: 'exclusive' } as Lock),
+				]);
+				throw new DOMException('The lock was stolen', 'AbortError');
+			},
+		},
 		configurable: true,
 		writable: true,
 	});
