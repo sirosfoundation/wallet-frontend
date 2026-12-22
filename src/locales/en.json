@@ -140,6 +140,7 @@
 		"enterUsername": "Enter your username",
 		"fillInFieldsError": "Please fill in all required fields",
 		"forgetCachedUser": "Click to Forget Cached User {{name}}",
+		"forgetUserUnsyncedChanges": "{{name}} has changes on this device that have not been saved to the server yet. If you remove this account from this device, those changes will be lost.",
 		"inviteInvalid": "The invite code is invalid or has expired.",
 		"inviteRequired": "An invite code is required to register with this tenant.",
 		"login": "Login",

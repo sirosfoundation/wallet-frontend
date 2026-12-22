@@ -406,22 +406,33 @@ export class PrivateData {
 	 * Keeps the local record, so that the user can log in offline.
 	 */
 	public async close(): Promise<void> {
-		await this.#enqueue(async () => {
-			try {
-				await this.#manager.lock();
-			} finally {
-				this.#session = null;
-				this.#needsPasskey = false;
-
-				this.#notifyListeners();
-			}
-		});
+		await this.#enqueue(() => this.#closeSession());
 	}
 
 	public async forgetUser(userId: string): Promise<void> {
-		if (this.#session?.userId === userId) await this.close();
+		await this.#enqueue(async () => {
+			if (this.#session?.userId === userId) await this.#closeSession();
 
-		await this.#manager.forgetUser(userId);
+			await this.#manager.forgetUser(userId);
+		});
+	}
+
+	public async hasUnsyncedChanges(userId: string): Promise<boolean> {
+		const local = await this.#localStore.readLocal(userId);
+		if (!local) return false;
+
+		return local.pendingUpload || local.unsynced.length > 0;
+	}
+
+	async #closeSession(): Promise<void> {
+		try {
+			await this.#manager.lock();
+		} finally {
+			this.#session = null;
+			this.#needsPasskey = false;
+
+			this.#notifyListeners();
+		}
 	}
 
 	/**

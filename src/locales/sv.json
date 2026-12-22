@@ -140,6 +140,7 @@
 		"enterUsername": "Ange ditt användarnamn",
 		"fillInFieldsError": "Vänligen fyll i alla obligatoriska fält",
 		"forgetCachedUser": "Klicka för att glömma sparad användare {{name}}",
+		"forgetUserUnsyncedChanges": "{{name}} har ändringar på den här enheten som inte har sparats på servern än. Om du tar bort kontot från den här enheten går ändringarna förlorade.",
 		"inviteInvalid": "Inbjudningskoden är ogiltig eller har gått ut.",
 		"inviteRequired": "En inbjudningskod krävs för att registrera sig hos denna leverantör.",
 		"login": "Logga in",

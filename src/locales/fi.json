@@ -140,6 +140,7 @@
 		"enterUsername": "Syötä käyttäjänimesi",
 		"fillInFieldsError": "Täytä kaikki pakolliset kentät",
 		"forgetCachedUser": "Napsauta unohtaaksesi tallennetun käyttäjän {{name}}",
+		"forgetUserUnsyncedChanges": "Käyttäjällä {{name}} on tällä laitteella muutoksia, joita ei ole vielä tallennettu palvelimelle. Jos poistat tilin tältä laitteelta, muutokset menetetään.",
 		"inviteInvalid": "Kutsukoodi on virheellinen tai vanhentunut.",
 		"inviteRequired": "Kutsukoodi vaaditaan rekisteröitymiseen tähän palveluntarjoajaan.",
 		"login": "Kirjaudu",

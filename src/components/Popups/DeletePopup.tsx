@@ -1,11 +1,24 @@
-// DeletePopup.js
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import PopupLayout from './PopupLayout';
 import Button from '../Buttons/Button';
 import { Trash2 } from 'lucide-react';
 
-const DeletePopup = ({ isOpen, onConfirm, onClose, message, loading }) => {
+type DeletePopupProps = {
+	isOpen: boolean;
+	onConfirm: () => void | Promise<void>;
+	onClose: () => void;
+	message: React.ReactNode;
+	loading?: boolean;
+};
+
+const DeletePopup = ({
+	isOpen,
+	onConfirm,
+	onClose,
+	message,
+	loading = false,
+}: DeletePopupProps) => {
 	const { t } = useTranslation();
 
 	return (

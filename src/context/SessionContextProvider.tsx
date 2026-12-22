@@ -165,11 +165,18 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		await privateData.forgetUser(userId);
 	}, [privateData]);
 
+	const hasUnsyncedChanges = useCallback(async (userHandleB64u: string) => {
+		const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+
+		return await privateData.hasUnsyncedChanges(userId);
+	}, [privateData]);
+
 	const value: SessionContextValue = useMemo(() => ({
 		api,
 		isLoggedIn: isLoggedIn,
 		logout,
 		forgetUser,
+		hasUnsyncedChanges,
 		obliviousKeyConfig,
 		consumeSessionCleared,
 		oidFlowClientAuthMaterialManager,
@@ -178,6 +185,7 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		api,
 		logout,
 		forgetUser,
+		hasUnsyncedChanges,
 		isLoggedIn,
 		obliviousKeyConfig,
 		consumeSessionCleared,

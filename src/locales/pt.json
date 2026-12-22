@@ -140,6 +140,7 @@
 		"enterUsername": "Introduza o seu nome de utilizador",
 		"fillInFieldsError": "Por favor, preencha todos os campos obrigatórios",
 		"forgetCachedUser": "Clique para esquecer o utilizador guardado {{name}}",
+		"forgetUserUnsyncedChanges": "{{name}} tem alterações neste dispositivo que ainda não foram guardadas no servidor. Se remover esta conta deste dispositivo, essas alterações serão perdidas.",
 		"inviteInvalid": "O código de convite é inválido ou expirou.",
 		"inviteRequired": "É necessário um código de convite para se registar neste fornecedor.",
 		"login": "Iniciar sessão",

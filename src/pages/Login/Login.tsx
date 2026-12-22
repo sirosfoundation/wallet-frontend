@@ -20,11 +20,12 @@ import PasskeyButtons from '@/components/Auth/PasskeyButtons';
 import Button from '@/components/Buttons/Button';
 import TenantSelector from '@/components/TenantSelector/TenantSelector';
 import PasskeyInfoPopup from '@/components/Popups/PasskeyInfoPopup';
+import DeletePopup from '@/components/Popups/DeletePopup';
 import { toBase64Url } from '@/lib/utils';
 
 const Login = () => {
 	const { isOnline, updateOnlineStatus, blockUpdates } = useContext(StatusContext);
-	const { api, forgetUser } = useContext(SessionContext);
+	const { api, forgetUser, hasUnsyncedChanges } = useContext(SessionContext);
 	const { urlTenantId, buildPath } = useTenant();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -46,6 +47,7 @@ const Login = () => {
 	);
 	const [knownUsers, setKnownUsers] = useState<KnownUser[]>(readKnownUsers);
 	const [isLoginCache, setIsLoginCache] = useState(knownUsers.length > 0);
+	const [userToForget, setUserToForget] = useState<KnownUser | null>(null);
 	useEffect(() => {
 		const users = readKnownUsers();
 		setKnownUsers(users);
@@ -132,10 +134,28 @@ const Login = () => {
 
 	const onLoginKnownUser = (knownUser: KnownUser) => runLogin('login-cached-user', [], knownUser);
 	const onForgetKnownUser = async (knownUser: KnownUser) => {
+		const userHandleB64u = toBase64Url(knownUser.userHandle);
+		if (await hasUnsyncedChanges(userHandleB64u)) {
+			setUserToForget(knownUser);
+			return;
+		}
+
+		await forgetKnownUser(knownUser);
+	};
+
+	const forgetKnownUser = async (knownUser: KnownUser) => {
 		await forgetUser(toBase64Url(knownUser.userHandle));
 		const users = readKnownUsers();
 		setKnownUsers(users);
 		setIsLoginCache(users.length > 0);
+	};
+
+	const confirmForgetKnownUser = async () => {
+		try {
+			await forgetKnownUser(userToForget);
+		} finally {
+			setUserToForget(null);
+		}
 	};
 
 	const useOtherAccount = () => {
@@ -244,6 +264,14 @@ const Login = () => {
 					)}
 				</form>
 			</OIDCGateBoundary>
+			<DeletePopup
+				isOpen={userToForget !== null}
+				onConfirm={confirmForgetKnownUser}
+				onClose={() => setUserToForget(null)}
+				message={t('loginSignup.forgetUserUnsyncedChanges', {
+					name: userToForget?.displayName,
+				})}
+			/>
 		</AuthLayout>
 	);
 };
