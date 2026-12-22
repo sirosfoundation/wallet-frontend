@@ -937,8 +937,8 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				result.conformantCredentials = new Map(Object.entries(creds));
 			}
 		}
-		if ('transaction_data' in response || (payload && 'transaction_data' in payload)) {
-			result.transactionData = (response.transaction_data ?? payload?.transaction_data ?? []) as OID4VPFlowResult['transactionData'];
+		if (response.transaction_data) {
+			result.transactionData = response.transaction_data as OID4VPFlowResult['transactionData'];
 		}
 
 		// Submission result

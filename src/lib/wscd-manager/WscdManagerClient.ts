@@ -1,5 +1,4 @@
-import type { PresentationSigningRequest } from '@sirosfoundation/siros-wallet-core/session.js';
-import { presentationOperation } from './presentation';
+import { consumePresentationSignature, type PresentationSigningRequest } from '@sirosfoundation/siros-wallet-core/session.js';
 import { WscdManagerInPageHost } from './hosts/WscdManagerInPageHost';
 import { WscdManagerWorkerHost } from './hosts/WscdManagerWorkerHost';
 import {
@@ -228,13 +227,13 @@ export class WscdManagerClient implements IWscdManagerClient {
 		await Promise.all(this.#availableHosts.map((h) => h.dispose?.()));
 	}
 
-	[presentationOperation](request: PresentationSigningRequest) {
+	public signPresentation(request: PresentationSigningRequest) {
 		return this.#dispatchSignRequest(request.kid, { request });
 	}
 
 	async #dispatchSignRequest(
 		kid: string,
-		input: Uint8Array | { request: PresentationSigningRequest },
+		data: Uint8Array | { request: PresentationSigningRequest },
 	): Promise<Uint8Array> {
 		await this.#ready;
 
@@ -243,15 +242,11 @@ export class WscdManagerClient implements IWscdManagerClient {
 			const host = await this.#selectHost(requirements);
 			await this.#seedHostContainer(host);
 
-			let data: Uint8Array;
-			if ('request' in input) {
-				const { request } = input;
-				const { consumePresentationSignature } = await import('@sirosfoundation/siros-wallet-core/session.js');
+			if ('request' in data) {
+				const { request } = data;
 				if (await host.keyAlgorithm(kid) !== request.algorithm) throw new Error('Key algorithm changed');
 				// Check the SDK's one-shot approval after all waits, still inside the key lock.
 				data = consumePresentationSignature(request);
-			} else {
-				data = input;
 			}
 			const result = await host.sign(kid, data);
 

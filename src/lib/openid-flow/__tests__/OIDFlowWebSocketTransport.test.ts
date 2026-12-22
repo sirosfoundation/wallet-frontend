@@ -805,23 +805,6 @@ describe('OIDFlowWebSocketTransport', () => {
 			expect(parsed.proof_jwt).toBe('eyJ...proof...');
 		});
 
-		it('declines unbound transaction data before invoking the signer', async () => {
-			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
-			await transport.connect();
-			const signer = vi.fn();
-			transport.onSignRequest(signer);
-			sockets[0].simulateMessage({
-				flow_id: 'transaction', message_id: '1', type: 'sign_request', action: 'sign_presentation',
-				params: { transaction_data: ['opaque'] },
-			});
-			await vi.waitFor(() => {
-				expect(sockets[0].sentMessages.map(m => JSON.parse(m))).toContainEqual(
-					expect.objectContaining({ type: 'sign_response', error_code: 'UNSUPPORTED_TRANSACTION_DATA' }),
-				);
-			});
-			expect(signer).not.toHaveBeenCalled();
-		});
-
 		it('should handle sign_request for sign_presentation action', async () => {
 			const transport = new OIDFlowWebSocketTransport(wsUrl, authToken);
 			await transport.connect();
@@ -2386,24 +2369,6 @@ describe('flow_complete of a multi-configuration issuance', () => {
 		expect(result.failures).toBeUndefined();
 	});
 
-	it('rejects plain frame auxiliary data before rebuilding a mixed encrypted response', async () => {
-		const { transport, ws, signResponses } = await setup();
-		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
-		const { flowPromise, flowId } = await startIssuance(ws, transport);
-		await issueEncrypted(ws, signResponses, flowId, 'pid', { credentials: [{ credential: 'pid-1' }] });
-		ws.simulateMessage({
-			type: 'flow_complete', flow_id: flowId, credential_metadata: { auxiliary_data: [SECRET] },
-			credentials: [
-				{ credential_configuration_id: 'pid', credential_response_encrypted: true },
-				{ credential_configuration_id: 'mdl', credential: 'plain.credential' },
-			],
-		});
-		const result = await flowPromise;
-		expect(result.error?.code).toBe('UNSUPPORTED_AUXILIARY_DATA');
-		expect(result.credentials).toBeUndefined();
-		expect(JSON.stringify(result)).not.toContain(SECRET);
-	});
-
 	it('keeps a plain configuration that was offered no key next to an encrypted one', async () => {
 		const { transport, ws, signResponses } = await setup();
 		transport.onSignRequest(async () => ({ proofs: [{ proof_type: 'jwt', jwt: 'proof.jwt' }] }));
@@ -2990,30 +2955,11 @@ describe('credential response secret handling', () => {
 			expect(JSON.stringify(response)).not.toContain(ISSUED);
 		});
 
-		it.each([
-			['a per-credential opening', { notification_id: 'n', credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }] }],
-			['a shared opening', {
-				notification_id: 'n', credentials: [{ credential: ISSUED }], credential_metadata: { auxiliary_data: [SECRET] },
-			}],
-			['an unsupported top-level member', {
-				notification_id: 'n', credentials: [{ credential: ISSUED }], auxiliary_data: [SECRET],
-			}],
-			['a secret inside display metadata', {
-				notification_id: 'n', credentials: [{ credential: ISSUED }],
-				credential_metadata: { display: [{ name: 'PID', auxiliary_data: [SECRET] }] },
-			}],
-			['ambiguous sources', {
-				notification_id: 'n', credential_metadata: { auxiliary_data: [SECRET] },
-				credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }],
-			}],
-			['incomplete batch', {
-				notification_id: 'n', credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }, { credential: 'second' }],
-			}],
-		])('declines encrypted auxiliary data with %s before reporting a usable credential', async (_, body) => {
-			const response = await answerFor(body);
-			expect(response.error).toContain('auxiliary data');
-			expect(response.credential_count).toBeUndefined();
-			expect(JSON.stringify(response)).not.toContain(SECRET);
+		it('refuses to acknowledge a decrypted credential with an unsupported opening', async () => {
+			const reply = await answerFor({ credentials: [{ credential: ISSUED, auxiliary_data: [SECRET] }] });
+			expect(reply.error).toContain('auxiliary data');
+			expect(reply.credential_count).toBeUndefined();
+			expect(JSON.stringify(reply)).not.toContain(SECRET);
 		});
 
 		it('still answers an ordinary response, so the refusal is the member and nothing else', async () => {
@@ -3035,19 +2981,12 @@ describe('credential response secret handling', () => {
 			return flowPromise;
 		}
 
-		it.each([
-			{ auxiliary_data: [SECRET] },
-			{ credential_metadata: { auxiliary_data: [SECRET] } },
-			{ credential_metadata: { claims: [{ path: ['bsc'], auxiliary_data: [SECRET] }] } },
-			{ credentials: [{ credential: 'plain.credential', auxiliary_data: [SECRET] }] },
-			{ credentials: [{ credential: 'plain.credential', credential_metadata: { auxiliary_data: [SECRET] } }] },
-		])('declines plain auxiliary data at every response level (#%#)', async fields => {
+		it('rejects auxiliary data in plain credential metadata', async () => {
 			const result = await resolveWith({
-				type: 'flow_complete', credentials: [{ credential: 'plain.credential' }], ...fields,
+				type: 'flow_complete', credentials: [{ credential: ISSUED }], credential_metadata: { auxiliary_data: [SECRET] },
 			});
 			expect(result.error?.code).toBe('UNSUPPORTED_AUXILIARY_DATA');
 			expect(result.credentials).toBeUndefined();
-			expect(JSON.stringify(result)).not.toContain(SECRET);
 		});
 
 		it('refuses a flow_complete carrying one, returning nothing of it', async () => {

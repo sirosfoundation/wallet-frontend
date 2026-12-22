@@ -1,7 +1,5 @@
 # Architecture
 
-See the [presentation network map](presentation-network.md) for request routing, status checks and delivery.
-
 ## Introduction
 
 This document is meant to serve as guidelines for how to organise code in the

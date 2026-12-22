@@ -282,18 +282,6 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		return result ? result.content : null;
 	}, [idb]);
 
-	useEffect(() => {
-		if (userHandleB64u) {
-			const owner = session.current;
-			let active = true;
-			void readPrivateDataFromIdb(userHandleB64u).then(val => {
-				if (val && active && owner === session.current) setPrivateData(val);
-			});
-			return () => { active = false; };
-		}
-	}, [userHandleB64u, readPrivateDataFromIdb, setPrivateData]);
-
-
 	const writePrivateDataOnIdb = useCallback(async (privateData: EncryptedContainer | null, userHandleB64u: string) => {
 		if (!userHandleB64u) {
 			return;
@@ -399,6 +387,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 
 	useEffect(() => {
 		const owner = session.current;
+		let active = true;
 		const checkPrivateData = async () => {
 			// Only run cleanup when this tab actually has a local session. While a
 			// login is in progress the server session cookie already exists but
@@ -413,14 +402,15 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 				return;
 			}
 
-			const privateData = await readPrivateDataFromIdb(globalUserHandleB64u);
-			if (!privateData && owner === session.current) {
-				closeSessionTabLocal();
-			}
+			const saved = await readPrivateDataFromIdb(userHandleB64u);
+			if (!active || owner !== session.current) return;
+			if (!saved) closeSessionTabLocal();
+			else if (!privateDataRef.current) setPrivateData(saved);
 		};
 
 		checkPrivateData();
-	}, [closeSessionTabLocal, userHandleB64u, globalUserHandleB64u, readPrivateDataFromIdb]);
+		return () => { active = false; };
+	}, [closeSessionTabLocal, userHandleB64u, globalUserHandleB64u, readPrivateDataFromIdb, setPrivateData]);
 
 	const openPrivateData = useCallback(async (): Promise<[PrivateData, CryptoKey, WalletState]> => {
 		if (!currentWallet()) throw new Error("Wallet session ended");
@@ -740,14 +730,14 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	);
 
 	const verifyPasskey = useCallback(async (signal: AbortSignal) => {
-		const opened = isKeystoreOpen();
-		if (!opened || !currentWallet()) throw new Error("Wallet locked");
-		await keystore.verifyPasskey(opened[0], signal);
-		const current = isKeystoreOpen();
-		if (!current || !currentWallet() || current[0] !== opened[0] || current[1] !== opened[1]) {
+		const container = privateDataRef.current;
+		const key = mainKeyRef.current;
+		if (!container || !currentWallet()) throw new Error("Wallet locked");
+		await keystore.verifyPasskey(container, signal);
+		if (!currentWallet() || container !== privateDataRef.current || key !== mainKeyRef.current) {
 			throw new Error("Wallet changed during authentication");
 		}
-	}, [isKeystoreOpen, currentWallet]);
+	}, [currentWallet]);
 
 	const getPrfKeyFromSession = useCallback(
 		async (

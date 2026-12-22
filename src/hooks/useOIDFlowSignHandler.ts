@@ -1,4 +1,4 @@
-import { useContext, useCallback, useLayoutEffect, useRef } from 'react';
+import { useContext, useCallback } from 'react';
 import SessionContext from '@/context/SessionContext';
 import { logger } from '@/logger';
 import { OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE, OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/config';
@@ -23,12 +23,6 @@ export function useOIDFlowSignHandler() {
 	} = useContext(SessionContext);
 	const httpClient = useHttpClient();
 	const wscd = useWscdManagerClient();
-	const account = keystore?.isOpen() ? keystore.getUserHandleB64u() : null;
-	const activeAccount = useRef<string | null>(null);
-	useLayoutEffect(() => {
-		activeAccount.current = account;
-		return () => { activeAccount.current = null; };
-	}, [account]);
 
 	const generateProof = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
 		const { audience, nonce, proofTypesSupported, issuer, count = 1 } = options;
@@ -44,9 +38,10 @@ export function useOIDFlowSignHandler() {
 		if (!Number.isSafeInteger(count) || count < 1 || count > OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE) {
 			throw new Error('Invalid issuance request');
 		}
-		// Key generation can replace the keystore. Follow the unlocked account instead.
+		// Key generation updates the store, but must never cross an unlock.
+		const epoch = keystore.getWalletSession();
 		const assertActive = () => {
-			if (!account || activeAccount.current !== account) throw new Error('Issuance session ended');
+			if (epoch == null || keystore.getWalletSession() !== epoch) throw new Error('Issuance session ended');
 		};
 		assertActive();
 
@@ -105,7 +100,7 @@ export function useOIDFlowSignHandler() {
 		}
 
 		throw new Error(`Unsupported proof type requested: ${proofType}`);
-	}, [wscd, api, account]);
+	}, [wscd, api, keystore]);
 
 	const signClientAuth = useCallback(async (
 		options: OIDFlowSignOptions,

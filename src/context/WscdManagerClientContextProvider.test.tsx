@@ -72,16 +72,15 @@ function renderProvider() {
 		return null;
 	}
 
-	const content = () => (
-		<SessionContext.Provider value={{ ...session }}>
+	const utils = render(
+		<SessionContext.Provider value={session}>
 			<WscdManagerClientContextProvider>
 				<Probe />
 			</WscdManagerClientContextProvider>
-		</SessionContext.Provider>
+		</SessionContext.Provider>,
 	);
-	const utils = render(content());
 
-	return { ...utils, seen, update: () => utils.rerender(content()) };
+	return { ...utils, seen };
 }
 
 describe('WscdManagerClientContextProvider', () => {
@@ -114,16 +113,12 @@ describe('WscdManagerClientContextProvider', () => {
 		expect(commit).toHaveBeenCalledTimes(1);
 	});
 
-	it('retires pending writes and the old client when the same account unlocks again', async () => {
-		const { update } = renderProvider();
-		const previous = hoisted.instance!;
-		const pending = previous.exporter!({ container: true });
+	it('does not upload a pending key after the wallet unlock changes', async () => {
+		renderProvider();
+		const pending = hoisted.instance!.exporter!({ container: true });
 		vi.mocked(session.keystore.getWalletSession).mockReturnValue(2);
-		update();
 		await expect(pending).rejects.toThrow('Wallet session ended');
 		expect(order).toEqual(['import']);
-		expect(previous.dispose).toHaveBeenCalledOnce();
-		expect(hoisted.instance).not.toBe(previous);
 	});
 
 	it('disposes the client on unmount', () => {

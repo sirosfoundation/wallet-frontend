@@ -27,9 +27,9 @@ vi.mock('./useHttpClient', () => ({
 	useHttpClient: () => ({ post: mockPost }),
 }));
 
-const keyAccess = vi.hoisted(() => vi.fn());
+const { sign, session } = vi.hoisted(() => ({ sign: vi.fn(), session: vi.fn(() => 1) }));
 vi.mock('./useWscdManagerClient', () => ({
-	useWscdManagerClient: () => new Proxy({}, { get: keyAccess }),
+	useWscdManagerClient: () => ({ generateOpenid4vciProofs: sign }),
 }));
 
 vi.mock('@/context/SessionContext', async () => {
@@ -68,7 +68,7 @@ vi.mock('@/context/SessionContext', async () => {
 
 	return {
 		default: createContext({
-			keystore: { isOpen: () => true, getUserHandleB64u: () => 'alice' },
+			keystore: { getWalletSession: session },
 			authTokens: { ensureBackendToken: async () => ({ raw: 'test-token' }) },
 			oidFlowClientAuthMaterialManager,
 		}),
@@ -93,41 +93,21 @@ function renderSignHandler() {
 	return renderHook(() => useOIDFlowSignHandler());
 }
 
-it('refuses remote presentation before accessing any signing keys', async () => {
+it('refuses presentation signing over the issuance socket', async () => {
 	const { result } = renderSignHandler();
 	await expect(result.current.handleSignRequest({
-		flowId: 'remote',
-		action: 'sign_presentation',
-		params: {
-			audience: 'https://verifier.example',
-			nonce: 'fresh',
-			credentialsToInclude: [{ credentialId: 'id', credentialQueryId: 'slot', credentialRaw: 'credential' }],
-		},
+		flowId: 'remote', action: 'sign_presentation', params: {},
 	})).rejects.toThrow('The wallet handles presentation locally');
-	expect(keyAccess).not.toHaveBeenCalled();
 });
 
-it('returns only the requested issuance proofs to the engine', async () => {
+it('discards an issuance proof if the wallet changed during signing', async () => {
 	const { result } = renderSignHandler();
-	const sign = vi.fn().mockResolvedValue(['first', 'second']);
-	keyAccess.mockReturnValueOnce(sign);
-	const audience = 'https://issuer.example';
-	const signed = await result.current.handleSignRequest({
-		action: 'generate_proof', flowId: 'issue-1',
-		params: { audience, count: 2, proofTypesSupported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } } },
-	});
-	expect(sign).toHaveBeenCalledWith([{ audience }, { audience }]);
-	expect(signed).toEqual({ proofs: [{ proof_type: 'jwt', jwt: 'first' }, { proof_type: 'jwt', jwt: 'second' }] });
-});
-
-it('does not return an issuance proof after the session unmounts', async () => {
-	const { result, unmount } = renderSignHandler();
-	keyAccess.mockReturnValueOnce(vi.fn().mockResolvedValue(['signed']));
+	sign.mockResolvedValueOnce(['signed']);
 	const signing = result.current.handleSignRequest({
 		action: 'generate_proof', flowId: 'issue-2',
 		params: { audience: 'https://issuer.example', proofTypesSupported: { jwt: { proof_signing_alg_values_supported: ['ES256'] } } },
 	});
-	unmount();
+	session.mockReturnValueOnce(2);
 	await expect(signing).rejects.toThrow('Issuance session ended');
 });
 

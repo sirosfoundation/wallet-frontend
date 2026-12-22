@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Act, ReviewChoice } from '@sirosfoundation/siros-wallet-core';
+import { abortable } from '@sirosfoundation/siros-wallet-core/browser.js';
 import type { PresentCredentialsFlowView } from '@/components/flows/PresentCredentialsFlow';
 import { ALLOWED_TRANSPORTS } from '@/config';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
@@ -12,180 +13,128 @@ import { sanitizeRedirectUrl } from '@/lib/utils/sanitizeRedirectUrl';
 import { useStatusContext } from './useStatusContext';
 import { useWalletCore } from './useWalletCore';
 
-/** Map local refusals to the same messages as the other OpenID flows. */
-function presentationError(reason: string | null, rule?: string | null) {
-	let code = reason || 'INVALID_REQUEST';
-	if (rule === 'authenticate.a6') code = 'UNTRUSTED_VERIFIER';
-	switch (code) {
-		case 'no_match':
-		case 'vp_formats_not_supported': code = 'NO_MATCHING_CREDENTIALS'; break;
-		case 'insufficient': code = 'INSUFFICIENT_CREDENTIALS'; break;
-		case 'wallet_locked': code = 'WALLET_STATE_UNAVAILABLE'; break;
-		case 'delivery_failed': code = 'RESPONSE_ERROR'; break;
-		case 'invalid_request_uri':
-		case 'invalid_request_uri_method':
-		case 'invalid_request_object': code = 'INVALID_REQUEST'; break;
-	}
-	return new OIDFlowError({ code, message: code });
-}
+const errors = new Map([
+	['no_match', 'NO_MATCHING_CREDENTIALS'],
+	['vp_formats_not_supported', 'NO_MATCHING_CREDENTIALS'],
+	['insufficient', 'INSUFFICIENT_CREDENTIALS'],
+	['wallet_locked', 'WALLET_STATE_UNAVAILABLE'],
+	['delivery_failed', 'RESPONSE_ERROR'],
+	['invalid_request_uri', 'INVALID_REQUEST'],
+	['invalid_request_uri_method', 'INVALID_REQUEST'],
+	['invalid_request_object', 'INVALID_REQUEST'],
+]);
 
-function safeRedirect(uri: string) {
-	try {
-		return sanitizeRedirectUrl(uri);
-	} catch {
-		// A rejected return link cannot undo a successful submission.
-		return undefined;
-	}
-}
-
-/** Run one callback for one unlocked wallet. Only the core may send a response. */
-export default function useOID4VPFlow(
-	callback: OIDFlowCallbackURL,
-	finish: () => void,
-): PresentCredentialsFlowView {
+export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () => void): PresentCredentialsFlowView {
 	const wallet = useWalletCore();
 	const { type, url: { href } } = callback;
 	const { blockUpdates } = useStatusContext();
 	const { t } = useTranslation();
 	const [view, setView] = useState<PresentCredentialsFlowView>({ status: 'loading' });
 	const owner = useRef(wallet);
-	const current = useRef({ finish, t, blockUpdates });
-	current.current = { finish, t, blockUpdates };
+	const latest = useRef({ finish, t, blockUpdates });
+	latest.current = { finish, t, blockUpdates };
 
 	useEffect(() => {
-		if (owner.current && wallet !== owner.current) {
-			current.current.finish();
-			return;
-		}
+		// Never replay a one-use request on the next unlocked wallet.
+		if (owner.current && wallet !== owner.current) return latest.current.finish();
 		if (!wallet) return;
 		owner.current = wallet;
 		const controller = new AbortController();
 		const { signal } = controller;
-		let session: DCAPISession | undefined;
+		const session = type === 'dc_api_request' ? new DCAPISession(new URL(href)) : undefined;
 
-		let finished = false;
 		function close(redirectUri?: string) {
-			if (finished || signal.aborted) return;
-			finished = true;
-			if (redirectUri) {
-				window.location.href = redirectUri;
-				return;
-			}
+			if (signal.aborted) return;
 			session?.close();
-			current.current.finish();
+			controller.abort();
+			if (redirectUri) window.location.href = redirectUri;
+			else latest.current.finish();
 		}
 
-		function ask<T>(render: (answer: (value: T) => void) => PresentCredentialsFlowView) {
+		async function ask<T>(render: (answer: (value: T) => void) => PresentCredentialsFlowView) {
+			const answer = await abortable(signal, () => new Promise<T>(resolve => setView(render(resolve))));
 			signal.throwIfAborted();
-			return new Promise<T>((resolve, reject) => {
-				const abort = () => reject(signal.reason);
-				signal.addEventListener('abort', abort, { once: true });
-				let closed = false;
-				setView(render(answer => {
-					if (closed || signal.aborted) return;
-					closed = true;
-					signal.removeEventListener('abort', abort);
-					setView({ status: 'loading' });
-					resolve(answer);
-				}));
-			});
+			setView({ status: 'loading' });
+			return answer;
 		}
 
-		function message(error: OIDFlowError) {
-			return translateOIDFlowError(current.current.t, error, 'vpFlowError');
+		function message(reason: string) {
+			const code = errors.get(reason) ?? reason;
+			return translateOIDFlowError(latest.current.t, new OIDFlowError({ code, message: code }), 'vpFlowError');
 		}
 
-		function fail(reason: OIDFlowError | string, redirectUri?: string) {
+		function fail(reason: ReturnType<typeof message> | string, redirectUri?: string) {
 			const copy = typeof reason === 'string'
-				? { title: current.current.t('openIdCallback.vpFlowError.title'), description: reason }
-				: message(reason);
+				? { title: latest.current.t('openIdCallback.vpFlowError.title'), description: reason }
+				: reason;
 			setView({ status: 'error', state: { ...copy, redirectUri, onClose: () => close(redirectUri) } });
 		}
 
-		async function run() {
-			window.history.replaceState(window.history.state, '', window.location.pathname);
-			if (type === 'dc_api_request') {
-				session = new DCAPISession(new URL(href));
-			} else if (!ALLOWED_TRANSPORTS.length) {
-				return fail(current.current.t('openIdCallback.vpFlowError.transportDisabled'));
-			}
-			const request = session ? await session.initialize(signal) : href;
-			signal.throwIfAborted();
-			let verifierName = '';
-			let withheld: OIDFlowError | undefined;
-			const result = await wallet.present(request, {
-				signal,
-				deliver: session && (response => session.respond(response)),
-				review: async screen => {
-					const { name, client_name, domain, id } = screen.verifier;
-					const label = name ?? client_name;
-					verifierName = (typeof label === 'string' ? label : label?.text) || domain || id;
-					const choice = await ask<ReviewChoice | null>(answer => ({
-						status: 'request', request: screen, strongAuthentication: wallet.strongAuthentication,
-						onAccept: answer, onDecline: () => answer(null),
-					}));
-					signal.throwIfAborted();
-					if (choice) {
-						const sending = current.current.t('presentCredentialsFlow.sharing.sending');
-						setView({ status: 'sharing', messages: [sending] });
-					}
-					return choice;
-				},
-				heldError: async ({ error, recipient }) => {
-					const origin = typeof request === 'string' ? undefined : request.verifiedOrigin;
-					const host = recipient.kind === 'dc_api' ? origin : recipient.host;
-					const local = presentationError(error);
-					if (!host || recipient.kind === 'unverified') {
-						withheld = local;
-						return { act: 'dismiss' };
-					}
-					const act = await ask<Act>(onClose => ({
-						status: 'held-error', ...message(local), error, recipient: host, onClose,
-					}));
-					return { act };
-				},
-			});
-			signal.throwIfAborted();
-			const { delivery } = result;
-			const { t } = current.current;
-			// Close only after the SDK finishes recording usage.
-			if (delivery.channel === 'dc_api') {
-				if (!session) return fail(t('openIdCallback.vpFlowError.dcApiFailed'));
-				return close();
-			}
-			if (delivery.channel === 'invalid_answer') return fail(t('openIdCallback.vpFlowError.invalidAnswer'));
-			const redirectUri = delivery.channel === 'redirect' && !session ? safeRedirect(delivery.uri) : undefined;
-			if (withheld) return fail(withheld);
-			if (result.status === 'cancelled') {
-				if (redirectUri) return fail(presentationError('USER_CANCELLED'), redirectUri);
-				return close();
-			}
-			if (result.status === 'refused') {
-				// After consent, the same 'unmet' rule can also mean authentication failed.
-				const noMatch = result.rule === 'unmet' && !verifierName;
-				return fail(presentationError(noMatch ? 'no_match' : result.reason, result.rule), redirectUri);
-			}
-			if (session || delivery.channel === 'unavailable') return fail(t('openIdCallback.vpFlowError.deliveryUnknown'));
-
-			const warning = result.historyWarning ? t('openIdCallback.vpFlowError.historyFailed') : undefined;
-			setView({ status: 'shared', result: { verifierName, redirectUri, warning }, onClose: () => close(redirectUri) });
-		}
-
-		// Strict Mode disposes of the first mount before this callback can start.
+		// Let Strict Mode dispose its first mount before touching the one-use link.
 		queueMicrotask(async () => {
 			if (signal.aborted) return;
-			const release = current.current.blockUpdates('oid4vp-flow');
+			const { blockUpdates, t } = latest.current;
+			const release = blockUpdates('oid4vp-flow');
 			signal.addEventListener('abort', release, { once: true });
 			try {
-				await run();
+				window.history.replaceState(window.history.state, '', window.location.pathname);
+				if (!session && !ALLOWED_TRANSPORTS.length) return fail(t('openIdCallback.vpFlowError.transportDisabled'));
+				const request = session ? await session.initialize(signal) : href;
+				signal.throwIfAborted();
+				let verifierName = '';
+				let withheld: string | undefined;
+				const result = await wallet.present(request, {
+					signal,
+					deliver: session && (response => session.respond(response)),
+					review: async screen => {
+						const { name, client_name, domain, id } = screen.verifier;
+						const label = name ?? client_name;
+						verifierName = (typeof label === 'string' ? label : label?.text) || domain || id;
+						const choice = await ask<ReviewChoice | null>(answer => ({
+							status: 'request', request: screen, strongAuthentication: wallet.strongAuthentication,
+							onAccept: answer, onDecline: () => answer(null),
+						}));
+						if (choice && !signal.aborted) setView({ status: 'sharing', messages: [t('presentCredentialsFlow.sharing.sending')] });
+						return choice;
+					},
+					heldError: async ({ error, recipient }) => {
+						const origin = typeof request === 'string' ? undefined : request.verifiedOrigin;
+						const host = recipient.kind === 'dc_api' ? origin : recipient.host;
+						if (!host || recipient.kind === 'unverified') {
+							withheld = error;
+							return { act: 'dismiss' };
+						}
+						const act = await ask<Act>(onClose => ({
+							status: 'held-error', ...message(error), error, recipient: host, onClose,
+						}));
+						return { act };
+					},
+				});
+				signal.throwIfAborted();
+				const { delivery } = result;
+				if (delivery.channel === 'dc_api') return session ? close() : fail(t('openIdCallback.vpFlowError.dcApiFailed'));
+				if (delivery.channel === 'invalid_answer') return fail(t('openIdCallback.vpFlowError.invalidAnswer'));
+				if (withheld) return fail(message(withheld));
+				let redirectUri: string | undefined;
+				if (delivery.channel === 'redirect' && !session) {
+					try { redirectUri = sanitizeRedirectUrl(delivery.uri); } catch { /* Ignore invalid return links. */ }
+				}
+				if (result.status === 'cancelled') return redirectUri ? fail(message('USER_CANCELLED'), redirectUri) : close();
+				if (result.status === 'refused') {
+					let reason = result.reason ?? 'INVALID_REQUEST';
+					if (result.rule === 'authenticate.a6') reason = 'UNTRUSTED_VERIFIER';
+					if (result.rule === 'unmet' && !verifierName) reason = 'no_match';
+					return fail(message(reason), redirectUri);
+				}
+				if (session) return fail(t('openIdCallback.vpFlowError.deliveryUnknown'));
+				const warning = result.historyWarning ? t('openIdCallback.vpFlowError.historyFailed') : undefined;
+				setView({ status: 'shared', result: { verifierName, redirectUri, warning }, onClose: () => close(redirectUri) });
 			} catch (error) {
 				if (signal.aborted) return;
-				const { t } = current.current;
 				const code = error?.code;
 				if (code === 'delivery_unknown') return fail(t('openIdCallback.vpFlowError.deliveryUnknown'));
 				if (session && (!code || code === 'delivery_failed')) return fail(t('openIdCallback.vpFlowError.dcApiFailed'));
-				if (error instanceof OIDFlowError) return fail(error);
-				fail(presentationError(typeof code === 'string' ? code : 'FLOW_ERROR'));
+				fail(message(typeof code === 'string' ? code : 'FLOW_ERROR'));
 			} finally {
 				signal.removeEventListener('abort', release);
 				if (!signal.aborted) release();

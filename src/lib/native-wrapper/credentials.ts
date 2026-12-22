@@ -1,5 +1,6 @@
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import type { CredentialRegistryEntry, MdocField, SdJwtClaim } from './types';
+import { getCredentialType } from '../utils/getCredentialType';
 
 const REGISTRY_RESERVED_CLAIMS = new Set([
 	'iss',
@@ -25,14 +26,11 @@ export async function prepareCredentialsForNativeWrapper(
 	const entries: CredentialRegistryEntry[] = [];
 
 	for (const { batchId, parsedCredential } of credentials) {
-		const { metadata, signedClaims } = parsedCredential;
-		const { credential } = metadata;
-		if (!('doctype' in credential || 'vct' in credential)) continue;
-
-		const type = 'doctype' in credential ? credential.doctype : credential.vct;
+		const type = getCredentialType(parsedCredential);
 		if (!type) continue;
+		const { metadata: { credential, issuer }, signedClaims } = parsedCredential;
 		const id = String(batchId);
-		const issuerName = getReadableIssuerName(metadata.issuer?.name);
+		const issuerName = getReadableIssuerName(issuer?.name);
 		const display = {
 			title: (await credential.name?.(preferredLangs)) || type,
 			subtitle: issuerName ? `Issued by ${issuerName}` : null,
@@ -47,17 +45,10 @@ export async function prepareCredentialsForNativeWrapper(
 
 		if ('doctype' in credential) {
 			const fields = mdocFields(signedClaims, labels);
-			if (fields.length) {
-				entries.push({ format: 'mdoc', id, docType: type, fields, display });
-			}
+			if (fields.length) entries.push({ format: 'mdoc', id, docType: type, fields, display });
 		} else {
-			entries.push({
-				format: 'sd-jwt',
-				id,
-				verifiableCredentialType: type,
-				claims: sdJwtClaims(signedClaims, labels),
-				display,
-			});
+			const claims = sdJwtClaims(signedClaims, labels);
+			entries.push({ format: 'sd-jwt', id, verifiableCredentialType: type, claims, display });
 		}
 	}
 

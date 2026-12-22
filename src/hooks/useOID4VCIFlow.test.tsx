@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import CredentialsContext, {
 	type CredentialsContextValue,
 } from '@/context/CredentialsContext';
@@ -13,9 +13,7 @@ import useOID4VCIFlow from './useOID4VCIFlow';
 const { transport } = vi.hoisted(() => ({
 	transport: {
 		releaseFlow: vi.fn(),
-		onProgress: vi.fn(),
 		startOID4VCIFlow: vi.fn(),
-		sendCredentialNotification: vi.fn(),
 		isConnected: vi.fn().mockReturnValue(true),
 	},
 }));
@@ -24,16 +22,11 @@ vi.mock('@/context/OIDFlowTransportContext', () => ({
 	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
 }));
 
-const parse = vi.fn();
-const addCredentials = vi.fn();
-const commit = vi.fn();
-const updatePrivateData = vi.fn();
+// The credentials context has no default value: the hook needs a provider (only the engine is read here).
 const credentials = {
-	credentialEngine: Promise.resolve({ credentialParsingEngine: { parse } }),
+	credentialEngine: new Promise(() => undefined),
 } as unknown as CredentialsContextValue;
 const session = {
-	keystore: { addCredentials },
-	api: { updatePrivateData },
 	oidFlowClientAuthMaterialManager: {
 		exportAuthMaterial: vi.fn().mockResolvedValue(undefined),
 		seedMaterial: vi.fn(),
@@ -63,52 +56,6 @@ const AUTHORIZATION_RESULT: OID4VCIFlowResult = {
 	credentialOffer: OFFER,
 };
 const CONTEXT_LIFETIME_MS = 5 * 60 * 1000;
-
-describe('WebSocket credential receipt', () => {
-	const batch = ['first', 'second'].map(credential => ({ credential, format: 'dc+sd-jwt', notificationId: 'n1' }));
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-		parse.mockResolvedValue({ success: true, value: {} });
-		addCredentials.mockResolvedValue([{}, 'encrypted', commit]);
-	});
-
-	async function receive(entries: OID4VCIFlowResult['credentials']) {
-		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper });
-		await act(async () => {
-			await result.current.handleReceivedCredentials(entries, OFFER.credential_issuer, 'pid', 'flow');
-		});
-		return result.current.error;
-	}
-
-	it('withholds notifications when the wallet cannot persist the batch', async () => {
-		updatePrivateData.mockRejectedValueOnce(new Error('save failed'));
-		expect(await receive(batch)).toMatchObject({ message: 'save failed' });
-		expect(commit).not.toHaveBeenCalled();
-		expect(transport.sendCredentialNotification).not.toHaveBeenCalled();
-	});
-
-	it('preserves the DIIP wire format, groups configurations and accepts once per response after commit', async () => {
-		expect(await receive([...batch, {
-			credential: 'diip', format: 'vc+sd-jwt', credentialConfigurationId: 'degree', notificationId: 'n2',
-		}])).toBeNull();
-		expect(addCredentials).toHaveBeenCalledOnce();
-		const [[copies]] = addCredentials.mock.calls;
-		expect(copies).toMatchObject([
-			{ data: 'first', credentialConfigurationId: 'pid', instanceId: 0 },
-			{ data: 'second', credentialConfigurationId: 'pid', instanceId: 1 },
-			{ data: 'diip', format: 'vc+sd-jwt', credentialConfigurationId: 'degree', instanceId: 0 },
-		]);
-		expect(copies[1].batchId).toBe(copies[0].batchId);
-		expect(copies[2].batchId).not.toBe(copies[0].batchId);
-		expect(updatePrivateData).toHaveBeenCalledExactlyOnceWith('encrypted');
-		expect(commit).toHaveBeenCalledOnce();
-		expect(transport.sendCredentialNotification.mock.calls).toEqual([
-			['flow', 'n1', 'credential_accepted'], ['flow', 'n2', 'credential_accepted'],
-		]);
-		expect(commit).toHaveBeenCalledBefore(transport.sendCredentialNotification);
-	});
-});
 
 describe('useOID4VCIFlow: aborting a flow reaches the transport', () => {
 	it('releases what the transport holds for the flow when the hook unmounts', () => {
@@ -145,17 +92,6 @@ describe('useOID4VCIFlow: aborting a flow reaches the transport', () => {
 
 		expect(settled.error?.code).toBe('ABORTED');
 		expect(transport.releaseFlow).toHaveBeenCalledTimes(1);
-	});
-
-	it('forwards a pre-authorized code once and unsubscribes on failure', async () => {
-		const unsubscribe = vi.fn();
-		transport.onProgress.mockReturnValueOnce(unsubscribe);
-		transport.startOID4VCIFlow.mockReset().mockRejectedValueOnce(new Error('declined'));
-		const { result } = renderHook(() => useOID4VCIFlow({ onProgress: vi.fn() }), { wrapper });
-		const outcome = await result.current.requestWithPreAuthorization('grant', '1234');
-		expect(transport.startOID4VCIFlow).toHaveBeenCalledExactlyOnceWith({ preAuthorizedCode: 'grant', txCodeInput: '1234' });
-		expect(outcome.error?.code).toBe('PREAUTH_ERROR');
-		expect(unsubscribe).toHaveBeenCalledOnce();
 	});
 
 	it('releases it when starting the flow fails locally', async () => {

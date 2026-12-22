@@ -3,10 +3,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, waitFor } from '@testing-library/react';
 import OpenIDFlowCallback from './OpenIDFlowCallback';
-import useOID4VPFlow from '@/hooks/useOID4VPFlow';
 
 const { log, flow, transport } = vi.hoisted(() => ({
-	transport: { transportReady: true },
+	transport: { transportReady: true, wallet: { present: vi.fn() } },
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	flow: {
 		handleCredentialOffer: vi.fn(),
@@ -23,7 +22,7 @@ vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn(
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useErrorDialog', () => ({ default: () => ({ displayError: vi.fn() }) }));
 vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: () => flow }));
-vi.mock('@/hooks/useOID4VPFlow', () => ({ default: vi.fn() }));
+vi.mock('@/hooks/useWalletCore', () => ({ useWalletCore: () => transport.wallet }));
 vi.mock('@/context/TxCodeInputContext', () => ({
 	useTxCodeInput: () => ({ requestTxCode: vi.fn(), state: { isOpen: false }, handleSubmit: vi.fn(), handleCancel: vi.fn() }),
 }));
@@ -38,17 +37,23 @@ vi.mock('@/components/flows/PresentCredentialsFlow', () => ({
 const SEED = 'ef'.repeat(16);
 const CREDENTIAL = 'eyJhbGciOiJFUzI1NiJ9.issued.credential~disclosure~';
 
-it('renders the presentation view without waiting for the issuance transport', () => {
+it('opens a link once without the issuance socket and cancels it on account change', async () => {
 	window.history.pushState({}, '', '/cb?client_id=client&request_uri=https%3A%2F%2Fexample.org%2Frequest');
+	const link = window.location.href;
+	const { present } = transport.wallet;
+	present.mockImplementation((_, host) => host.review({ verifier: { id: 'example.org' } }));
 	transport.transportReady = false;
-	vi.mocked(useOID4VPFlow).mockReturnValueOnce({ status: 'sharing' });
-	const page = render(<OpenIDFlowCallback />);
-	transport.transportReady = true;
+	const page = render(<OpenIDFlowCallback />, { reactStrictMode: true });
+	await page.findByText('request');
+	expect(present).toHaveBeenCalledExactlyOnceWith(link, expect.anything());
+	expect(window.location.search).toBe('');
 
-	expect(useOID4VPFlow).toHaveBeenCalledWith(
-		expect.objectContaining({ type: 'presentation_request' }), expect.any(Function),
-	);
-	expect(page.getByText('sharing')).toBeTruthy();
+	transport.transportReady = true;
+	transport.wallet = { present: vi.fn() };
+	page.rerender(<OpenIDFlowCallback />);
+	expect(present.mock.calls[0][1].signal.aborted).toBe(true);
+	expect(transport.wallet.present).not.toHaveBeenCalled();
+	expect(page.queryByText('request')).toBeNull();
 });
 
 describe('OpenIDFlowCallback: logging a completed offer', () => {

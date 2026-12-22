@@ -50,18 +50,10 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	}, [authTokens, httpClient]);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState) return;
-
-		const S = getCalculatedWalletState();
-		if (!S) {
-			setPendingTransactions(null);
-			return;
-		}
-
-		const sessionsWithTx = S.credentialIssuanceSessions.filter(
+		const sessionsWithTx = getCalculatedWalletState?.()?.credentialIssuanceSessions.filter(
 			(session) => session.credentialEndpoint?.transactionId
 		);
-		setPendingTransactions(sessionsWithTx);
+		setPendingTransactions(sessionsWithTx ?? null);
 	}, [getCalculatedWalletState]);
 
 	const initializeEngine = useCallback(async (useCache: boolean) => {
@@ -214,21 +206,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 					setLatestCredentials(new Set());
 				}, 2000);
 			}
-			setVcEntityList((prev) => {
-				if (
-					!prev ||
-					prev.length !== storedCredentials.length ||
-					prev.some((vc, i) => {
-						const next = storedCredentials[i];
-						return vc.batchId !== next.batchId || vc.credentialId !== next.credentialId ||
-							vc.kid !== next.kid || vc.data !== next.data || vc.sigCount !== next.sigCount ||
-							vc.isExpired !== next.isExpired;
-					})
-				) {
-					return storedCredentials;
-				}
-				return prev;
-			});
+			setVcEntityList(storedCredentials);
 			credentialNumber.current = storedCredentials.length;
 
 		} catch (error) {

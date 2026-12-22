@@ -1,3 +1,4 @@
+import type { PresentationSigningRequest } from '@sirosfoundation/siros-wallet-core/session.js';
 import {
 	WscdPlugin,
 	WscdManagerHosts,
@@ -20,6 +21,8 @@ import { JWK } from 'jose';
  * in case of the native wrapper implementation.
  */
 export interface IWscdManagerClient extends IWscdOperations {
+	signPresentation(request: PresentationSigningRequest): Promise<Uint8Array>;
+
 	/**
 	 * Disposes of the WSCD Manager Client, releasing any held
 	 * resources and performing necessary cleanup.

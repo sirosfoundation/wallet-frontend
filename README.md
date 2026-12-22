@@ -97,9 +97,7 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
   - `OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE`: Configure the maximum accepted batch size during an OpenID4VCI flow.
   - `OPENID4VCI_TRANSACTION_ID_POLLING_INTERVAL_IN_SECONDS`: Polling interval in seconds for transaction ID.
   - `OPENID4VCI_TRANSACTION_ID_LIFETIME_IN_SECONDS`: Lifetime in seconds of transaction ID.
-  - [`WALLET_ENGINE_MODE`](docs/presentation-network.md) selects the QR and link engine. The default `remote` requires WMP under `WALLET_ENGINE_URL`. Choose `local` for browser orchestration or `local-first` to run locally when direct HTTP is enabled. DC API always runs locally.
-  - `ALLOWED_TRANSPORTS` defaults to `websocket`. Keep it enabled for issuance and the authenticated HTTP proxy. Adding `direct` permits browser requests to verifiers and issuers, which exposes the user's IP and wallet origin.
-  - `TRANSPORT_PREFERENCE` does not select the presentation engine. This frontend uses WebSocket for issuance.
+  - [`WALLET_ENGINE_MODE`](docs/presentation-network.md) selects `remote` (default, requires WMP), `local` or `local-first` for QR codes and links. Keep `websocket` in `ALLOWED_TRANSPORTS` for issuance.
   - `OHTTP_KEY_CONFIG`: URL of OHTTP key config endpoint.
   - `OHTTP_RELAY`: URL of OHTTP relay endpoint.
   - `VCT_REGISTRY_URL`: URL of the Type Metadata registry for SD-JWT VC credentials.
@@ -122,17 +120,9 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
     pnpm wallet-core
     ```
 
-    `pnpm wallet-core` stages the revision in [`.siros-wallet-core-rev`](.siros-wallet-core-rev)
-    under the ignored `vendor/siros-wallet-core` directory. It uses a sibling
-    `../siros-wallet-core` checkout or fetches the commit over SSH. CI and
-    production builds use this revision. Stage the package before a Docker build.
-
-    For local SDK changes, use `pnpm wallet-core:dev ../siros-wallet-core`.
-    Add `--watch` to rebuild after edits or `--test` to run the
-    [integration tests](tests/integration/wallet-core) with shared SDK fixtures.
-    Subsequent `pnpm test` runs reuse these fixtures until the next engine build.
-    Run `pnpm wallet-core` again to return to the pinned release. Restart Vite
-    when switching builds.
+    Run `pnpm wallet-core` before Docker and production builds. It stages the [pinned commit](.siros-wallet-core-rev) from a sibling checkout or GitHub over SSH.
+    For local changes, use `pnpm wallet-core:dev ../siros-wallet-core` with optional `--watch`, `--test` or `--proofs`. Restart Vite after switching builds.
+    For the optional prover, follow `docs/browser/how-to/build-from-source.md` in the matching core checkout and run `pnpm wallet-prover` after the pinned build.
 
 - Start the development server:
 
@@ -140,33 +130,7 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
     pnpm start
     ```
 
-## Presentation integration
-
-[WalletCoreContextProvider](src/context/WalletCoreContextProvider.tsx) creates
-one [wallet](src/lib/wallet-core/WalletCore.ts) per unlocked account. Use
-`useWalletCore()` to present a link or a verified DC API request and to refresh
-credential status. The SDK handles matching, status checks, approval and signing.
-The frontend supplies the account, network policy and interaction callbacks.
-
-[AppProvider](src/AppProvider.tsx) accepts optional matching policy, authentication
-and proof providers. The default passkey prompt confirms presence only. Supply
-`authenticate` for stronger requirements and report the factors actually verified.
-See [presentation networking](docs/presentation-network.md) for deployment routes,
-privacy settings and failure handling.
-
-## Optional experimental age and pseudonym proofs
-
-Install the prover toolchain as described in `docs/browser/how-to/build-from-source.md`
-in the matching wallet-core checkout. For a pinned build, run `pnpm wallet-prover`
-after `pnpm wallet-core` and before `pnpm build`. For local changes, use
-`pnpm wallet-core:dev ../siros-wallet-core --proofs`. Restart Vite to discover
-the staged proof systems. The worker starts after review and authentication.
-Ordinary disclosure works without the package.
-
-Experimental proofs require an existing credential with compatible auxiliary
-data. WebSocket issuance rejects responses containing auxiliary data. The wallet
-checks the selected copy and its account before proving. Cancellation or an
-account change closes the worker.
+[AppProvider](src/AppProvider.tsx) accepts a strong authentication provider for payments. The default passkey prompt confirms presence only. Experimental proofs require existing credentials with auxiliary data, which WebSocket issuance cannot import.
 
 ## Pre-commit Hook
 
