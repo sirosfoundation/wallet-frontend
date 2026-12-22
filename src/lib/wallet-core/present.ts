@@ -4,7 +4,8 @@ import type {
 } from '@sirosfoundation/siros-wallet-core';
 import type { IWscdManagerClient } from '@/lib/wscd-manager';
 import type { ProofSupport, WalletInventory } from './inventory';
-import { Declined, loadWalletCore, withWallet, type WalletNetwork } from './load';
+import { Declined, loadWalletCore, withWallet } from './load';
+import type { PresentationNetwork } from './network';
 import { requireWebOrigin } from './origin';
 
 /** One prover per presentation. Seed reads return a fresh, disposable buffer. */
@@ -14,7 +15,7 @@ export type ProofProvider = ProofSupport & Required<Pick<WalletHost, 'seed' | 'p
 /** Return undefined when this account has no protected seed reader. */
 type OptionalProofs = ProofProvider | undefined;
 export type OpenProofs = (scope: { account: string; signal: AbortSignal }) => OptionalProofs | Promise<OptionalProofs>;
-export type PresentationServices = WalletNetwork & {
+export type PresentationServices = PresentationNetwork & {
 	signal: AbortSignal;
 	keys: Pick<IWscdManagerClient, 'signApproved'>;
 	review(screen: ReviewScreen): Promise<ReviewChoice | null>;
@@ -75,7 +76,7 @@ export async function present(inventory: WalletInventory, request: PresentationR
 }
 
 async function run(inventory: WalletInventory, request: PresentationRequest, services: PresentationServices, proofs?: ProofProvider) {
-	const { signal } = services;
+	let { signal } = services;
 	function check() {
 		signal.throwIfAborted();
 		inventory.check();
@@ -183,18 +184,26 @@ async function run(inventory: WalletInventory, request: PresentationRequest, ser
 	}
 
 	check();
-	return withWallet(WasmEngine, inventory.account, services, host, async wallet => {
-		const outcome = await wallet.present(request);
-		check();
-		if (outcome.status === 'presented') {
-			const permit = authorized();
-			const used = new Set(outcome.credential_ids);
-			if (used.size !== permit.ids.size || [...used].some(id => !permit.ids.has(id))) {
-				throw new Error('Presented copies differ from approval');
-			}
-			await services.save(permit.audience, permit.selected, check);
+	const channel = typeof request === 'string' ? await services.createRemote?.() : undefined;
+	if (channel) signal = AbortSignal.any([signal, channel.failed]);
+	try {
+		return await withWallet(WasmEngine, inventory.account, { ...services, signal }, host, async wallet => {
+			const outcome = channel && typeof request === 'string'
+				? await wallet.presentRemote(request, channel)
+				: await wallet.present(request);
 			check();
-		}
-		return outcome;
-	});
+			if (outcome.status === 'presented') {
+				const permit = authorized();
+				const used = new Set(outcome.credential_ids);
+				if (used.size !== permit.ids.size || [...used].some(id => !permit.ids.has(id))) {
+					throw new Error('Presented copies differ from approval');
+				}
+				await services.save(permit.audience, permit.selected, check);
+				check();
+			}
+			return outcome;
+		});
+	} finally {
+		await channel?.cancel();
+	}
 }

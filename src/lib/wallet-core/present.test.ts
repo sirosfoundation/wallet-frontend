@@ -4,13 +4,13 @@ import type { ReviewScreen, WalletHost } from '@sirosfoundation/siros-wallet-cor
 import type { WalletInventory } from './inventory';
 import { present, type PresentationServices } from './present';
 
-const engine = vi.hoisted(() => ({ run: vi.fn(), cancel: vi.fn(async () => true) }));
+const engine = vi.hoisted(() => ({ run: vi.fn(), remote: vi.fn(), cancel: vi.fn(async () => true) }));
 vi.mock('@sirosfoundation/siros-wallet-core', () => ({
 	default: vi.fn(),
 	WasmEngine: class {
 		constructor(private options: { host: WalletHost }) {}
 		wallet() {
-			return { present: () => engine.run(this.options.host), cancel: engine.cancel, free() {} };
+			return { present: () => engine.run(this.options.host), presentRemote: engine.remote, cancel: engine.cancel, free() {} };
 		}
 		free() {}
 	},
@@ -37,7 +37,7 @@ function fixture() {
 		review: () => ({ plan: 0, slots: [[0]] }), authenticate: vi.fn(),
 	} as unknown as PresentationServices;
 	const start = () => present(inventory, 'openid4vp://', services);
-	return { start, controller, check, provider, seed, job, openProofs, save, operation };
+	return { services, inventory, start, controller, check, provider, seed, job, openProofs, save, operation };
 }
 
 async function approve(host: WalletHost) {
@@ -103,4 +103,21 @@ it('terminates an in-flight worker immediately on cancellation and drops a late 
 	expect(job[0]).toBe(0);
 	expect(provider.close).toHaveBeenCalledOnce();
 	expect(save).not.toHaveBeenCalled();
+});
+
+it('never replays a dispatched link locally and never sends DC API through WMP', async () => {
+	const { start, services, inventory, save } = fixture();
+	const channel = { failed: new AbortController().signal, cancel: vi.fn() };
+	services.createRemote = vi.fn().mockResolvedValue(channel);
+	engine.remote.mockRejectedValueOnce(new Error('session lost'));
+	engine.run.mockClear();
+	await expect(start()).rejects.toThrow('session lost');
+	expect(engine.remote).toHaveBeenCalledWith('openid4vp://', channel);
+	expect(channel.cancel).toHaveBeenCalledOnce();
+	expect(engine.run).not.toHaveBeenCalled();
+	expect(save).not.toHaveBeenCalled();
+	engine.run.mockResolvedValueOnce({ status: 'cancelled' });
+	await present(inventory, { verifiedOrigin: 'https://verifier.example', protocol: 'openid4vp', data: '{}' }, services);
+	expect(services.createRemote).toHaveBeenCalledOnce();
+	expect(engine.run).toHaveBeenCalledOnce();
 });

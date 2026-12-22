@@ -24,10 +24,10 @@ const retrieve: EngineHttpRequest = {
 	...request, purpose: 'RequestObject', url: 'https://verifier.example/request', method: 'GET', body: [],
 };
 
-async function setup(allowed = 'direct', oblivious = false) {
+async function setup(allowed = 'direct', oblivious = false, preference = template.TRANSPORT_PREFERENCE) {
 	vi.resetModules();
 	const meta = JSON.stringify({
-		allowed_transports: allowed, transport_preference: template.TRANSPORT_PREFERENCE,
+		allowed_transports: allowed, transport_preference: preference,
 		wallet_backend_url: 'https://wallet.example/api/', ohttp_relay: relay,
 	});
 	vi.stubGlobal('window', {});
@@ -284,4 +284,76 @@ it('bounds replies and stops before dispatch on relay unavailability or cancella
 	stop.abort();
 	await expect(fetch(request)).rejects.toMatchObject({ name: 'AbortError' });
 	expect(send).toHaveBeenCalledOnce();
+});
+
+it('keeps direct-first and oblivious presentations local', async () => {
+	for (const [oblivious, preference] of [[false, 'direct,websocket'], [true, 'websocket']] as const) {
+		const { createRemote, send } = await setup('websocket,direct', oblivious, preference);
+		expect(await createRemote()).toBeUndefined();
+		expect(send).not.toHaveBeenCalled();
+	}
+});
+
+const wmp = { version: '0.1', session_id: 'session' };
+const extension = 'org.siros.wallet.presentation';
+
+it('allows a missing engine only before link dispatch and only where direct is permitted', async () => {
+	const { send, createRemote, session } = await corsFirst();
+	send.mockResolvedValueOnce(new Response(null, { status: 404 }))
+		.mockImplementationOnce(async (_, init) => {
+			const { id, params } = JSON.parse(String(init.body));
+			const capabilities = params.capabilities_offered;
+			expect(capabilities[extension]).toEqual({ versions: [1] });
+			expect(capabilities.transaction_data.versions).toContain(1);
+			delete capabilities[extension];
+			return Response.json({ jsonrpc: '2.0', id, result: { wmp, capabilities } });
+		})
+		.mockResolvedValueOnce(new Response(null, { status: 204 }))
+		.mockResolvedValueOnce(new Response(null, { status: 401 }));
+	expect(await createRemote()).toBeUndefined();
+	expect(await createRemote()).toBeUndefined();
+	await expect(createRemote()).rejects.toThrow();
+	expect(session.authTokens.registerBackendTokenRejection).toHaveBeenCalledOnce();
+	expect(send.mock.calls.map(([, init]) => JSON.parse(String(init.body)).method)).toEqual([
+		'wmp.session.create', 'wmp.session.create', 'wmp.session.close', 'wmp.session.create',
+	]);
+	const remote = await setup('websocket');
+	remote.send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+	await expect(remote.createRemote()).rejects.toThrow();
+});
+
+it.each(['valid', 'no permit', 'other session', 'other flow'])('binds WMP prompts to the session and parent (%s)', async mode => {
+	const { createRemote, send } = await corsFirst();
+	let stream: ReadableStreamDefaultController<Uint8Array>;
+	const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } });
+	const sent: string[] = [];
+	send.mockImplementation(async (url, init) => {
+		if (init.method === 'GET') return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+		const { jsonrpc, method, params, id } = JSON.parse(String(init.body));
+		sent.push(method);
+		expect(String(url)).toBe('https://wallet.example/api/wmp');
+		if (method === 'wmp.session.create') {
+			return Response.json({ jsonrpc, id, result: { wmp, capabilities: params.capabilities_offered } });
+		}
+		if (method !== 'wmp.flow.start') return new Response(null, { status: 204 });
+		const { flow_id, flow_type } = params;
+		const payload = mode === 'no permit' ? { trusted: true } : { verifier_trust: 'permit' };
+		const trust = { jsonrpc, method: 'wmp.flow.progress', params: { wmp, flow_id, step: 'trust_evaluated', payload } };
+		const match = { jsonrpc, method, params: {
+			wmp: mode === 'other session' ? { ...wmp, session_id: 'other' } : wmp,
+			flow_id: 'child', flow_type: 'match',
+			params: { parent_flow_id: mode === 'other flow' ? 'other' : flow_id, verifier_trust: 'permit' },
+		} };
+		const events = [trust, match].map((event, i) => 'id: ' + (i + 1) + '\ndata: ' + JSON.stringify(event) + '\n\n').join('');
+		stream.enqueue(new TextEncoder().encode(events));
+		return Response.json({ jsonrpc, id, result: { wmp, flow_id, flow_type } });
+	});
+	const channel = await createRemote();
+	channel.failed.addEventListener('abort', () => void channel.cancel());
+	const pending = channel.start('openid4vp://?request_uri=single-use');
+	if (mode === 'valid') await expect(pending).resolves.toMatchObject({ sessionId: wmp.session_id });
+	else await expect(pending).rejects.toThrow();
+	await channel.cancel();
+	stream.close();
+	expect(sent).toEqual(['wmp.session.create', 'wmp.flow.start', 'wmp.flow.cancel', 'wmp.session.close']);
 });

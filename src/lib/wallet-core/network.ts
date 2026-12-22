@@ -4,9 +4,17 @@ import type { WalletNetwork } from './load';
 import { corsMemory } from './cors';
 import { proxyRequest, proxyResponse, proxySupportsBody } from './proxy';
 import type { SessionContextValue } from '@/context/SessionContext';
-import { ALLOWED_TRANSPORTS, BACKEND_URL, DIRECT_TRANSPORT_ALLOWED, MODE, OHTTP_RELAY, WEBSOCKET_TRANSPORT_ALLOWED } from '@/config';
+import {
+	ALLOWED_TRANSPORTS, BACKEND_URL, DIRECT_TRANSPORT_ALLOWED, ENGINE_URL, MODE, OHTTP_RELAY,
+	TRANSPORT_PREFERENCE, WEBSOCKET_TRANSPORT_ALLOWED,
+} from '@/config';
 import { DEFAULT_TENANT_ID, getTenantFromUrlPath } from '@/lib/tenant';
 import { loadWalletCore } from './load';
+import { createWmpPresentation, type RemotePresentation } from './wmp';
+
+export type PresentationNetwork = WalletNetwork & {
+	createRemote?(): Promise<RemotePresentation | undefined>;
+};
 
 type Session = {
 	authTokens: Pick<SessionContextValue['authTokens'], 'ensureBackendToken' | 'registerBackendTokenRejection'>;
@@ -44,7 +52,7 @@ async function boundedReply(response: Response, maxBytes: number) {
 }
 
 /** One operation, bound to the unlocked account and its cancellation signal. */
-export function walletNetwork(session: Session, signal: AbortSignal): WalletNetwork {
+export function walletNetwork(session: Session, signal: AbortSignal): PresentationNetwork {
 	const { authTokens, obliviousKeyConfig, keystore } = session;
 	const tenant = getTenantFromUrlPath() ?? DEFAULT_TENANT_ID;
 	const owner = keystore.getUserHandleB64u();
@@ -167,6 +175,16 @@ export function walletNetwork(session: Session, signal: AbortSignal): WalletNetw
 	}
 
 	return {
+		async createRemote() {
+			// The existing websocket preference selects remote orchestration for QR and links.
+			const preferred = TRANSPORT_PREFERENCE.find(name => ALLOWED_TRANSPORTS.includes(name));
+			if (!WEBSOCKET_TRANSPORT_ALLOWED || preferred === 'direct' || requiresOblivious()) return;
+			const channel = ENGINE_URL && await createWmpPresentation(ENGINE_URL, authTokens, signal, () => {
+				if (requiresOblivious()) throw new Error('Wallet network changed');
+			}, tenant);
+			if (!channel && !DIRECT_TRANSPORT_ALLOWED) throw new Error('Wallet engine unavailable');
+			return channel || undefined;
+		},
 		async fetch(request) {
 			if (!ALLOWED_TRANSPORTS.length) throw new Error('Wallet network disabled');
 			const url = endpoint(request.url, request.allow_plaintext);
