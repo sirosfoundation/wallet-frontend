@@ -11,7 +11,6 @@ import type {
 	PasskeyPrf,
 	PendingActivation,
 	RegistrationData,
-	ServerPrivateData,
 	Presentation,
 	PrivateDataAction,
 	PrivateDataOptions,
@@ -285,14 +284,18 @@ export class PrivateData {
 	}
 
 	/**
-	 * `serverCopy` is `null` when the user logs in offline.
+	 * Offline, the login opens from the local copy only.
 	 */
 	public async open(
 		userId: string,
 		passkey: PasskeyPrf,
-		serverCopy: ServerPrivateData | null,
+		{ isOnline }: { isOnline: boolean },
 	): Promise<void> {
 		await this.#enqueue(async () => {
+			const serverCopy = isOnline
+				? await this.#apiClient.getPrivateData()
+				: null;
+
 			await this.#manager.unlock(
 				userId,
 				passkey.credentialId,

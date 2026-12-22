@@ -16,7 +16,7 @@ import { clearOIDCState } from '../lib/oidc';
 import { AuthTokens } from '@/lib/auth';
 import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
-import { type PasskeyPrf, type PrivateData, type ServerPrivateData } from '@/lib/private-data';
+import { type PasskeyPrf, type PrivateData } from '@/lib/private-data';
 import { getKnownUser, writeKnownUser } from '@/lib/known-users';
 
 const walletBackendUrl = config.BACKEND_URL;
@@ -398,10 +398,9 @@ export function useApi({
 			}) as PublicKeyCredential;
 			const response = credential.response as AuthenticatorAssertionResponse;
 
-			// Finish the ceremony and fetch the server copy. Offline there is no
-			// server copy, and the account details come from the known user.
+			// Finish the ceremony. Offline, the account details come from the
+			// known user.
 			let userRecord: any;
-			let serverCopy: ServerPrivateData | null = null;
 
 			if (isOnline) {
 				const finishResult = await authServer.loginFinish(
@@ -412,11 +411,6 @@ export function useApi({
 				);
 				loginStarted = true;
 				await authTokens.forceRefreshBackendToken();
-				const privateDataResp = await authedRequest.get('/user/session/private-data');
-				serverCopy = {
-					data: privateDataResp.data.privateData,
-					etag: privateDataResp.headers['x-private-data-etag'] ?? null,
-				};
 				userRecord = {
 					uuid: finishResult.uuid,
 					displayName: finishResult.displayName,
@@ -465,7 +459,7 @@ export function useApi({
 			// Offline, opening is the first step that leaves a session behind.
 			loginStarted = true;
 
-			await privateData.open(userRecord.uuid, passkey, serverCopy);
+			await privateData.open(userRecord.uuid, passkey, { isOnline });
 
 			// Store the tenant from response, falling back to 'default' if not provided
 			// This ensures we always have a valid tenant context
@@ -506,7 +500,7 @@ export function useApi({
 			}
 			return err('passkeyLoginFailedServerError');
 		}
-	}, [authServer, authTokens, authedRequest, setSession, isOnline, privateData, abandonLogin]);
+	}, [authServer, authTokens, setSession, isOnline, privateData, abandonLogin]);
 
 	const signupWebauthn = useCallback(async (
 		name: string,
