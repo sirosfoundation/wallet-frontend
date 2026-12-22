@@ -84,6 +84,14 @@ describe('getLeastUsedCredentialInstance', () => {
 			getLeastUsedCredentialInstance(BATCH, cList, walletState),
 		).toBeNull();
 	});
+
+	it('keeps presenting a used single credential even when the issuer forbids reuse', () => {
+		const { cList, walletState } = batch([{ sigCount: 1 }], { isReuseForbidden: true });
+
+		expect(
+			getLeastUsedCredentialInstance(BATCH, cList, walletState)?.instanceId,
+		).toBe(0);
+	});
 });
 
 describe('isUsedUp', () => {
@@ -107,6 +115,12 @@ describe('isUsedUp', () => {
 
 	it('is never used up when reuse is allowed', () => {
 		const { cList } = batch([{ sigCount: 1 }], { isReuseForbidden: false });
+
+		expect(isUsedUp(cList[0])).toBe(false);
+	});
+
+	it('is never used up for a single credential', () => {
+		const { cList } = batch([{ sigCount: 1 }], { isReuseForbidden: true });
 
 		expect(isUsedUp(cList[0])).toBe(false);
 	});

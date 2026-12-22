@@ -37,7 +37,7 @@ describe('getCredentialStatuses', () => {
 	it('reports a used-up batch when the issuer forbids reuse and nothing is usable', () => {
 		const vcEntity = entity({
 			isReuseForbidden: true,
-			instances: [{ instanceId: 0, sigCount: 1, status: TokenStatus.VALID }],
+			instances: usedInstances(),
 		} as Partial<ExtendedVcEntity>);
 
 		expect(getCredentialStatuses(vcEntity)).toEqual([CREDENTIAL_STATUSES.usedUp]);
@@ -53,7 +53,7 @@ describe('getCredentialStatuses', () => {
 		const vcEntity = entity({
 			isReuseForbidden: true,
 			isBatchExhausted: true,
-			instances: [{ instanceId: 0, sigCount: 1, status: TokenStatus.VALID }],
+			instances: usedInstances(),
 		} as Partial<ExtendedVcEntity>);
 
 		expect(getCredentialStatuses(vcEntity)).toEqual([CREDENTIAL_STATUSES.usedUp]);
@@ -97,7 +97,7 @@ describe('getCredentialStatuses', () => {
 	it('suppresses notices for a used-up batch', () => {
 		const vcEntity = entity({
 			isReuseForbidden: true,
-			instances: [{ instanceId: 0, sigCount: 1, status: TokenStatus.VALID }],
+			instances: usedInstances(),
 		} as Partial<ExtendedVcEntity>);
 
 		expect(getCredentialStatuses(vcEntity, ReissueNotice.OFFLINE)).toEqual([
@@ -123,4 +123,11 @@ function entity(over: Partial<ExtendedVcEntity> = {}): ExtendedVcEntity {
 		instances: [{ instanceId: 0, sigCount: 0, status: TokenStatus.VALID }],
 		...over,
 	} as ExtendedVcEntity;
+}
+
+function usedInstances(): ExtendedVcEntity['instances'] {
+	return [
+		{ credentialId: 1, instanceId: 0, sigCount: 1, status: TokenStatus.VALID },
+		{ credentialId: 2, instanceId: 1, sigCount: 1, status: TokenStatus.VALID },
+	];
 }

@@ -12,11 +12,18 @@ export function isUsableInstance(instance: Pick<Instance, 'sigCount' | 'status'>
 
 /**
  * Whether the batch can't be presented any more: the issuer forbids reuse and no instance is usable.
+ *
+ * A single credential (one instance) is not treated as a batch, the same as for
+ * exhaustion and renewal: it stays presentable and is renewed before it expires.
+ * We assume that a issuer in this configuration is not indended to batch-issue
+ * credentials.
  */
 export function isUsedUp(
 	vcEntity: Pick<ExtendedVcEntity, 'isReuseForbidden' | 'instances'>,
 ): boolean {
-	return vcEntity.isReuseForbidden && !vcEntity.instances.some(isUsableInstance);
+	return vcEntity.isReuseForbidden
+		&& vcEntity.instances.length > 1
+		&& !vcEntity.instances.some(isUsableInstance);
 }
 
 export function getLeastUsedCredentialInstance(
@@ -26,8 +33,10 @@ export function getLeastUsedCredentialInstance(
 ): WalletStateCredential | null {
 	const credByBatchId = cList.find((c) => c.batchId === batchId);
 	if (!credByBatchId) return null;
+	// Single credentials ignore the reuse policy, see isUsedUp.
+	const onlyUnused = credByBatchId.isReuseForbidden && credByBatchId.instances.length > 1;
 	const instances = credByBatchId.instances.filter((i) =>
-		credByBatchId.isReuseForbidden ? isUsableInstance(i) : !TokenStatus.isBlocked(i.status),
+		onlyUnused ? isUsableInstance(i) : !TokenStatus.isBlocked(i.status),
 	);
 	instances.sort(compareBy((c) => c.sigCount));
 	const leastUsedInstance = instances[0];

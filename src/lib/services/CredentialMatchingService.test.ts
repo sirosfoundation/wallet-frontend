@@ -273,7 +273,10 @@ describe('matchCredentials: status', () => {
 
 	const usedUp: Partial<ExtendedVcEntity> = {
 		isReuseForbidden: true,
-		instances: [{ credentialId: 1, instanceId: 0, sigCount: 1 }],
+		instances: [
+			{ credentialId: 1, instanceId: 0, sigCount: 1 },
+			{ credentialId: 2, instanceId: 1, sigCount: 1 },
+		],
 	};
 
 	it('does not offer an expired credential', () => {
