@@ -118,6 +118,8 @@ export class PrivateDataStoreError extends Error {
  * logging in again fixes. Worker crashes and timeouts are not this.
  */
 export function isCannotDecrypt(err: unknown): boolean {
+	if (err instanceof PrivateDataError) return err.code === 'cannot_decrypt';
+
 	return err instanceof WorkerClientError && err.code === 'cannot_decrypt';
 }
 
