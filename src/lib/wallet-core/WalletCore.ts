@@ -41,7 +41,7 @@ const prover = {
 // Reissuance policy is part of the wallet, independent of the verifier. Read
 // usage from committed history even before cards load or a status update renders.
 // Cached status may exclude a copy. Only the SDK's verified evidence can admit it.
-function presentableCopies(state: CurrentSchema.WalletState, cards?: ExtendedVcEntity[] | null) {
+export function presentableCopies(state: CurrentSchema.WalletState, cards?: ExtendedVcEntity[] | null) {
 	const entries = state.extensions?.[WalletStateExtension.OID4VCI_REFRESH];
 	const lastUse = new Map<number, number>();
 	for (const { usedCredentialIds, presentationTimestampSeconds } of state.presentations) {

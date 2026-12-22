@@ -366,7 +366,8 @@ export class OIDFlowWebSocketTransport {
 		}
 
 		if (params.preAuthorizedCode) {
-			// Pre-authorized flow
+			// A PIN can only answer the original, still-active offer.
+			if (!this.currentFlowId) throw new Error('Issuance flow ended');
 			const response = await this.send({
 				type: 'flow_action',
 				action: 'provide_pin',
@@ -508,7 +509,8 @@ export class OIDFlowWebSocketTransport {
 			result.preAuthorizedCode = payload.pre_authorized_code as string;
 		}
 		if (payload?.tx_code) {
-			result.txCode = payload.tx_code as OID4VCIFlowResult['txCode'];
+			const { input_mode, length, description } = payload.tx_code as { input_mode?: string; length?: number; description?: string };
+			result.txCode = { inputMode: input_mode, length, description };
 		}
 
 		// Credential

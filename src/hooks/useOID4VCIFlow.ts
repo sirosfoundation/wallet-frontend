@@ -124,7 +124,8 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 		return { ...result, replacesBatchId };
 	}
 
-	function requestWithPreAuthorization(preAuthorizedCode: string, txCodeInput?: string) {
+	async function requestWithPreAuthorization(preAuthorizedCode: string, txCodeInput?: string) {
+		if (!transport.socket?.isConnected()) return failure('PREAUTH_ERROR', 'Issuance connection closed');
 		return issue('PREAUTH_ERROR', () => ({ preAuthorizedCode, txCodeInput }));
 	}
 
@@ -220,6 +221,7 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 			const warnings = prepared.flatMap(b => b.warnings);
 
 			if (warnings.length > 0 && DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
+				assertNotAborted(signal);
 				const consent = await onIssuanceWarnings(warnings);
 				if (!consent) throw new Error('User declined to store credential due to warnings');
 			}

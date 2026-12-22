@@ -128,6 +128,7 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	});
 
 	const processCredentialOffer = async (url: URL) => {
+		cleanupUrl();
 		const offer = await handleCredentialOffer(url);
 		// Selected status fields only: the result can carry decrypted credential metadata
 		// (a delivered seed) and the credentials themselves, which must never be logged.
@@ -139,8 +140,6 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 			txCodeRequired: Boolean(offer.txCode),
 			errorCode: offer.error?.code,
 		});
-
-		cleanupUrl();
 
 		if (offer.success && offer.credentials?.length) {
 			await handleReceivedCredentials(
@@ -322,6 +321,9 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 
 		return () => {
 			cancelled = true;
+			// Settle pending prompts so leaving the page also releases the issuance lock.
+			handleTxCodeCancel();
+			warningResolverRef.current?.(false);
 			release();
 		};
 
@@ -342,10 +344,7 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 				isOpen={txCodeState.isOpen}
 				txCodeConfig={txCodeState.config}
 				onSubmit={handleTxCodeSubmit}
-				onCancel={() => {
-					handleTxCodeCancel();
-					navigateHome();
-				}}
+				onCancel={handleTxCodeCancel}
 			/>
 		</>
 	);

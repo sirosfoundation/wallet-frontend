@@ -31,7 +31,14 @@ export class WscdManagerWorkerHost implements IWscdManagerHost {
 	#pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 
 	public async initialize(): Promise<void> {
-		this.#worker = new WscdManagerWorker();
+		// WebViews may expose Worker while blocking its construction.
+		if (!window.Worker) return;
+		try {
+			this.#worker = new WscdManagerWorker();
+		} catch {
+			logger.debug('WSCD worker unavailable');
+			return;
+		}
 
 		this.#worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
 			const pending = this.#pending.get(data.id);
@@ -52,9 +59,15 @@ export class WscdManagerWorkerHost implements IWscdManagerHost {
 	}
 
 	public async isAvailable(): Promise<boolean> {
-		if (!window.Worker) return false;
-		const pong = await this.#messageWorker({ action: 'ping' });
-		return pong === true;
+		if (!this.#worker || !window.Worker) return false;
+		try {
+			if (await this.#messageWorker({ action: 'ping' }) === true) return true;
+		} catch {
+			// Only probe failures allow fallback. Never retry a key operation.
+			logger.debug('WSCD worker startup failed');
+		}
+		await this.dispose();
+		return false;
 	}
 
 	public async isEligible({

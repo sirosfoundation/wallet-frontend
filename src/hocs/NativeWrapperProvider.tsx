@@ -3,6 +3,7 @@ import CredentialsContext from '@/context/CredentialsContext';
 import { prepareCredentialsForNativeWrapper } from '@/lib/native-wrapper';
 import { logger } from '@/logger';
 import { OPENID4VCI_REDIRECT_URI } from '@/config';
+import { useTenant } from '@/context/TenantContext';
 import type { NativeWrapper } from '@/lib/native-wrapper/types';
 import SessionContext from '@/context/SessionContext';
 
@@ -17,6 +18,9 @@ export const NativeWrapperProvider = ({
 }: React.PropsWithChildren) => {
 	const { keystore, isLoggedIn } = useContext(SessionContext);
 	const { getCalculatedWalletState } = keystore;
+	const { isMultiTenant, buildPath } = useTenant();
+	// Android keys its picker registry by callback URL. Each tenant needs its own.
+	const callback = isMultiTenant ? new URL(buildPath('cb'), window.location.origin).href : OPENID4VCI_REDIRECT_URI;
 	const vcEntityList = useContext(CredentialsContext)?.vcEntityList;
 
 	useEffect(() => {
@@ -43,10 +47,10 @@ export const NativeWrapperProvider = ({
 		let active = true;
 		prepareCredentialsForNativeWrapper(vcEntityList).then(entries => {
 			if (!active || getCalculatedWalletState() !== wallet || window.nativeWrapper !== bridge) return;
-			bridge.updateAllCredentials?.(JSON.stringify(entries), OPENID4VCI_REDIRECT_URI);
+			bridge.updateAllCredentials?.(JSON.stringify(entries), callback);
 		}).catch(() => logger.warn('Native credential registry update failed'));
 		return () => { active = false; };
-	}, [isLoggedIn, getCalculatedWalletState, vcEntityList]);
+	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback]);
 
 	return children;
 };
