@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
 	reportNoMatchingCredentials: vi.fn(),
 	releaseFlow: vi.fn(),
 	transport: { transportType: 'websocket' as string },
-	privateData: { privateData: { recordPresentation: vi.fn() }, state: null },
+	privateData: {
+		privateData: { recordPresentation: vi.fn(), flush: vi.fn() },
+		state: null,
+	},
 }));
 
 vi.mock('./usePrivateData', () => ({

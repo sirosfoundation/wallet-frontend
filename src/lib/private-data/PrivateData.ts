@@ -418,6 +418,14 @@ export class PrivateData {
 	}
 
 	/**
+	 * Waits for pending changes to reach the server, for example before leaving
+	 * the app. Offline, or when the upload fails, they stay pending.
+	 */
+	public async flush(): Promise<void> {
+		await this.#flushUpload();
+	}
+
+	/**
 	 * Keeps the local record, so that the user can log in offline.
 	 */
 	public async close(): Promise<void> {

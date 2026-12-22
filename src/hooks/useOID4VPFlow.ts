@@ -652,6 +652,7 @@ async function recordPresentations(
 		);
 
 		await privateData.recordPresentation(presentations);
+		await privateData.flush();
 	} catch (error) {
 		logger.error('Failed to record the presentation', error);
 	}
