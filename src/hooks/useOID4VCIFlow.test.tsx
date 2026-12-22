@@ -14,12 +14,12 @@ const { transport } = vi.hoisted(() => ({
 	transport: {
 		releaseFlow: vi.fn(),
 		startOID4VCIFlow: vi.fn(),
-		isConnected: vi.fn().mockReturnValue(true),
+		connect: vi.fn(),
 	},
 }));
 
-vi.mock('@/context/OIDFlowTransportContext', () => ({
-	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
+vi.mock('./useIssuanceTransport', () => ({
+	useIssuanceTransport: () => transport,
 }));
 
 // The credentials context has no default value: the hook needs a provider (only the engine is read here).

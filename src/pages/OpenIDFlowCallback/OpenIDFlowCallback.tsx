@@ -4,14 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { jsonToLog, logger } from '@/logger';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { translateOIDFlowError } from '@/lib/openid-flow/utils/translateOIDFlowError';
-import { OIDFlowCallbackURL, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
+import { OIDFlowCallbackURL } from '@/lib/openid-flow/types/OIDFlowTypes';
 import useErrorDialog from '@/hooks/useErrorDialog';
 import useOID4VCIFlow from '@/hooks/useOID4VCIFlow';
 import useOID4VPFlow from '@/hooks/useOID4VPFlow';
 import { useTxCodeInput } from '@/context/TxCodeInputContext';
 import { TxCodeInputPopup } from '@/components/Popups/TxCodeInputPopup';
 import Spinner from '@/components/Shared/Spinner';
-import { useOIDFlowTransport } from '@/context/OIDFlowTransportContext';
 import { useTenant } from '@/context/TenantContext';
 import { parseOIDFlowCallbackUrl } from '@/lib/openid-flow/utils/oidFlowCallbackUrl';
 import IssuanceWarningPopup from '@/components/Popups/IssuanceWarningPopup';
@@ -28,31 +27,10 @@ type OpenIDFlowCallbackHandler = React.FC<OpenIDFlowCallbackProps>;
 /**
  * OpenIDFlowCallback - Transient page that processes OID4VCI/OID4VP callback URLs.
  *
- * Route: /cb/* (wrapped in <PrivateRoute>
- *
- * Only issuance requires the OID flow transport. Presentations use the
- * unlocked wallet core, including for a local DC API handoff.
- *
- * Auth & sync:
- * - Authentication is enforced by PrivateRoute (see App.jsx) — unauthenticated users
- *   are redirected to login before this component mounts.
- * - Session sync is handled by UriHandlerProvider (see AppProvider.tsx), which wraps
- *   this component. The sync completes before transportReady settles in practice,
- *   but there is no explicit sync gate here. If sync timing becomes an issue,
- *   extract synced state from UriHandlerProvider into a shared context.
+ * Only the issuance callback opens a WebSocket. Presentations use wallet-core.
  */
 const OpenIDFlowCallback: React.FC = () => {
-	const { transportReady } = useOIDFlowTransport();
-	/**
-	 * Parse the callback URL on initial load to determine the flow type and relevant parameters.
-	 */
-	const callbackUrl: OIDFlowCallbackURL = useMemo(() => {
-		const url = new URL(window.location.href);
-
-		return parseOIDFlowCallbackUrl(url);
-	}, []);
-
-	if (callbackUrl.protocol === 'oid4vci' && !transportReady) return <Spinner />;
+	const callbackUrl = useMemo(() => parseOIDFlowCallbackUrl(new URL(window.location.href)), []);
 
 	return <OpenIDFlowRouter callbackUrl={callbackUrl} />;
 };
@@ -117,10 +95,6 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 		[displayError, navigateHome, t],
 	);
 
-	const handleProgress = useCallback((event: OIDFlowProgressEvent) => {
-		logger.debug('OID4VCI flow progress:', event);
-	}, []);
-
 	const handleIssuanceWarnings = useCallback(
 		async (warnings: Array<{ code: string }>) => {
 			logger.warn('Credential issuance warnings:', jsonToLog(warnings));
@@ -137,13 +111,13 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	);
 
 	const {
+		transportReady,
 		handleCredentialOffer,
 		requestWithPreAuthorization,
 		handleAuthorizationResponse,
 		handleReceivedCredentials,
 	} = useOID4VCIFlow({
 		onError: handleError,
-		onProgress: handleProgress,
 		onIssuanceWarnings: handleIssuanceWarnings,
 	});
 
@@ -248,7 +222,7 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	}, []);
 
 	useEffect(() => {
-		if (flowIsActive.current) return;
+		if (!transportReady || flowIsActive.current) return;
 		flowIsActive.current = true;
 
 		if (callbackUrl.protocol !== 'oid4vci') return;
@@ -287,10 +261,9 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 			release();
 		};
 
-		// One-shot flow: runs once on mount, guarded by flowIsActive ref.
-		// All deps are stable at mount time. Re-running would restart the protocol flow.
+		// Start exactly once after resolving the issuance token.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	}, [transportReady]);
 
 	return (
 		<>

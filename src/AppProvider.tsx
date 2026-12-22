@@ -13,8 +13,6 @@ import { WalletCoreContextProvider } from './context/WalletCoreContextProvider';
 import type { PresentationCapabilities } from './lib/wallet-core/WalletCore';
 import { AppSettingsProvider } from './context/AppSettingsProvider';
 import { NotificationProvider } from './context/NotificationProvider';
-import { OIDFlowTransportProvider } from './context/OIDFlowTransportContext';
-import { WebSocketSignHandlerProvider } from './context/WebSocketSignHandlerProvider';
 import { ErrorDialogContextProvider } from './context/ErrorDialogContextProvider';
 import { TxCodeInputProvider } from './context/TxCodeInputContext';
 import { WalletCompanionProvider } from './context/WalletCompanionContext';
@@ -34,19 +32,15 @@ const AppProvider: React.FC<RootProviderProps> = ({ children, ...capabilities })
 							<SessionContextProvider>
 								<CredentialsContextProvider>
 									<WscdManagerClientContextProvider>
-										<OIDFlowTransportProvider>
-											<WebSocketSignHandlerProvider>
-												<WalletCoreContextProvider {...capabilities}>
-													<TxCodeInputProvider>
-														<NotificationProvider>
-															<WalletCompanionProvider>
-																{children}
-															</WalletCompanionProvider>
-														</NotificationProvider>
-													</TxCodeInputProvider>
-												</WalletCoreContextProvider>
-											</WebSocketSignHandlerProvider>
-										</OIDFlowTransportProvider>
+										<WalletCoreContextProvider {...capabilities}>
+											<TxCodeInputProvider>
+												<NotificationProvider>
+													<WalletCompanionProvider>
+														{children}
+													</WalletCompanionProvider>
+												</NotificationProvider>
+											</TxCodeInputProvider>
+										</WalletCoreContextProvider>
 									</WscdManagerClientContextProvider>
 								</CredentialsContextProvider>
 							</SessionContextProvider>

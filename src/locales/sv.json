@@ -675,34 +675,6 @@
 			"sending": "Skickar..."
 		}
 	},
-	"protocolSteps": {
-		"common": {
-			"error": "Ett fel inträffade"
-		},
-		"oid4vci": {
-			"awaitingAuthorizationResponse": "Väntar på auktorisering...",
-			"awaitingTxCode": "Väntar på transaktionskod...",
-			"completed": "Intyg mottaget",
-			"exchangingToken": "Växlar token...",
-			"fetchingIssuerMetadata": "Hämtar utfärdarmetadata...",
-			"idle": "Redo",
-			"parsingOffer": "Tolkar intygserbjudande...",
-			"requestingAuthorization": "Begär auktorisering...",
-			"requestingCredential": "Begär intyg...",
-			"storingCredential": "Sparar intyg..."
-		},
-		"oid4vp": {
-			"awaitingConsent": "Bekräfta delning av intyg...",
-			"awaitingCredentialSelection": "Välj intyg att presentera...",
-			"completed": "Presentation skickad",
-			"creatingPresentation": "Skapar presentation...",
-			"fetchingVerifierMetadata": "Hämtar verifierarmetadata...",
-			"idle": "Redo",
-			"matchingCredentials": "Hittar matchande intyg...",
-			"parsingRequest": "Tolkar auktoriseringsförfrågan...",
-			"sendingResponse": "Skickar svar..."
-		}
-	},
 	"pwaInstallPrompt": {
 		"button": {
 			"closeTitle": "Klicka för att stänga PWA-installationsprompten",

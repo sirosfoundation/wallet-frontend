@@ -64,8 +64,6 @@ export const MULTI_LANGUAGE_DISPLAY: boolean = config.multi_language_display ? J
 export const I18N_WALLET_NAME_OVERRIDE: string | undefined = config.i18n_wallet_name_override;
 export const INACTIVE_LOGOUT_MILLIS = (config.inactive_logout_seconds ? parseInt(config.inactive_logout_seconds, 10) : 60 * 15) * 1000
 export const WEBAUTHN_RPID = config.webauthn_rpid ?? "localhost";
-export const OPENID4VP_SAN_DNS_CHECK = config.openid4vp_san_dns_check ? config.openid4vp_san_dns_check === 'true' : false;
-export const OPENID4VP_SAN_DNS_CHECK_SSL_CERTS = config.openid4vp_san_dns_check_ssl_certs ? config.openid4vp_san_dns_check_ssl_certs === 'true' : false;
 
 /**
  * Delegate trust evaluation to the backend's AuthZEN proxy.
@@ -147,19 +145,7 @@ export const SHOW_PWA_INSTALL_PROMPT = config.show_pwa_install_prompt === 'true'
 export const WALLET_COMPANION_INTEGRATION = config.wallet_companion_integration === 'true';
 export const POWERED_BY = config.powered_by;
 
-/**
- * When true, the wallet answers go-wallet-backend's `request_attestation`
- * sign request during an OID4VCI flow with a Wallet Instance Attestation
- * (WIA) + PoP, which the engine forwards to the credential issuer's
- * authorization server as OAuth-Client-Attestation / -PoP headers on the
- * PAR/token request. Defaults to false — opt-in until an issuer actually
- * requires or benefits from it.
- *
- * Tier 3 (backend_attested, informative): best-effort, never blocks issuance.
- * See docs/WALLET_ATTESTATION.md for the flow, and
- * docs/WIA_SPEC_COMPLIANCE_PLAN.md for the known limitations (cnf ≠ DPoP key,
- * one PoP reused across PAR + token) and the plan to close them.
- */
+/** Best-effort wallet attestation during issuance. See docs/WALLET_ATTESTATION.md. */
 export const WIA_ENABLED: boolean = config.wia_enabled === 'true';
 
 // QR and link engine selection is independent of the transport preference.
@@ -175,16 +161,6 @@ export const WALLET_ENGINE_MODE = config.wallet_engine_mode ?? 'remote';
  */
 export const ALLOWED_TRANSPORTS: OIDFlowTransportType[] =
 	(config.allowed_transports || 'websocket')
-		.split(',')
-		.map((t: string) => t.trim())
-		.filter((t: string) => ['websocket', 'direct'].includes(t)) as OIDFlowTransportType[];
-
-/**
- * Transport preference order (first available wins)
- * Default prefers WebSocket before direct
- */
-export const TRANSPORT_PREFERENCE: OIDFlowTransportType[] =
-	(config.transport_preference || 'websocket,direct')
 		.split(',')
 		.map((t: string) => t.trim())
 		.filter((t: string) => ['websocket', 'direct'].includes(t)) as OIDFlowTransportType[];

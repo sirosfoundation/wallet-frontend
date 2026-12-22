@@ -675,34 +675,6 @@
 			"sending": "Lähetetään..."
 		}
 	},
-	"protocolSteps": {
-		"common": {
-			"error": "Virhe tapahtui"
-		},
-		"oid4vci": {
-			"awaitingAuthorizationResponse": "Odotetaan valtuutusta...",
-			"awaitingTxCode": "Odotetaan tapahtumakoodia...",
-			"completed": "Todistus vastaanotettu",
-			"exchangingToken": "Vaihdetaan tokenia...",
-			"fetchingIssuerMetadata": "Haetaan myöntäjän metatietoja...",
-			"idle": "Valmis",
-			"parsingOffer": "Jäsennetään todistustarjousta...",
-			"requestingAuthorization": "Pyydetään valtuutusta...",
-			"requestingCredential": "Pyydetään todistusta...",
-			"storingCredential": "Tallennetaan todistusta..."
-		},
-		"oid4vp": {
-			"awaitingConsent": "Vahvista todistuksen jakaminen...",
-			"awaitingCredentialSelection": "Valitse esitettävät todistukset...",
-			"completed": "Esitys lähetetty",
-			"creatingPresentation": "Luodaan esitystä...",
-			"fetchingVerifierMetadata": "Haetaan todentajan metatietoja...",
-			"idle": "Valmis",
-			"matchingCredentials": "Etsitään vastaavia todistuksia...",
-			"parsingRequest": "Jäsennetään valtuutuspyyntöä...",
-			"sendingResponse": "Lähetetään vastausta..."
-		}
-	},
 	"pwaInstallPrompt": {
 		"button": {
 			"closeTitle": "Napsauta sulkeaksesi PWA-asennuskehotteen",

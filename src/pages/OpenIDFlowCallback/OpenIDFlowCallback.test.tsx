@@ -2,12 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, waitFor } from '@testing-library/react';
+import useOID4VCIFlow from '@/hooks/useOID4VCIFlow';
 import OpenIDFlowCallback from './OpenIDFlowCallback';
 
 const { log, flow, transport } = vi.hoisted(() => ({
-	transport: { transportReady: true, wallet: { present: vi.fn() } },
+	transport: { wallet: { present: vi.fn() } },
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	flow: {
+		transportReady: true,
 		handleCredentialOffer: vi.fn(),
 		requestWithPreAuthorization: vi.fn(),
 		handleAuthorizationResponse: vi.fn(),
@@ -16,12 +18,11 @@ const { log, flow, transport } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/logger', () => ({ logger: log, jsonToLog: (value: unknown) => JSON.stringify(value) }));
-vi.mock('@/context/OIDFlowTransportContext', () => ({ useOIDFlowTransport: () => transport }));
 vi.mock('@/context/TenantContext', () => ({ useTenant: () => ({ buildPath: () => '/' }) }));
 vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useErrorDialog', () => ({ default: () => ({ displayError: vi.fn() }) }));
-vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: () => flow }));
+vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: vi.fn(() => flow) }));
 vi.mock('@/hooks/useWalletCore', () => ({ useWalletCore: () => transport.wallet }));
 vi.mock('@/context/TxCodeInputContext', () => ({
 	useTxCodeInput: () => ({ requestTxCode: vi.fn(), state: { isOpen: false }, handleSubmit: vi.fn(), handleCancel: vi.fn() }),
@@ -42,13 +43,12 @@ it('opens a link once without the issuance socket and cancels it on account chan
 	const link = window.location.href;
 	const { present } = transport.wallet;
 	present.mockImplementation((_, host) => host.review({ verifier: { id: 'example.org' } }));
-	transport.transportReady = false;
 	const page = render(<OpenIDFlowCallback />, { reactStrictMode: true });
 	await page.findByText('request');
+	expect(useOID4VCIFlow).not.toHaveBeenCalled();
 	expect(present).toHaveBeenCalledExactlyOnceWith(link, expect.anything());
 	expect(window.location.search).toBe('');
 
-	transport.transportReady = true;
 	transport.wallet = { present: vi.fn() };
 	page.rerender(<OpenIDFlowCallback />);
 	expect(present.mock.calls[0][1].signal.aborted).toBe(true);

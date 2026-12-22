@@ -1,9 +1,8 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
+import { useContext, useEffect, useRef } from 'react';
+import { useIssuanceTransport } from './useIssuanceTransport';
 import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
 import type { ParsingEngineI } from 'wallet-common';
-import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
-import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
+import type { OID4VCIFlowParams, OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
 import { notify } from '@/context/notifier';
@@ -14,390 +13,109 @@ import { dispatchCredentialNotifications } from '@/lib/openid-flow/utils/credent
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { SerializedClientAuthMaterial } from '@/lib/openid-flow/OIDFlowClientAuthMaterial';
 
-export interface UseOID4VCIFlowOptions {
-	/**
-	 * Called when flow progress updates
-	 */
-	onProgress?: (event: OIDFlowProgressEvent) => void;
-	/**
-	 * Called when an error occurs
-	 */
+interface UseOID4VCIFlowOptions {
 	onError?: (error: Error) => void;
-	/**
-	 * Called when credential has warnings. Return true to proceed, false to abort.
-	 */
 	onIssuanceWarnings?: (warnings: Array<{ code: string }>) => Promise<boolean>;
 }
 
-export interface UseOID4VCIFlowReturn {
-	/**
-	 * Start an OID4VCI flow with a credential offer URI
-	 */
-	handleCredentialOffer: (credentialOfferUri: URL) => Promise<OID4VCIFlowResult>;
-	/**
-	 * Continue flow with authorization code (after redirect)
-	 */
-	handleAuthorizationResponse: (authCode: string, state?: string, iss?: string) => Promise<OID4VCIFlowResult>;
-	/**
-	 * Continue flow with pre-authorized code and optional TX code
-	 */
-	requestWithPreAuthorization: (
-		preAuthorizedCode: string,
-		txCodeInput?: string
-	) => Promise<OID4VCIFlowResult>;
-	/**
-	 * Handle received credentials: validate, store in wallet, and notify
-	 */
-	handleReceivedCredentials: (
-		credentials: OID4VCIFlowResult['credentials'],
-		credentialIssuerIdentifier?: string,
-		credentialConfigurationId?: string,
-		flowId?: string,
-	) => Promise<OID4VCIFlowResult>;
-	/**
-	 * Current transport type being used
-	 */
-	transportType: OIDFlowActiveTransportType;
-	/**
-	 * Whether a flow is currently in progress
-	 */
-	isLoading: boolean;
-	/**
-	 * Last error if any
-	 */
-	error: Error | null;
-	/**
-	 * Clear the last error
-	 */
-	clearError: () => void;
-}
-
-/** Manage credential issuance through the wallet engine's WebSocket flow. */
-export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIFlowReturn {
-	const { onProgress, onError, onIssuanceWarnings } = options;
-
+export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOptions = {}) {
 	const { credentialEngine } = useContext(CredentialsContext);
 	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
-	const transportContext = useOIDFlowTransportSafe();
+	const transport = useIssuanceTransport();
+	const active = useRef(transport);
 
-	const abortRef = useRef<AbortController>(new AbortController());
-	const [isLoading, setIsLoading] = useState(false);
-	const [error, setError] = useState<Error | null>(null);
-
-	// Track offer state from handleCredentialOffer for use in requestWithPreAuthorization.
-	// Uses useRef to avoid stale closure issues in useCallback — the ref always
-	// reflects the latest value without needing to be in dependency arrays.
-	const offerStateRef = useRef<{
-		credentialIssuer: string;
-		selectedCredentialConfigurationId: string;
-	} | null>(null);
-
-	const transportType = transportContext?.transportType ?? 'none';
-	const transport = transportContext?.transport;
-
-	// The latest transport, for the unmount cleanup below (which runs once).
-	const transportRef = useRef(transport);
-	transportRef.current = transport;
-
-	/**
-	 * Cleanup on unmount: abort the flow, and tell the transport so it drops what it holds for it
-	 * (a response-encryption key and what it decrypted).
-	 */
 	useEffect(() => {
-		const controller = abortRef.current;
+		active.current = transport;
 		return () => {
-			controller.abort();
-			transportRef.current?.releaseFlow?.();
+			active.current = undefined;
+			transport?.releaseFlow();
+		};
+	}, [transport]);
+
+	function assertNotAborted() {
+		if (!transport || active.current !== transport) throw new Error('Issuance session ended');
+	}
+
+	function failure(code: string, cause: unknown): OID4VCIFlowResult {
+		if (active.current !== transport) {
+			return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
 		}
-	}, []);
+		transport?.releaseFlow();
+		const error = cause instanceof Error ? cause : new Error(String(cause));
+		onError?.(error);
+		return { success: false, error: { code, message: error.message } };
+	}
 
-	/**
-	 * Assert that the flow has not been aborted. Used to short-circuit after aborting.
-	 */
-	const assertNotAborted = useCallback(() => {
-		if (abortRef.current.signal.aborted) {
-			throw new Error('Flow aborted');
-		}
-	}, []);
-
-	const clearError = useCallback(() => {
-		setError(null);
-		transportContext?.clearError?.();
-	}, [transportContext]);
-
-	/**
-	 * Validate a credential offer URI by parsing parameters through CredentialOfferSchema.
-	 * This provides defense-in-depth: even when the backend handles the flow (WebSocket),
-	 * the frontend validates the offer structure before dispatching.
-	 *
-	 * For `credential_offer_uri` (fetch-based) offers, validation is deferred to the
-	 * backend/service since the frontend hasn't fetched the offer content yet.
-	 */
-	const validateCredentialOffer = useCallback((credentialOfferUrl: URL): void => {
-		const inlineOffer = credentialOfferUrl.searchParams.get('credential_offer');
-		if (inlineOffer) {
-			// Throws ZodError if the offer is malformed — caught by the outer try/catch
-			CredentialOfferSchema.parse(JSON.parse(inlineOffer));
-		}
-		// credential_offer_uri: content not available yet, validated when fetched
-	}, []);
-
-	/**
-	 * Handle credential offer using the appropriate transport
-	 */
-	const handleCredentialOffer = useCallback(async (
-		credentialOfferUrl: URL
-	): Promise<OID4VCIFlowResult> => {
-		setIsLoading(true);
-		setError(null);
-
+	async function issue(code: string, parameters: () => OID4VCIFlowParams): Promise<OID4VCIFlowResult> {
 		try {
-			// Validate inline offers before dispatching to any transport
-			validateCredentialOffer(credentialOfferUrl);
+			if (!transport) throw new Error('No transport available for credential issuance');
+			assertNotAborted();
+			await transport.connect();
+			assertNotAborted();
+			const result = await transport.startOID4VCIFlow(parameters());
+			assertNotAborted();
+			if (!result.success && result.error) throw new OIDFlowError(result.error);
 
-			// WebSocket transport: delegate to backend
-			if (transportType === 'websocket' && transport) {
-				const credentialOfferUri = credentialOfferUrl.searchParams.get('credential_offer_uri') || undefined;
-				const credentialOffer = credentialOfferUrl.searchParams.get('credential_offer') || undefined;
-
-				if (!credentialOfferUri && !credentialOffer) {
-					throw new Error('WebSocket transport requires credential_offer_uri or credential_offer parameter');
-				}
-
-				if (credentialOfferUri && credentialOffer) {
-					throw new Error('WebSocket transport should not have both credential_offer_uri and credential_offer parameters');
-				}
-
-				// Subscribe to progress events for this flow
-				const unsubscribeProgress = onProgress
-					? transport.onProgress(onProgress)
-					: () => {};
-				const unsubscribeError = onError
-					? transport.onError(onError)
-					: () => {};
-
-				try {
-					const result = await transport.startOID4VCIFlow({
-						credentialOfferUri,
-						credentialOffer,
-						redirectUri: OPENID4VCI_REDIRECT_URI,
-					});
-
-					assertNotAborted();
-
-					if (result.authorizationUrl && result.authorizationContext) {
-						// Persist the flow's client-held key (+ its WIA) so the
-						// post-redirect token leg reuses it: the issuer binds the
-						// WIA to the issuance session, so PAR and token must carry
-						// the same one. Survives the redirect via sessionStorage,
-						// the same channel code_verifier already uses.
-						const clientAuthKey = await oidFlowClientAuthMaterialManager.exportAuthMaterial();
-						// Save pending flow state for resumption after redirect
-						savePendingFlow({
-							flowId: result.transactionId,
-							codeVerifier: result.codeVerifier,
-							state: result.issuerState,
-							authorizationContext: result.authorizationContext,
-							credentialOffer: result.credentialOffer
-								? JSON.stringify(result.credentialOffer)
-								: undefined,
-							clientAuthKey,
-							timestamp: Date.now(),
-						});
-					}
-
-					if (!result.success && result.error) {
-						throw new OIDFlowError(result.error);
-					}
-
-					return result;
-				} finally {
-					unsubscribeProgress();
-					unsubscribeError();
-				}
+			if (result.authorizationUrl && result.authorizationContext) {
+				// The token leg must present the same client-held key and attestation as PAR.
+				const clientAuthKey = await oidFlowClientAuthMaterialManager.exportAuthMaterial();
+				assertNotAborted();
+				savePendingFlow({
+					flowId: result.transactionId,
+					codeVerifier: result.codeVerifier,
+					state: result.issuerState,
+					authorizationContext: result.authorizationContext,
+					credentialOffer: result.credentialOffer ? JSON.stringify(result.credentialOffer) : undefined,
+					clientAuthKey,
+					timestamp: Date.now(),
+				});
 			}
-
-			throw new Error('No transport available for credential issuance');
+			return result;
 		} catch (err) {
-			// The flow failed locally: nothing it held may outlive it. (An abort was already released on
-			// unmount; releasing again here could hit a flow started since.)
-			if (!abortRef.current.signal.aborted) {
-				transport?.releaseFlow?.();
-			}
-			if (abortRef.current.signal.aborted) {
-				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
-			}
-
-			const error = err instanceof Error ? err : new Error(String(err));
-			setError(error);
-			onError?.(error);
-			return {
-				success: false,
-				error: {
-					code: 'FLOW_ERROR',
-					message: error.message,
-				},
-			};
-		} finally {
-			setIsLoading(false);
+			return failure(code, err);
 		}
-	}, [transportType, transport, onProgress, onError, validateCredentialOffer, assertNotAborted, oidFlowClientAuthMaterialManager]);
+	}
 
-	/**
-	 * Handle authorization response (after OAuth redirect)
-	 */
-	const handleAuthorizationResponse = useCallback(async (
-		authCode: string,
-		state?: string,
-		iss?: string,
-	): Promise<OID4VCIFlowResult> => {
-		setIsLoading(true);
-		setError(null);
+	function handleCredentialOffer(url: URL) {
+		return issue('FLOW_ERROR', () => {
+			const credentialOfferUri = url.searchParams.get('credential_offer_uri') || undefined;
+			const credentialOffer = url.searchParams.get('credential_offer') || undefined;
+			if (!!credentialOfferUri === !!credentialOffer) throw new Error('Expected exactly one credential offer');
+			if (credentialOffer) CredentialOfferSchema.parse(JSON.parse(credentialOffer));
+			return { credentialOfferUri, credentialOffer, redirectUri: OPENID4VCI_REDIRECT_URI };
+		});
+	}
 
-		try {
-			// WebSocket transport: continue flow on backend
-			if (transportType === 'websocket' && transport) {
-				const unsubscribeProgress = onProgress
-					? transport.onProgress(onProgress)
-					: () => {};
-
-				const storedFlow = loadAndClearPendingFlow();
-
-				if (state !== storedFlow?.state) throw new Error('State mismatch in authorization response');
-
-				// Reuse the PAR leg's client-held key + WIA so this token leg
-				// presents the identical attestation the issuer bound to the
-				// issuance session (see savePendingFlow above).
-				if (storedFlow?.clientAuthKey) {
-					oidFlowClientAuthMaterialManager.seedMaterial(storedFlow.clientAuthKey);
-				}
-
-				try {
-					// Resumption: pass saved offer + auth code to start fresh backend flow
-					const result = await transport.startOID4VCIFlow({
-						credentialOffer: storedFlow?.credentialOffer,
-						authorizationCode: authCode,
-						codeVerifier: storedFlow?.codeVerifier,
-						state,
-						authorizationResponseIssuer: iss,
-						authorizationContext: storedFlow?.authorizationContext,
-						redirectUri: OPENID4VCI_REDIRECT_URI,
-					});
-
-					assertNotAborted();
-
-					if (!result.success && result.error) {
-						throw new OIDFlowError(result.error);
-					}
-
-					return result;
-				} finally {
-					unsubscribeProgress();
-				}
-			}
-
-			throw new Error('No transport available');
-
-		} catch (err) {
-			// The flow failed locally: nothing it held may outlive it. (An abort was already released on
-			// unmount; releasing again here could hit a flow started since.)
-			if (!abortRef.current.signal.aborted) {
-				transport?.releaseFlow?.();
-			}
-			if (abortRef.current.signal.aborted) {
-				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
-			}
-
-			const error = err instanceof Error ? err : new Error(String(err));
-			setError(error);
-			onError?.(error);
+	function handleAuthorizationResponse(authCode: string, state?: string, iss?: string) {
+		return issue('AUTH_RESPONSE_ERROR', () => {
+			const stored = loadAndClearPendingFlow();
+			if (!stored || state !== stored.state) throw new Error('State mismatch in authorization response');
+			if (stored.clientAuthKey) oidFlowClientAuthMaterialManager.seedMaterial(stored.clientAuthKey);
 			return {
-				success: false,
-				error: {
-					code: 'AUTH_RESPONSE_ERROR',
-					message: error.message,
-				},
+				credentialOffer: stored.credentialOffer,
+				authorizationCode: authCode,
+				codeVerifier: stored.codeVerifier,
+				state,
+				authorizationResponseIssuer: iss,
+				authorizationContext: stored.authorizationContext,
+				redirectUri: OPENID4VCI_REDIRECT_URI,
 			};
-		} finally {
-			setIsLoading(false);
-		}
-	}, [transportType, transport, onProgress, onError, assertNotAborted, oidFlowClientAuthMaterialManager]);
+		});
+	}
 
-	/**
-	 * Request credentials with pre-authorized code flow
-	 */
-	const requestWithPreAuthorization = useCallback(async (
-		preAuthorizedCode: string,
-		txCodeInput?: string
-	): Promise<OID4VCIFlowResult> => {
-		setIsLoading(true);
-		setError(null);
-
-		try {
-			// WebSocket transport
-			if (transportType === 'websocket' && transport) {
-				const unsubscribeProgress = onProgress
-					? transport.onProgress(onProgress)
-					: () => {};
-
-				try {
-					const result = await transport.startOID4VCIFlow({
-						preAuthorizedCode,
-						txCodeInput,
-					});
-
-					assertNotAborted();
-
-					if (!result.success && result.error) {
-						throw new OIDFlowError(result.error);
-					}
-
-					return result;
-				} finally {
-					unsubscribeProgress();
-				}
-			}
-
-			throw new Error('No transport available');
-
-		} catch (err) {
-			// The flow failed locally: nothing it held may outlive it. (An abort was already released on
-			// unmount; releasing again here could hit a flow started since.)
-			if (!abortRef.current.signal.aborted) {
-				transport?.releaseFlow?.();
-			}
-			if (abortRef.current.signal.aborted) {
-				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
-			}
-
-			const error = err instanceof Error ? err : new Error(String(err));
-			setError(error);
-			onError?.(error);
-			return {
-				success: false,
-				error: {
-					code: 'PREAUTH_ERROR',
-					message: error.message,
-				},
-			};
-		} finally {
-			offerStateRef.current = null;
-			setIsLoading(false);
-		}
-	}, [transportType, transport, onProgress, onError, assertNotAborted]);
+	function requestWithPreAuthorization(preAuthorizedCode: string, txCodeInput?: string) {
+		return issue('PREAUTH_ERROR', () => ({ preAuthorizedCode, txCodeInput }));
+	}
 
 	/**
 	 * Handle received credentials: validate, store in wallet, and notify.
 	 */
-	const handleReceivedCredentials = useCallback(async (
+	async function handleReceivedCredentials(
 		credentials: OID4VCIFlowResult['credentials'],
 		credentialIssuerIdentifier?: OID4VCIFlowResult['credentialIssuerIdentifier'],
 		credentialConfigurationId?: OID4VCIFlowResult['selectedCredentialConfigurationId'],
 		flowId?: OID4VCIFlowResult['flowId'],
-	): Promise<OID4VCIFlowResult> => {
-		setIsLoading(true);
-		setError(null);
-
+	): Promise<OID4VCIFlowResult> {
 		const credentialIssuer = credentialIssuerIdentifier ?? '';
 
 		try {
@@ -430,6 +148,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 			assertNotAborted();
 			await api.updatePrivateData(privateData);
+			assertNotAborted();
 			await commit();
 
 			notify('newCredential');
@@ -439,34 +158,16 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 			return { success: true };
 		} catch (err) {
-			if (abortRef.current.signal.aborted) {
-				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
-			}
-
-			const error = err instanceof Error ? err : new Error(String(err));
-			setError(error);
-			onError?.(error);
-			return {
-				success: false,
-				error: {
-					code: 'STORE_ERROR',
-					message: error.message,
-				},
-			};
-		} finally {
-			setIsLoading(false);
+			return failure('STORE_ERROR', err);
 		}
-	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport]);
+	}
 
 	return {
 		handleCredentialOffer,
 		handleAuthorizationResponse,
 		requestWithPreAuthorization,
 		handleReceivedCredentials,
-		transportType,
-		isLoading,
-		error,
-		clearError,
+		transportReady: transport !== undefined,
 	};
 }
 

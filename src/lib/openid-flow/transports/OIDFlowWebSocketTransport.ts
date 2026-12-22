@@ -1,46 +1,16 @@
-/**
- * WebSocket Transport
- *
- * This transport implementation connects to the wallet backend via WebSocket
- * for orchestrating OID4VCI and OID4VP flows. The backend handles all external
- * HTTP requests and sends progress updates back through the WebSocket.
- *
- * Benefits over HTTP proxy:
- * - Lower latency (persistent connection)
- * - Real-time progress updates
- * - Server can orchestrate multi-step flows
- * - Better error handling with flow state
- */
-
-import { ClientHeldEncryptionKeys, carriesAuxiliaryData, buildJarmResponse, carriesLegacySecretMember, verifierJwkThumbprint } from '../encryption';
+/** Issuance over the wallet engine's WebSocket connection. */
+import { ClientHeldEncryptionKeys, carriesAuxiliaryData, carriesLegacySecretMember } from '../encryption';
 import type {
 	CredentialResponseEncryptionRequest,
 	DecryptedCredentialResponse,
 	GeneratedResponseKey,
-	VerifierResponseEncryption,
 } from '../encryption';
 import type { JWK } from 'jose';
-import { TrustStatus as TrustStatusEnum } from '@sirosfoundation/authzen-client';
-import type { IOIDFlowTransport } from '../types/IOIDFlowTransport';
-import type {
-	OIDFlowRequest,
-	OIDFlowResponse,
-	OIDFlowProgressEvent
-} from '../types/OIDFlowTypes';
+import type { IssuerTrustEvaluator } from '@/lib/services/TrustEvaluator';
 import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult } from '../types/OID4VCITypes';
-import type {
-	OID4VPFlowParams,
-	OID4VPFlowResult,
-	OID4VPVerifiedRequest,
-	OID4VPVerifierInfo,
-} from '../types/OID4VPTypes';
-import type { CredentialsMatchedResult } from '@/lib/services/credentialMatchResult';
-import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 import { logger } from '@/logger';
-import { TrustEvaluators, TrustStatus } from '../types';
-import { DcqlQuery } from 'dcql';
+import { createDeferred } from '@/lib/utils/createDeferred';
 import { ClientHeldEncryptionError, LEGACY_SECRET_MEMBER, OIDFlowError } from '../errors';
-import { ZKP_REQ_REFUSED, requestsZkpReq, zkpReqRefusal } from '../utils/zkp-req-policy';
 
 /**
  * Pending request waiting for a response
@@ -87,9 +57,6 @@ interface ProofTypesSupported {
 }
 
 /**
- * Sign request from server
- */
-/**
  * At most this many flows are tracked; the oldest is aborted and forgotten first.
  */
 const MAX_TRACKED_FLOWS = 64;
@@ -99,7 +66,7 @@ const RELEASED_FLOW_ERROR = 'The flow was released locally';
 const SUPERSEDED_KEY_ERROR = 'The response encryption key was superseded by a newer request';
 
 /** The sign actions a registered sign handler serves (decrypt_credential_response is the transport's own). */
-export type SignHandlerAction = 'generate_proof' | 'sign_presentation' | 'sign_client_auth';
+export type SignHandlerAction = 'generate_proof' | 'sign_client_auth';
 
 export interface SignRequest {
 	flowId: string;
@@ -112,14 +79,6 @@ export interface SignRequest {
 		proofType?: string;
 		proofTypesSupported?: ProofTypesSupported;
 		count?: number;
-		credentialsToInclude?: Array<{
-			credentialId: string;
-			credentialQueryId?: string;
-			disclosedClaims?: ClaimPath[];
-			credentialRaw?: string;
-		}>;
-		responseUri?: string;
-		verifierJwkThumbprint?: string;
 		htm?: string;
 		htu?: string;
 		dpopNonce?: string;
@@ -136,12 +95,6 @@ export interface SignRequest {
 		 * Which configuration a key or JWE is for; older engines omit it.
 		 */
 		credentialConfigurationId?: string;
-		/** sign_presentation (direct_post.jwt only): the verifier's key and algorithms, resolved by the engine. */
-		responseEncryption?: VerifierResponseEncryption;
-		/** sign_presentation: the verifier request's `state`, when it had one. */
-		state?: string;
-		/** sign_presentation: what the engine validated about the verifier's request. */
-		verifiedRequest?: OID4VPVerifiedRequest;
 	};
 }
 
@@ -159,7 +112,6 @@ export type ProofObject =
 export interface SignResponse {
 	proofJwt?: string;       // single proof (legacy)
 	proofs?: ProofObject[];  // batch proofs
-	vpToken?: string;
 	clientAttestation?: string;
 	clientAttestationPoP?: string;
 	dpopKeyId?: string;
@@ -171,68 +123,20 @@ export interface SignResponse {
 	interval?: number;
 	/** decrypt_credential_response: how many credentials the decrypted response issued. */
 	credentialCount?: number;
-	/** sign_presentation (direct_post.jwt): the compact JWE the engine posts as `response`. */
-	responseJwe?: string;
 }
 
-/**
- * Sign request handler callback type
- */
 /** A sign request as a registered handler sees it: never the transport-only decrypt action. */
 export type SignHandlerRequest = SignRequest & { action: SignHandlerAction };
 
 export type SignRequestHandler = (request: SignHandlerRequest) => Promise<SignResponse>;
 
-/**
- * Credential match request from server
- * Sent when server needs client to match credentials locally for privacy
- */
-export interface MatchRequest {
-	flowId: string;
-	messageId: string;
-	dcqlQuery: DcqlQuery.Input;
-}
-
-/**
- * Credential match response to send back to server.
- * Returns the wallet inventory match result.
- */
-export type MatchResponse = CredentialsMatchedResult;
-
-/**
- * Match request handler callback type
- */
-export type MatchRequestHandler = (request: MatchRequest) => Promise<MatchResponse>;
-
-// Short because engines without no-match handling never answer.
-const NO_MATCH_RESPONSE_TIMEOUT_MS = 10000;
-
-/**
- * Flow action message to send to server
- */
-export interface FlowAction {
-	flowId: string;
-	action: string;
-	payload: Record<string, unknown>;
-}
-
-/**
- * WebSocket Transport implementation
- */
-export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
+export class OIDFlowWebSocketTransport {
 	private ws: WebSocket | null = null;
-	private wsUrl: string;
-	private authToken: string;
-	private tenantId: string;
-
 	private currentFlowId: string | null = null;
 
 	private pending = new Map<string, PendingRequest>();
-	private progressCallbacks = new Set<(event: OIDFlowProgressEvent) => void>();
 	private errorCallbacks = new Set<(error: Error) => void>();
 	private signHandlers = new Set<SignRequestHandler>();
-	private matchHandlers = new Set<MatchRequestHandler>();
-	private vpCredentialCache = new Map<string, { credentialRaw: string; disclosedClaims: ClaimPath[] }>();
 	/** Client-held OID4VCI response-encryption keys and what they decrypted, per flow. */
 	private responseKeys = new ClientHeldEncryptionKeys();
 	/**
@@ -246,166 +150,70 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	 * Bounded; forgotten when the engine ends the flow or the socket closes.
 	 */
 	#flowAborts = new Map<string, AbortController>();
-	/** Flows whose DCQL asks for a zkp_req presentation: their sign request is held to the same policy. */
-	private zkpReqFlows = new Set<string>();
 
-	private reconnectAttempts = 0;
-	private maxReconnectAttempts = 5;
-	private reconnectDelay = 1000;
+	private disposed = false;
 	private requestTimeout = 60000; // 60 seconds
+	private opening?: ReturnType<typeof createDeferred<void>>;
 
-	private connectionPromise: Promise<void> | null = null;
-
-	private trustEvaluators: TrustEvaluators;
-
-	private authFailed = false;
-
-	constructor(wsUrl: string, authToken: string, tenantId: string = 'default', trustEvaluators?: TrustEvaluators) {
-		this.wsUrl = wsUrl;
-		this.authToken = authToken;
-		this.tenantId = tenantId;
-		// No evaluator supplied means no PDP to ask, which TrustTypes defines as
-		// `unknown` rather than a rejection. `trusted` stays false either way.
-		this.trustEvaluators = trustEvaluators ?? {
-			evaluateIssuerTrust: async () => ({
-				trusted: false,
-				status: TrustStatusEnum.UNKNOWN,
-			}),
-			evaluateVerifierTrust: async () => ({
-				trusted: false,
-				status: TrustStatusEnum.UNKNOWN,
-			}),
-		};
-	}
+	constructor(
+		private readonly wsUrl: string,
+		private readonly authToken: string,
+		private readonly tenantId = 'default',
+		private readonly evaluateIssuerTrust?: IssuerTrustEvaluator,
+	) {}
 
 	// ===== Connection Lifecycle =====
 
 	async connect(): Promise<void> {
-		// If already connecting, return the existing promise
-		if (this.connectionPromise) {
-			return this.connectionPromise;
-		}
+		if (this.disposed) throw new Error('WebSocket disconnected');
+		if (this.opening) return this.opening.promise;
+		if (this.isConnected()) return;
 
-		// If already connected, return immediately
-		if (this.isConnected()) {
-			return Promise.resolve();
-		}
-
-		this.connectionPromise = new Promise((resolve, reject) => {
+		const url = new URL(this.wsUrl);
+		url.searchParams.set('tenant_id', this.tenantId);
+		const socket = new WebSocket(url);
+		this.ws = socket;
+		const opening = createDeferred<void>();
+		this.opening = opening;
+		const timeout = setTimeout(() => {
+			opening.reject(new Error('WebSocket connection timed out'));
+			this.disconnect();
+		}, 10_000);
+		socket.onopen = () => {
+			if (this.ws !== socket) return;
 			try {
-				const url = new URL(this.wsUrl);
-				url.searchParams.set('tenant_id', this.tenantId);
-
-				logger.debug('WebSocket connect attempt', {
-					hasAuthToken: !!this.authToken,
-					tenantId: this.tenantId,
-					reconnectAttemptsUsed: this.reconnectAttempts,
-					maxReconnectAttempts: this.maxReconnectAttempts,
-					visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-					online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
-				});
-
-				this.ws = new WebSocket(url);
-
-				this.ws.onopen = () => {
-					logger.debug('WebSocket connected, sending handshake', {
-						hasAuthToken: !!this.authToken,
-						tenantId: this.tenantId,
-						pendingRequests: this.pending.size,
-					});
-
-					// Send auth token as first message for security (avoids logging in URL)
-					try {
-						if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-							this.ws.send(
-								JSON.stringify({
-									type: 'handshake',
-									app_token: this.authToken,
-								})
-							);
-						}
-					} catch (e) {
-						logger.error('Failed to send auth message over WebSocket:', e);
-					}
-					this.reconnectAttempts = 0;
-					this.connectionPromise = null;
-					resolve();
-				};
-
-				this.ws.onerror = (event) => {
-					logger.error('WebSocket error:', {
-						event,
-						readyState: this.ws?.readyState,
-						visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-						online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
-						reconnectAttemptsUsed: this.reconnectAttempts,
-					});
-					this.connectionPromise = null;
-					reject(new Error('WebSocket connection failed'));
-				};
-
-				this.ws.onmessage = (event) => {
-					try {
-						const message = JSON.parse(event.data) as ServerMessage;
-						this.handleMessage(message);
-					} catch (e) {
-						logger.error('Failed to parse WebSocket message:', e);
-					}
-				};
-
-				this.ws.onclose = (event) => {
-					this.handleDisconnect(event);
-				};
+				socket.send(JSON.stringify({ type: 'handshake', app_token: this.authToken }));
+				opening.resolve();
 			} catch (error) {
-				this.connectionPromise = null;
-				reject(error);
+				opening.reject(error);
+				socket.close();
 			}
-		});
-
-		return this.connectionPromise;
-	}
-
-	async disconnect(): Promise<void> {
-		if (this.ws) {
-			// Cancel all pending requests
-			Array.from(this.pending.entries()).forEach(([id, pending]) => {
-				clearTimeout(pending.timeout);
-				pending.reject(new Error('WebSocket disconnected'));
-			});
-			this.pending.clear();
-
-			this.ws.close(1000, 'Client disconnect');
-			this.ws = null;
+		};
+		socket.onerror = () => opening.reject(new Error('WebSocket connection failed'));
+		socket.onmessage = async event => {
+			if (this.ws !== socket) return;
+			try {
+				await this.handleMessage(JSON.parse(event.data));
+			} catch {
+				logger.error('Failed to process issuance message');
+			}
+		};
+		socket.onclose = () => {
+			if (this.ws === socket) this.handleDisconnect();
+		};
+		try {
+			await opening.promise;
+		} finally {
+			clearTimeout(timeout);
+			if (this.opening === opening) this.opening = undefined;
 		}
-		this.currentFlowId = null;
-		this.connectionPromise = null;
-		this.vpCredentialCache.clear();
-		this.responseKeys.clear();
-		this.#abortAllFlows();
-		this.zkpReqFlows.clear();
 	}
 
-	/**
-	 * The wallet's zkp_req policy for one consumption point: remembers the flow as a zkp_req flow
-	 * when its DCQL asks for one, and returns the reason to refuse it, or null.
-	 */
-	private zkpReqRefusalOf(flowId: string, dcqlQuery: unknown, verifiedRequest: unknown): string | null {
-		if (!requestsZkpReq(dcqlQuery)) {
-			return null;
-		}
-		this.zkpReqFlows.add(flowId);
-		return zkpReqRefusal(mapVerifiedRequest(verifiedRequest), 'not-yet-known');
-	}
-
-	/** Tell the engine the wallet declines the request (it answers the verifier access_denied). */
-	private declineFlow(flowId: string, reason: string): void {
-		this.ws?.send(JSON.stringify({
-			type: 'flow_action',
-			flow_id: flowId,
-			action: 'decline',
-			timestamp: new Date().toISOString(),
-			payload: { reason },
-		}));
+	disconnect(): void {
+		this.disposed = true;
+		const socket = this.ws;
+		this.handleDisconnect();
+		socket?.close(1000, 'Client disconnect');
 	}
 
 	/**
@@ -440,7 +248,9 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (!flowId) {
 			return;
 		}
-		this.forgetFlow(flowId);
+		this.currentFlowId = null;
+		this.responseKeys.drop(flowId);
+		this.#flowController(flowId).abort();
 		// Settle that flow's own pending request; nothing a newer flow holds is touched.
 		const pending = this.pending.get(flowId);
 		if (pending) {
@@ -448,21 +258,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			this.pending.delete(flowId);
 			pending.reject(new Error(RELEASED_FLOW_ERROR));
 		}
-	}
-
-	/**
-	 * Detach a flow the wallet is done with (released locally, or refused by policy) from the active
-	 * context: a flow started next gets a fresh id instead of inheriting this one, its key and policy
-	 * marker are dropped, and it is remembered (bounded) so that late sign, decrypt and match requests
-	 * for it are refused. Only this flow's own entries are touched.
-	 */
-	private forgetFlow(flowId: string): void {
-		if (this.currentFlowId === flowId) {
-			this.currentFlowId = null;
-		}
-		this.zkpReqFlows.delete(flowId);
-		this.responseKeys.drop(flowId);
-		this.#flowController(flowId).abort();
 	}
 
 	/**
@@ -500,17 +295,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		this.#flowAborts.clear();
 	}
 
-	/**
-	 * Reset the reconnect attempt counter so that a manually-triggered reconnect
-	 * (e.g. from visibilitychange / online events) gets a fresh retry budget.
-	 * Without this, once the 5 automatic retries are exhausted the transport
-	 * stops retrying automatically, even though it can still be reconnected
-	 * manually if the backend comes back a few seconds later.
-	 */
-	resetReconnectAttempts(): void {
-		this.reconnectAttempts = 0;
-	}
-
 	isConnected(): boolean {
 		return this.ws?.readyState === WebSocket.OPEN;
 	}
@@ -546,27 +330,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				credential_offer_uri: params.credentialOfferUri,
 				offer: params.credentialOffer,
 				redirect_uri: params.redirectUri,  // Include redirect URI for authorization code flow continuation
-				// Wire names match go-wallet-backend's FlowStartMessage exactly
-				// (internal/engine/messages.go) - see OID4VCITypes.ts for why
-				// these are generated transport-agnostically, once, upstream
-				// of this WebSocket-specific encoding.
-				client_attestation: params.clientAttestation,
-				client_attestation_pop: params.clientAttestationPoP,
-			});
-
-			return this.mapOID4VCIResponse(response);
-		}
-
-		if (params.holderBinding && params.credentialConfigurationId) {
-			// Phase 2: User consented, provide holder binding
-			const response = await this.send({
-				type: 'flow_action',
-				action: 'consent',
-				payload: {
-					holder_public_key: params.holderBinding.publicKeyJwk,
-					holder_binding_method: params.holderBinding.method,
-					credential_configuration_id: params.credentialConfigurationId,
-				},
 			});
 
 			return this.mapOID4VCIResponse(response);
@@ -797,227 +560,16 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		return displayMetadataOnly(entry.credential_metadata) ?? shared;
 	}
 
-	// ===== OID4VP Flow =====
-
-	async startOID4VPFlow(params: OID4VPFlowParams): Promise<OID4VPFlowResult> {
-		if (params.requestUriRef && params.clientId && !params.selectedCredentials) {
-			// Phase 1: Start flow with authorization request
-			const response = await this.send({
-				type: 'flow_start',
-				protocol: 'oid4vp',
-				request_uri_ref: params.requestUriRef,
-				client_id: params.clientId,
-			});
-
-			return this.mapOID4VPResponse(response);
-		}
-
-		if (params.selectedCredentials) {
-			// Cache locally for sign handler, per use of a credential in a query: the
-			// same credential can answer several queries, each with its own claims.
-			for (const c of params.selectedCredentials) {
-				this.vpCredentialCache.set(vpCacheKey(c.walletCredentialRef, c.credentialQueryId), {
-					credentialRaw: c.credentialRaw,
-					disclosedClaims: c.disclosedClaims ?? [],
-				});
-			}
-
-			const response = await this.send({
-				type: 'flow_action',
-				action: 'consent',
-				payload: {
-					selected_credentials: params.selectedCredentials.map(c => ({
-						credential_id: c.walletCredentialRef,
-						credential_query_id: c.credentialQueryId,
-						// The engine and other wallet SDKs speak "."-joined claim paths.
-						disclosed_claims: (c.disclosedClaims ?? []).map(path => path.join('.')),
-					})),
-				},
-			});
-			return this.mapOID4VPResponse(response);
-		}
-
-		throw new Error('Invalid OID4VP flow params: no valid entry point or continuation');
-	}
-
-	/**
-	 * Tell the engine that local DCQL matching came up empty, as a
-	 * `credentials_matched` flow action with no matches.
-	 */
-	async reportNoMatchingCredentials(
-		timeoutMs: number = NO_MATCH_RESPONSE_TIMEOUT_MS,
-	): Promise<OID4VPFlowResult | null> {
-		if (!this.isConnected()) {
-			logger.warn('Cannot report no matching credentials: WebSocket not connected');
-			return null;
-		}
-
-		// The engine cancels a connection's flows when it drops, so there is nothing to notify.
-		if (!this.currentFlowId) {
-			logger.warn('Cannot report no matching credentials: no active flow');
-			return null;
-		}
-
-		try {
-			const response = await this.send({
-				type: 'flow_action',
-				flow_id: this.currentFlowId,
-				action: 'credentials_matched',
-				// No no_match_reason: it would tell the backend what the user holds.
-				payload: { matches: [] },
-			}, timeoutMs);
-
-			return this.mapOID4VPResponse(response);
-		} catch (err) {
-			logger.warn('No engine answer to credentials_matched:', err instanceof Error ? err.message : err);
-			return null;
-		}
-	}
-
-	private mapOID4VPResponse(response: ServerMessage): OID4VPFlowResult {
-		if (response.type === 'error' || response.type === 'flow_error') {
-			const error = response.error as {
-				code?: string;
-				message?: string;
-				details?: Record<string, unknown>;
-			} | undefined;
-
-			return {
-				success: false,
-				error: {
-					code: error?.code ?? 'UNKNOWN_ERROR',
-					message: error?.message ?? 'Unknown error',
-					...(error?.details ? { details: error.details } : {}),
-				},
-			};
-		}
-
-		const result: OID4VPFlowResult = {
-			success: true,
-		};
-
-		const payload = response.payload as Record<string, unknown> | undefined;
-
-		// Credential selection phase (from credential_selection progress)
-		if (payload?.dcql_query) {
-			result.dcqlQuery = payload.dcql_query as DcqlQuery.Input;
-		}
-		if (payload?.verifier) {
-			result.verifierInfo = mapVerifierInfo(payload.verifier as Record<string, unknown>);
-		}
-		if (payload?.verified_request) {
-			result.verifiedRequest = mapVerifiedRequest(payload.verified_request);
-		}
-
-		// Fail-safe: whatever message resolved the flow, a zkp_req request that does not meet the
-		// wallet's policy never comes back as a usable result.
-		if (requestsZkpReq(payload?.dcql_query)) {
-			const refusal = zkpReqRefusal(result.verifiedRequest, 'not-yet-known');
-			if (refusal) {
-				return { success: false, error: { code: ZKP_REQ_REFUSED, message: refusal } };
-			}
-		}
-
-		// Extract purpose from DCQL credential_sets
-		const credentialSets = (payload?.dcql_query as any)?.credential_sets;
-		if (credentialSets?.[0]?.purpose && result.verifierInfo) {
-			result.verifierInfo.purpose = credentialSets[0].purpose;
-		}
-
-		// Presentation definition phase
-		if (response.presentation_definition) {
-			result.presentationDefinition = response.presentation_definition as OID4VPFlowResult['presentationDefinition'];
-		}
-		if (response.conformant_credentials) {
-			// Convert from object to Map if needed
-			const creds = response.conformant_credentials;
-			if (creds instanceof Map) {
-				result.conformantCredentials = creds;
-			} else if (typeof creds === 'object') {
-				result.conformantCredentials = new Map(Object.entries(creds));
-			}
-		}
-		if (response.transaction_data) {
-			result.transactionData = response.transaction_data as OID4VPFlowResult['transactionData'];
-		}
-
-		// Submission result
-		if (response.redirect_uri) {
-			result.redirectUri = response.redirect_uri as string;
-		}
-		if (response.response_data) {
-			result.responseData = response.response_data;
-		}
-
-		return result;
-	}
-
-	// ===== Generic Request =====
-
-	async request<T>(flowRequest: OIDFlowRequest): Promise<OIDFlowResponse<T>> {
-		try {
-			const response = await this.send({
-				type: 'generic.request',
-				flowType: flowRequest.type,
-				action: flowRequest.action,
-				payload: flowRequest.payload,
-			});
-
-			if (response.type === 'error' || response.type === 'flow_error') {
-				return {
-					success: false,
-					error: {
-						code: (response.error as { code?: string })?.code ?? 'UNKNOWN_ERROR',
-						message: (response.error as { message?: string })?.message ?? 'Unknown error',
-					},
-				};
-			}
-
-			return {
-				success: true,
-				data: response.data as T,
-			};
-		} catch (error) {
-			return {
-				success: false,
-				error: {
-					code: 'WEBSOCKET_ERROR',
-					message: error instanceof Error ? error.message : 'Unknown error',
-				},
-			};
-		}
-	}
-
 	// ===== Event Subscriptions =====
-
-	onProgress(callback: (event: OIDFlowProgressEvent) => void): () => void {
-		this.progressCallbacks.add(callback);
-		return () => this.progressCallbacks.delete(callback);
-	}
 
 	onError(callback: (error: Error) => void): () => void {
 		this.errorCallbacks.add(callback);
 		return () => this.errorCallbacks.delete(callback);
 	}
 
-	/**
-	 * Register a handler for sign requests from the server.
-	 * When the server needs a signature (proof or VP), it sends a sign_request.
-	 * The handler should generate the signature and return it.
-	 */
 	onSignRequest(handler: SignRequestHandler): () => void {
 		this.signHandlers.add(handler);
 		return () => this.signHandlers.delete(handler);
-	}
-
-	/**
-	 * Register a handler for credential match requests initiated by the server.
-	 * The server sends a match_request containing a presentation definition;
-	 * the handler evaluates it against local credentials and returns matching IDs/formats.
-	 */
-	onMatchRequest(handler: MatchRequestHandler): () => void {
-		this.matchHandlers.add(handler);
-		return () => this.matchHandlers.delete(handler);
 	}
 
 	// ===== Internal Methods =====
@@ -1033,11 +585,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			const stage = (message.step as string) || (message.stage as string);
 			const payload = message.payload as Record<string, unknown> | undefined;
 
-			// trust integration
-			if (
-				(stage === 'evaluating_trust' || stage === 'evaluating_verifier_trust') &&
-				payload?.trust_evaluation_required
-			) {
+			if (stage === 'evaluating_trust' && payload?.trust_evaluation_required) {
 				await this.handleTrustEvaluationStep(flowId, payload);
 			}
 
@@ -1059,35 +607,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				this.#selectAllCredentialConfigurations(flowId, payload?.available_credentials);
 			}
 
-			if (stage === 'credential_selection') {
-				// A zkp_req request that does not meet the wallet's policy is refused before any selection
-				// UI: the engine is told to decline (it answers the verifier access_denied), and the result
-				// the caller gets is the refusal (mapOID4VPResponse applies the same policy).
-				if (this.zkpReqRefusalOf(flowId, payload?.dcql_query, payload?.verified_request)) {
-					this.declineFlow(flowId, 'zkp_req_policy');
-					// The refused flow leaves the active context: the engine's answer to the decline must
-					// not meet a flow started in the meantime.
-					this.forgetFlow(flowId);
-				}
-
-				// Resolve pending request to trigger credential selection UI
-				const pending = this.pending.get(flowId);
-				if (pending) {
-					clearTimeout(pending.timeout);
-					this.pending.delete(flowId);
-					pending.resolve(message);
-				}
-			}
-
-			if (!released) {
-				this.emitProgress({
-					flowId,
-					stage,
-					progress: message.progress as number | undefined,
-					message: message.message as string | undefined,
-					payload: message.payload,
-				});
-			}
 			return;
 		}
 
@@ -1097,14 +616,16 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			return;
 		}
 
-		// Handle match requests from server (privacy-preserving credential matching)
+		// The issuance socket never reads or matches the credential inventory.
 		if (type === 'match_request' || type === 'match_credentials') {
-			this.handleMatchRequest(message);
+			this.ws?.send(JSON.stringify({
+				type: 'match_response', flow_id: flowId, message_id: message.message_id ?? message.messageId,
+				error: 'Credential matching unsupported', timestamp: new Date().toISOString(),
+			}));
 			return;
 		}
 
 		if (type === 'error' && !flowId && message.code === 'AUTH_FAILED') {
-			this.authFailed = true;
 			this.emitError(new OIDFlowError({
 				code: message.code as string,
 				message: (message.message as string) ?? 'Authentication failed',
@@ -1126,11 +647,9 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (type === 'flow_complete' || type === 'flow_error' || type === 'error') {
 			this.responseKeys.drop(flowId);
 			this.#endFlow(flowId);
-			this.zkpReqFlows.delete(flowId);
 			if (this.currentFlowId === flowId) {
 				// The flow the wallet considers active is over, whether or not a request is waiting on it.
 				this.currentFlowId = null;
-				this.vpCredentialCache.clear();
 			}
 		}
 
@@ -1139,12 +658,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (pending) {
 			clearTimeout(pending.timeout);
 			this.pending.delete(flowId);
-
-			// Clear flow context on terminal messages
-			if (type === 'flow_complete' || type === 'flow_error' || type === 'error') {
-				this.currentFlowId = null;
-				this.vpCredentialCache.clear();
-			}
 
 			// Resolve all non-progress, non-sign_request messages (including error/flow_error)
 			// so higher-level callers can uniformly map them into success/error results.
@@ -1274,63 +787,19 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			context?: Record<string, unknown>;
 		} | undefined;
 
-		if (!request?.subject_id) {
-			logger.error('[WS Transport] Trust evaluation request missing subject_id');
-			this.ws?.send(JSON.stringify({
-				type: 'flow_action',
-				flow_id: flowId,
-				action: 'trust_result',
-				timestamp: new Date().toISOString(),
-				payload: { trusted: false, reason: 'Missing subject_id' },
-			}));
-			return;
+		if (!request?.subject_id || request.subject_type !== 'credential_issuer') {
+			return this.sendTrustResult(flowId, signal, { trusted: false, reason: 'Expected a credential issuer' });
 		}
 
 		try {
-			let result: { trusted: boolean; status?: TrustStatusEnum; metadata?: Record<string, unknown> } | null = null;
-
-			switch (request.subject_type) {
-				case 'credential_issuer':
-					result = await this.trustEvaluators.evaluateIssuerTrust({
-						issuerId: request.subject_id,
-						keyMaterial: request.key_material ? {
-							type: request.key_material.type as 'jwk' | 'x5c',
-							key: request.key_material.x5c ?? request.key_material.jwk,
-						} : undefined,
-						context: request.context,
-					});
-					break;
-				case 'credential_verifier':
-					const scheme = (request.context?.client_id_scheme as string) || 'x509_san_dns';
-					const clientId = request.subject_id;
-
-					let identifier = clientId;
-					if (scheme === 'x509_san_dns' && clientId.startsWith('x509_san_dns:')) {
-						identifier = clientId.slice('x509_san_dns:'.length);
-					}
-
-					result = await this.trustEvaluators.evaluateVerifierTrust({
-						clientIdScheme: {
-							scheme: scheme as 'x509_san_dns' | 'did' | 'https' | 'pre-registered',
-							clientId,
-							identifier,
-						},
-						keyMaterial: request.key_material
-							? {
-								type: request.key_material.type as 'jwk' | 'x5c' | 'kid',
-								key: request.key_material.x5c ?? request.key_material.jwk
-							}
-							: {
-								type: 'kid' as const,
-								key: ''
-							},
-						responseUri: request.context?.response_uri as string | undefined,
-					});
-					break;
-				default:
-					throw new Error(`Unknown subject_type for trust evaluation: ${request.subject_type}`);
-			}
-
+			const result = await this.evaluateIssuerTrust?.({
+				issuerId: request.subject_id,
+				keyMaterial: request.key_material ? {
+					type: request.key_material.type as 'jwk' | 'x5c',
+					key: request.key_material.x5c ?? request.key_material.jwk,
+				} : undefined,
+				context: request.context,
+			});
 			this.sendTrustResult(flowId, signal, {
 				trusted: result?.trusted ?? false,
 				framework: result?.metadata?.framework as string | undefined,
@@ -1364,12 +833,18 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 	 */
 	private async handleSignRequest(message: ServerMessage): Promise<void> {
 		const flowId = (message.flow_id as string) || (message.flowId as string) || '';
+		const messageId = (message.message_id as string) || (message.messageId as string) || '';
+		const signal = this.#flowController(flowId).signal;
+		if (signal.aborted) return this.sendSignResponse(flowId, messageId, signal, {}, RELEASED_FLOW_ERROR);
+		const { action } = message;
+		if (action !== 'generate_proof' && action !== 'sign_client_auth' && action !== 'decrypt_credential_response') {
+			return this.sendSignResponse(flowId, messageId, signal, {}, 'Unsupported sign action', 'SIGN_REFUSED');
+		}
 		const rawParams = (message.params as Record<string, unknown>) || {};
-
 		const request: SignRequest = {
 			flowId,
-			messageId: (message.message_id as string) || (message.messageId as string) || '',
-			action: message.action as SignRequest['action'],
+			messageId,
+			action,
 			params: {
 				audience: rawParams.audience as string | undefined,
 				issuer: rawParams.issuer as string | undefined,
@@ -1377,8 +852,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				proofType: rawParams.proof_type as string | undefined,
 				proofTypesSupported: rawParams.proof_types_supported as SignRequest['params']['proofTypesSupported'],
 				count: rawParams.count as number | undefined,
-				responseUri: rawParams.response_uri as string | undefined,
-				verifierJwkThumbprint: rawParams.verifier_jwk_thumbprint as string | undefined,
 				htm: rawParams.htm as string | undefined,
 				htu: rawParams.htu as string | undefined,
 				dpopNonce: rawParams.dpop_nonce as string | undefined,
@@ -1389,53 +862,8 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				jwe: rawParams.jwe as string | undefined,
 				deferred: rawParams.deferred as boolean | undefined,
 				credentialConfigurationId: rawParams.credential_configuration_id as string | undefined,
-				responseEncryption: rawParams.response_encryption as SignRequest['params']['responseEncryption'],
-				state: rawParams.state as string | undefined,
-				verifiedRequest: mapVerifiedRequest(rawParams.verified_request),
-				credentialsToInclude: (
-					rawParams.credentials_to_include as Array<{
-						credential_id: string;
-						credential_query_id?: string;
-						disclosed_claims?: string[];
-					}> | undefined
-				)?.map(c => {
-					const cached = this.vpCredentialCache.get(vpCacheKey(c.credential_id, c.credential_query_id));
-					const echoed = new Set(c.disclosed_claims ?? []);
-					return {
-						credentialId: c.credential_id,
-						credentialQueryId: c.credential_query_id,
-						// The engine's "."-joined paths lose dots in claim names and null
-						// wildcards, so keep the consented paths, narrowed to what the engine sent.
-						disclosedClaims: cached?.disclosedClaims.filter(path => echoed.has(path.join('.'))),
-						credentialRaw: cached?.credentialRaw,
-					};
-				}),
 			},
 		};
-
-		const signal = this.#flowController(request.flowId).signal;
-
-		// A flow the wallet released locally gets no key, no signature and no decryption.
-		if (signal.aborted) {
-			this.sendSignResponse(request.flowId, request.messageId, signal, {}, RELEASED_FLOW_ERROR);
-			return;
-		}
-
-		if (request.action === 'sign_presentation' && ('transaction_data' in rawParams || 'transaction_data' in message)) {
-			this.sendSignResponse(request.flowId, request.messageId, signal, {}, 'Transaction signing unavailable', 'UNSUPPORTED_TRANSACTION_DATA');
-			return;
-		}
-
-		// A zkp_req presentation is refused unless the request is signed and the response is encrypted;
-		// the refusal path (SIGN_REFUSED) ends the sign request at once instead of leaving it to time out.
-		if (request.action === 'sign_presentation' && this.zkpReqFlows.has(request.flowId)) {
-			const refusal = zkpReqRefusal(request.params.verifiedRequest, request.params.responseEncryption ? 'present' : 'absent');
-			if (refusal) {
-				logger.warn('Refusing a zkp_req sign request that does not meet the wallet policy');
-				this.sendSignResponse(request.flowId, request.messageId, signal, {}, refusal, 'SIGN_REFUSED');
-				return;
-			}
-		}
 
 		// The issuer's response is decrypted here, with the key this wallet
 		// generated for the flow; no sign handler ever sees it.
@@ -1458,38 +886,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				this.sendSignResponse(request.flowId, request.messageId, signal, {}, err instanceof Error ? err.message : 'Response encryption failed');
 				return;
 			}
-		}
-
-		// The mdoc session transcript binds to the verifier's encryption key, so for
-		// direct_post.jwt its thumbprint comes from the very key the response is
-		// encrypted to (response_encryption.jwk), never from the engine's own value.
-		if (request.action === 'sign_presentation' && request.params.responseEncryption?.jwk) {
-			try {
-				request.params.verifierJwkThumbprint = await verifierJwkThumbprint(request.params.responseEncryption.jwk);
-			} catch {
-				this.sendSignResponse(
-					request.flowId,
-					request.messageId,
-					signal,
-					{},
-					'The verifier response encryption key is unusable',
-				);
-				return;
-			}
-		}
-
-		// Refuse before anything is signed: a known direct_post.jwt request with no
-		// encryption parameters has no safe answer (a vp_token would reach the
-		// engine in clear).
-		if (isDirectPostJwtWithoutEncryption(request)) {
-			this.sendSignResponse(
-				request.flowId,
-				request.messageId,
-				signal,
-				{},
-				'The direct_post.jwt request carries no response encryption parameters',
-			);
-			return;
 		}
 
 		// With no proof types the request is key-only: the issuer wants response
@@ -1548,63 +944,22 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			return;
 		}
 
-		try {
-			const response = await this.finalizeSignResponse(request, handled, responseKey?.jwk);
-			if (responseKey && !this.responseKeys.owns(request.flowId, responseKey.generation)) {
-				// A newer request replaced this one's key (or the flow ended) while the handler ran: its
-				// private key is gone, so advertising the public half would invite a response nobody can
-				// decrypt. Nothing is dropped here: the key now held belongs to the newer request.
-				logger.warn('Refusing to advertise a response-encryption key that was superseded');
-				this.sendSignResponse(
-					request.flowId,
-					request.messageId,
-					signal,
-					{},
-					signal.aborted ? RELEASED_FLOW_ERROR : SUPERSEDED_KEY_ERROR,
-				);
-				return;
-			}
-			this.sendSignResponse(request.flowId, request.messageId, signal, response);
-		} catch (err) {
-			if (responseKey) {
-				this.responseKeys.dropGeneration(request.flowId, responseKey.generation);
-			}
-			const reason = err instanceof ClientHeldEncryptionError ? err.message : 'Response encryption failed';
-			logger.warn('Client-held encryption failed:', reason);
-			this.sendSignResponse(request.flowId, request.messageId, signal, {}, reason);
+		if (responseKey && !this.responseKeys.owns(request.flowId, responseKey.generation)) {
+			// A newer request replaced this one's key (or the flow ended) while the handler ran: its
+			// private key is gone, so advertising the public half would invite a response nobody can
+			// decrypt. Nothing is dropped here: the key now held belongs to the newer request.
+			logger.warn('Refusing to advertise a response-encryption key that was superseded');
+			this.sendSignResponse(
+				request.flowId,
+				request.messageId,
+				signal,
+				{},
+				signal.aborted ? RELEASED_FLOW_ERROR : SUPERSEDED_KEY_ERROR,
+			);
+			return;
 		}
-	}
-
-	/**
-	 * Add what the engine must not produce itself to a handler's sign response:
-	 * the public half of the response-encryption key (generate_proof), or the
-	 * JARM JWE in place of the vp_token (sign_presentation, direct_post.jwt).
-	 */
-	private async finalizeSignResponse(
-		request: SignRequest,
-		response: SignResponse,
-		responseKeyJwk: JWK | undefined,
-	): Promise<SignResponse> {
-		if (request.action === 'generate_proof' && responseKeyJwk) {
-			return { ...response, credentialResponseEncryptionJwk: responseKeyJwk };
-		}
-
-		if (request.action === 'sign_presentation' && request.params.responseEncryption) {
-			// The engine posts only the ciphertext, so the vp_token must not travel
-			// next to it: the response carries nothing but the JWE.
-			if (!response.vpToken) {
-				throw new ClientHeldEncryptionError('The presentation produced no vp_token');
-			}
-			const responseJwe = await buildJarmResponse({
-				vpToken: response.vpToken,
-				audience: request.params.verifiedRequest?.clientId ?? '',
-				state: request.params.state,
-				encryption: request.params.responseEncryption,
-			});
-			return { responseJwe };
-		}
-
-		return response;
+		const response = responseKey ? { ...handled, credentialResponseEncryptionJwk: responseKey.jwk } : handled;
+		this.sendSignResponse(request.flowId, request.messageId, signal, response);
 	}
 
 	/**
@@ -1676,7 +1031,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		} else {
 			if (response.proofJwt) msg.proof_jwt = response.proofJwt;
 			if (response.proofs) msg.proofs = response.proofs;
-			if (response.vpToken) msg.vp_token = response.vpToken;
 			if (response.clientAttestation) msg.client_attestation = response.clientAttestation;
 			if (response.clientAttestationPoP) msg.client_attestation_pop = response.clientAttestationPoP;
 			if (response.dpopKeyId) msg.dpop_key_id = response.dpopKeyId;
@@ -1685,7 +1039,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			if (response.credentialCount !== undefined) msg.credential_count = response.credentialCount;
 			if (response.transactionId) msg.transaction_id = response.transactionId;
 			if (response.interval !== undefined) msg.interval = response.interval;
-			if (response.responseJwe) msg.response_jwe = response.responseJwe;
 		}
 
 		try {
@@ -1695,197 +1048,22 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		}
 	}
 
-	/**
-	 * Handle an incoming match_request from the server.
-	 * The server initiates client-side credential matching by sending a
-	 * presentation definition; the client evaluates it locally and responds
-	 * with the matching credential IDs/formats — credentials never leave the device.
-	 */
-	private async handleMatchRequest(message: ServerMessage): Promise<void> {
-		const flowId = (message.flow_id as string) || (message.flowId as string) || '';
-		const messageId = (message.message_id as string) || (message.messageId as string) || '';
-		const dcqlQuery = message.dcql_query as DcqlQuery.Input | undefined;
-		const signal = this.#flowController(flowId).signal;
-
-		if (!dcqlQuery || typeof dcqlQuery !== 'object') {
-			logger.error('Malformed match request: missing required dcql_query');
-			this.sendMatchResponse(flowId, messageId, signal, { matches: [] }, 'Missing required dcql_query');
-			return;
-		}
-
-		// A flow the wallet released or refused gets no matching.
-		if (signal.aborted) {
-			this.sendMatchResponse(flowId, messageId, signal, { matches: [] }, RELEASED_FLOW_ERROR);
-			return;
-		}
-
-		// The wallet's zkp_req policy applies before anything is matched.
-		const refusal = this.zkpReqRefusalOf(flowId, dcqlQuery, message.verified_request);
-		if (refusal) {
-			logger.warn('Refusing a zkp_req match request that does not meet the wallet policy');
-			this.sendMatchResponse(flowId, messageId, signal, { matches: [] }, refusal);
-			return;
-		}
-
-		const request: MatchRequest = {
-			flowId,
-			messageId,
-			dcqlQuery,
-		};
-
-		if (this.matchHandlers.size === 0) {
-			logger.error('No match handlers registered, cannot respond to match request');
-			this.sendMatchResponse(request.flowId, request.messageId, signal, { matches: [] }, 'No match handler available');
-			return;
-		}
-
-		// Call all handlers until one succeeds
-		let lastError: Error | null = null;
-		for (const handler of this.matchHandlers) {
-			try {
-				const response = await handler(request);
-				this.sendMatchResponse(request.flowId, request.messageId, signal, response);
-				return;
-			} catch (err) {
-				lastError = err instanceof Error ? err : new Error(String(err));
-				logger.warn('Match handler failed:', lastError.message);
-			}
-		}
-
-		// All handlers failed
-		this.sendMatchResponse(
-			request.flowId,
-			request.messageId,
-			signal,
-			{ matches: [] },
-			lastError?.message || 'Credential matching failed'
-		);
-	}
-
-	/**
-	 * Send a match response back to the server
-	 */
-	private sendMatchResponse(
-		flowId: string,
-		messageId: string,
-		signal: AbortSignal,
-		response: MatchResponse,
-		error?: string
-	): void {
-		if (!this.isConnected()) {
-			logger.error('Cannot send match response: WebSocket not connected');
-			return;
-		}
-
-		// A match still running when the flow was released never answers its matches.
-		if (!error && signal.aborted) {
-			response = { matches: [] };
-			error = RELEASED_FLOW_ERROR;
-		}
-
-		const msg: Record<string, unknown> = {
-			type: 'match_response',
-			flow_id: flowId,
-			message_id: messageId,
-			timestamp: new Date().toISOString(),
-		};
-
-		if (error) {
-			msg.error = error;
-		} else {
-			msg.matches = response.matches;
-			if (response.no_match_reason) {
-				msg.no_match_reason = response.no_match_reason;
-			}
-		}
-
-		try {
-			this.ws.send(JSON.stringify(msg));
-		} catch (err) {
-			logger.error('Failed to send match response:', err);
-		}
-	}
-
-	private handleDisconnect(event: CloseEvent): void {
-		logger.debug('WebSocket closed', {
-			code: event.code,
-			reason: event.reason,
-			wasClean: event.wasClean,
-			visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-			online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
-			reconnectAttemptsUsed: this.reconnectAttempts,
-			maxReconnectAttempts: this.maxReconnectAttempts,
-		});
-
-		// Reject all pending requests
-		Array.from(this.pending.entries()).forEach(([id, pending]) => {
+	// A dropped socket ends the current flow. Only a new issuance can reconnect.
+	private handleDisconnect(): void {
+		this.opening?.reject(new Error('WebSocket disconnected'));
+		this.opening = undefined;
+		for (const pending of this.pending.values()) {
 			clearTimeout(pending.timeout);
 			pending.reject(new Error('WebSocket disconnected'));
-		});
+		}
 		this.pending.clear();
-
-		// Reset connection state
 		this.ws = null;
-		this.connectionPromise = null;
 		this.currentFlowId = null;
-		this.vpCredentialCache.clear();
 		this.responseKeys.clear();
 		this.#abortAllFlows();
-		this.zkpReqFlows.clear();
-
-		// Don't reconnect if it was a clean close
-		if (event.code === 1000) {
-			return;
-		}
-
-		if (this.authFailed) {
-			logger.warn('WebSocket closed after auth failure; not reconnecting');
-			return;
-		}
-
-		// Mobile WebViews may suspend networking while app is backgrounded during
-		// external OAuth redirects. Avoid consuming reconnect attempts until the app
-		// is visible again; foreground logic will trigger reconnect.
-		if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-			logger.debug('WebSocket disconnected while app not visible; deferring reconnect attempts');
-			// TODO: Notify subscribers of the disconnect (e.g. via a dedicated onDisconnect
-			// callback) so that consumer state (isConnected in OIDFlowTransportContext) stays
-			// accurate while the app is backgrounded. Currently the stale window only exists
-			// while the UI is not visible, and the foreground reconnect handler corrects it.
-			return;
-		}
-
-		// Attempt reconnect with exponential backoff
-		if (this.reconnectAttempts < this.maxReconnectAttempts) {
-			const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts);
-			this.reconnectAttempts++;
-
-			logger.debug('WebSocket reconnect scheduled', {
-				delayMs: delay,
-				attempt: this.reconnectAttempts,
-				maxReconnectAttempts: this.maxReconnectAttempts,
-				online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
-				visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-			});
-
-			setTimeout(() => {
-				this.connect().catch((error) => {
-					logger.error('WebSocket reconnect failed:', error);
-					this.emitError(new Error('WebSocket reconnection failed'));
-				});
-			}, delay);
-		} else {
-			logger.error('WebSocket reconnect budget exhausted', {
-				reconnectAttemptsUsed: this.reconnectAttempts,
-				maxReconnectAttempts: this.maxReconnectAttempts,
-				online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
-				visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
-			});
-			this.emitError(new Error('WebSocket connection lost after max reconnect attempts'));
-		}
 	}
 
-	private send(message: Record<string, unknown>, timeoutMs: number = this.requestTimeout): Promise<ServerMessage> {
+	private send(message: Record<string, unknown>): Promise<ServerMessage> {
 		return new Promise((resolve, reject) => {
 			if (!this.isConnected()) {
 				reject(new Error('WebSocket not connected'));
@@ -1907,7 +1085,7 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 					this.pending.delete(flowId);
 					reject(new Error('Request timeout'));
 				}
-			}, timeoutMs);
+			}, this.requestTimeout);
 
 			// Store pending request
 			this.pending.set(flowId, { resolve, reject, flowId, timeout });
@@ -1923,16 +1101,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		});
 	}
 
-	private emitProgress(event: OIDFlowProgressEvent): void {
-		Array.from(this.progressCallbacks).forEach(callback => {
-			try {
-				callback(event);
-			} catch (e) {
-				logger.error('Error in progress callback:', e);
-			}
-		});
-	}
-
 	private emitError(error: Error): void {
 		Array.from(this.errorCallbacks).forEach(callback => {
 			try {
@@ -1942,68 +1110,12 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			}
 		});
 	}
-
-	/**
-	 * Update the auth token (e.g., after token refresh)
-	 */
-	updateAuthToken(token: string, tenantId?: string): void {
-		this.authToken = token;
-		this.authFailed = false;   // new token → allow reconnecting again
-		if (tenantId !== undefined) {
-			this.tenantId = tenantId;
-		}
-	}
-
-	/**
-	 * Send a flow action to the server.
-	 * Used for responding to server requests during a flow (e.g., credential matching).
-	 */
-	sendFlowAction(action: FlowAction): void {
-		if (!this.isConnected()) {
-			logger.error('Cannot send flow action: WebSocket not connected');
-			return;
-		}
-
-		const msg = {
-			type: 'flow_action',
-			flow_id: action.flowId,
-			action: action.action,
-			payload: action.payload,
-			timestamp: new Date().toISOString(),
-		};
-
-		try {
-			this.ws!.send(JSON.stringify(msg));
-			logger.debug('[WS Transport] Sent flow action:', action.action);
-		} catch (err) {
-			logger.error('Failed to send flow action:', err);
-		}
-	}
-
-	/**
-	 * Get the current connection state
-	 */
-	getConnectionState(): {
-		connected: boolean;
-		reconnectAttempts: number;
-		pendingRequests: number;
-	} {
-		return {
-			connected: this.isConnected(),
-			reconnectAttempts: this.reconnectAttempts,
-			pendingRequests: this.pending.size,
-		};
-	}
 }
 
 // =============================================================================
 // Utility Functions
 // =============================================================================
 
-/**
- * Parse a logo value from the backend.
- * Handles both string URLs and object formats with a `uri` field.
- */
 /** The members of a plain response's `credential_metadata` the wallet accepts from the engine. */
 const PLAIN_RESPONSE_METADATA_MEMBERS = ['display', 'claims'] as const;
 
@@ -2135,101 +1247,7 @@ function mapFailures(
 		}));
 }
 
-/** A presentation whose verified response mode is direct_post.jwt but that carries no response_encryption. */
-function isDirectPostJwtWithoutEncryption(request: SignRequest): boolean {
-	return (
-		request.action === 'sign_presentation' &&
-		request.params.verifiedRequest?.responseMode === 'direct_post.jwt' &&
-		!request.params.responseEncryption
-	);
-}
-
 /** Whether a generate_proof request names any proof type the wallet should produce. */
 function hasProofTypes(proofTypesSupported: unknown): boolean {
 	return !!proofTypesSupported && typeof proofTypesSupported === 'object' && Object.keys(proofTypesSupported).length > 0;
-}
-
-/**
- * Key for `vpCredentialCache`: one entry per use of a credential in a query.
- * JSON keeps the two ids apart whatever characters they contain.
- */
-function vpCacheKey(credentialId: string, credentialQueryId: string | undefined): string {
-	return JSON.stringify([credentialId, credentialQueryId ?? null]);
-}
-
-const SIGNATURE_VERIFICATIONS = ['verified', 'deferred', 'none'] as const;
-
-/** The whole `verified_request` object; members the wallet does not understand are ignored. */
-function mapVerifiedRequest(raw: unknown): OID4VPVerifiedRequest | undefined {
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-		return undefined;
-	}
-	const v = raw as Record<string, unknown>;
-	const signatureVerification = SIGNATURE_VERIFICATIONS.find((value) => value === v.signature_verification);
-	return {
-		clientId: typeof v.client_id === 'string' ? v.client_id : undefined,
-		clientIdScheme: typeof v.client_id_scheme === 'string' ? v.client_id_scheme : undefined,
-		responseMode: typeof v.response_mode === 'string' ? v.response_mode : undefined,
-		responseUri: typeof v.response_uri === 'string' ? v.response_uri : undefined,
-		// A client that does not know the field reads it as not signed.
-		signed: v.signed === true,
-		signatureVerification,
-		clientMetadata:
-			v.client_metadata && typeof v.client_metadata === 'object' && !Array.isArray(v.client_metadata)
-				? (v.client_metadata as Record<string, unknown>)
-				: undefined,
-	};
-}
-
-function parseLogo(logo: unknown): string | undefined {
-	if (logo == null) return undefined;
-	if (typeof logo === 'string') return logo;
-	if (typeof logo === 'object' && logo !== null) {
-		return (logo as Record<string, unknown>).uri as string | undefined;
-	}
-	return undefined;
-}
-
-/**
- * Map a raw verifier info object from the backend into the typed frontend
- * representation. Handles the backend's snake_case `trusted_status` field
- * as well as the legacy `trusted` boolean.
- */
-function mapVerifierInfo(raw: Record<string, unknown>): OID4VPVerifierInfo {
-	return {
-		name: raw.name as string | undefined,
-		purpose: raw.purpose as string | undefined,
-		trustedStatus: parseTrustStatus(raw.trusted_status, raw.trusted),
-		reason: raw.reason as string | undefined,
-		metadata: raw.metadata as Record<string, unknown> | undefined,
-		domain: raw.domain as string | undefined,
-		logo: parseLogo(raw.logo),
-		clientIdScheme: raw.client_id_scheme as string | undefined,
-		trustFramework: raw.framework as string | undefined,
-	};
-}
-
-/**
- * Parse a trust status value from the backend.
- *
- * Supports:
- * - New wire format: `trusted_status` string ("trusted"|"unknown"|"untrusted")
- * - Legacy wire format: `trusted` boolean → maps true→"trusted", false→"untrusted"
- * - Missing/null → "unknown"
- */
-function parseTrustStatus(
-	trustedStatus: unknown,
-	legacyTrusted?: unknown,
-): TrustStatus {
-	// New format: string tri-state
-	if (typeof trustedStatus === 'string') {
-		if (trustedStatus === 'trusted' || trustedStatus === 'untrusted' || trustedStatus === 'unknown') {
-			return trustedStatus;
-		}
-	}
-	// Legacy format: boolean
-	if (typeof legacyTrusted === 'boolean') {
-		return legacyTrusted ? 'trusted' : 'untrusted';
-	}
-	return 'unknown';
 }

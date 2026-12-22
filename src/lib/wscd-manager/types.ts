@@ -5,11 +5,6 @@ import {
 	WscdHostStrength,
 	WscdContainer,
 } from './resources';
-import {
-	ClaimPath,
-	SessionTranscriptDcApiOptions,
-	SessionTranscriptOptions
-} from '../verifiable-credentials';
 import { JWK } from 'jose';
 
 /**
@@ -21,8 +16,6 @@ import { JWK } from 'jose';
  * in case of the native wrapper implementation.
  */
 export interface IWscdManagerClient extends IWscdOperations {
-	signPresentation(request: PresentationSigningRequest): Promise<Uint8Array>;
-
 	/**
 	 * Disposes of the WSCD Manager Client, releasing any held
 	 * resources and performing necessary cleanup.
@@ -108,26 +101,7 @@ export type WscdKeyAlgorithm = 'ES256' | 'ES384';
  * require cryptographic proofs, without new cryptographic material being created.
  */
 export interface IWscdSignOperations {
-	/**
-	 * Sign as SD-JWT presentation.
-	 */
-	signSdJwtPresentation(request: SignSdJwtPresentationRequest): Promise<string>;
-	/**
-	 * Sign as VCDM2 presentation.
-	 */
-	signVcdm2Presentation(request: SignVcdm2PresentationRequest): Promise<string>;
-	/**
-	 * Generate a device response for mDoc.
-	 */
-	generateDeviceResponse(request: GenerateDeviceResponseRequest): Promise<Uint8Array>;
-	/**
-	 * Generate a device response for mDoc for the DC API.
-	 */
-	generateDeviceResponseForDCAPI(request: GenerateDeviceResponseForDCAPIRequest): Promise<Uint8Array>;
-	/**
-	 * Generate a device response for mDoc with proximity-based authentication.
-	 */
-	generateDeviceResponseWithProximity(request: GenerateDeviceResponseWithProximityRequest): Promise<Uint8Array>;
+	signPresentation(request: PresentationSigningRequest): Promise<Uint8Array>;
 }
 
 /**
@@ -150,8 +124,6 @@ export interface IWscdGenerateOperations {
 
 /**
  * The set of cryptographic operations that a WSCD can perform.
- *
- * @todo add {@link IWscdGenerateOperations} to the operations set.
  */
 export interface IWscdOperations extends IWscdSignOperations, IWscdGenerateOperations {}
 
@@ -200,61 +172,6 @@ export type AuthFactor =
 export type WscdKeyMetadata = {
 	plugin: WscdPlugin;
 	factors: AuthFactor[];
-};
-
-/**
- * Request parameters for signing a SD-JWT presentation.
- */
-export type SignSdJwtPresentationRequest = {
-	nonce: string,
-	audience: string,
-	verifiableCredential: string,
-	transactionDataResponseParams?: {
-		transaction_data_hashes: string[],
-		transaction_data_hashes_alg: string[]
-	}
-};
-
-/**
- * Request parameters for signing a VCDM2 presentation.
- */
-export type SignVcdm2PresentationRequest = {
-	nonce: string,
-	audience: string,
-	verifiableCredentials: unknown[],
-	transactionDataResponseParams?: {
-		transaction_data_hashes: string[],
-		transaction_data_hashes_alg: string[]
-	}
-};
-
-/**
- * Request parameters for generating a device response from a mDoc.
- */
-export type GenerateDeviceResponseRequest = {
-	credential: string,
-	disclosedClaims: ClaimPath[],
-	sessionTranscript: SessionTranscriptOptions,
-};
-
-/**
- * Request parameters for generating a device response from a mDoc
- * for the DC API.
- */
-export type GenerateDeviceResponseForDCAPIRequest = {
-	credential: string,
-	disclosedClaims: ClaimPath[],
-	sessionTranscript: SessionTranscriptDcApiOptions,
-};
-
-/**
- * Request parameters for generating a device response from a mDoc
- * with proximity.
- */
-export type GenerateDeviceResponseWithProximityRequest = {
-	credential: string,
-	disclosedClaims: ClaimPath[],
-	sessionTranscriptBytes: Uint8Array,
 };
 
 /**

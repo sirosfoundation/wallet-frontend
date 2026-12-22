@@ -174,8 +174,6 @@ export function useOIDFlowSignHandler() {
 				return await signClientAuth(request.params, request.flowId);
 			case 'generate_proof':
 				return await generateProof(request.params);
-			case 'sign_presentation':
-				throw new Error('The wallet handles presentation locally');
 			default:
 				throw new Error(`Unknown sign action: ${request.action}`);
 		}

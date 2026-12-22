@@ -6,12 +6,6 @@ import {
 	decodeProtectedHeader,
 	type JWK,
 } from 'jose';
-import {
-	buildOid4vpDcApiSessionTranscript,
-	buildOid4vpSessionTranscript,
-	generateMdocDeviceResponse,
-	prepareSdJwtPresentation,
-} from '../verifiable-credentials';
 import { WscdManagerClient } from './WscdManagerClient';
 import {
 	WscdHostStrength,
@@ -19,7 +13,7 @@ import {
 	WscdPlugin,
 	type WscdContainer,
 } from './resources';
-import type { GenerateDeviceResponseRequest, IWscdManagerHost } from './types';
+import type { IWscdManagerHost } from './types';
 
 // Keep the real host modules (wasm/worker imports) out of the test; hosts are
 // injected via the constructor instead. vi.mock is hoisted above imports.
@@ -31,12 +25,6 @@ vi.mock('./hosts/WscdManagerWorkerHost', () => ({
 }));
 vi.mock('@/logger', () => ({
 	logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-}));
-vi.mock('../verifiable-credentials', () => ({
-	prepareSdJwtPresentation: vi.fn(),
-	generateMdocDeviceResponse: vi.fn(),
-	buildOid4vpSessionTranscript: vi.fn(),
-	buildOid4vpDcApiSessionTranscript: vi.fn(),
 }));
 
 const publicKeyJwk: JWK = {
@@ -155,79 +143,6 @@ describe('generateOpenid4vciProofs', () => {
 
 		expect(decodeProtectedHeader(proof).alg).toBe('ES384');
 		expect(host.keyAlgorithm).toHaveBeenCalledWith(publicKeyKid);
-	});
-});
-
-describe('signSdJwtPresentation', () => {
-	it('assembles the vp jwt from the prepared input and host signature', async () => {
-		(prepareSdJwtPresentation as Mock).mockResolvedValue({
-			kid: 'holder-kid',
-			sdJwt: 'SD~',
-			signingInput: 'HEADER.PAYLOAD',
-		});
-		const signature = new Uint8Array([7, 7, 7]);
-		const host = fakeHost({ sign: vi.fn().mockResolvedValue(signature) });
-		const { client } = makeClient([host]);
-
-		const vpjwt = await client.signSdJwtPresentation({
-			audience: 'aud',
-			nonce: 'nonce',
-			verifiableCredential: 'vc',
-		});
-
-		expect(vpjwt).toBe(`SD~HEADER.PAYLOAD.${base64url.encode(signature)}`);
-		expect(host.sign).toHaveBeenCalledWith(
-			'holder-kid',
-			new TextEncoder().encode('HEADER.PAYLOAD'),
-		);
-	});
-});
-
-describe('generateDeviceResponse', () => {
-	it('builds the OID4VP transcript and returns the device response bytes', async () => {
-		(buildOid4vpSessionTranscript as Mock).mockResolvedValue('transcript');
-		const bytes = new Uint8Array([4, 5, 6]);
-		(generateMdocDeviceResponse as Mock).mockResolvedValue(bytes);
-		const { client } = makeClient([fakeHost()]);
-
-		const sessionTranscript =
-			{} as GenerateDeviceResponseRequest['sessionTranscript'];
-		const result = await client.generateDeviceResponse({
-			credential: 'cred',
-			disclosedClaims: [['ns', 'field']],
-			sessionTranscript,
-		});
-
-		expect(result).toBe(bytes);
-		expect(buildOid4vpSessionTranscript).toHaveBeenCalledWith(
-			sessionTranscript,
-		);
-		expect(generateMdocDeviceResponse).toHaveBeenCalledWith(
-			'cred',
-			[['ns', 'field']],
-			'transcript',
-			expect.any(Function),
-		);
-	});
-});
-
-describe('generateDeviceResponseForDCAPI', () => {
-	it('builds the DC API transcript', async () => {
-		(buildOid4vpDcApiSessionTranscript as Mock).mockResolvedValue(
-			'dcapi-transcript',
-		);
-		const bytes = new Uint8Array([1]);
-		(generateMdocDeviceResponse as Mock).mockResolvedValue(bytes);
-		const { client } = makeClient([fakeHost()]);
-
-		const result = await client.generateDeviceResponseForDCAPI({
-			credential: 'cred',
-			disclosedClaims: [['ns', 'field']],
-			sessionTranscript: {} as never,
-		});
-
-		expect(result).toBe(bytes);
-		expect(buildOid4vpDcApiSessionTranscript).toHaveBeenCalledTimes(1);
 	});
 });
 

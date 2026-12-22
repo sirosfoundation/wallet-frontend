@@ -93,13 +93,6 @@ function renderSignHandler() {
 	return renderHook(() => useOIDFlowSignHandler());
 }
 
-it('refuses presentation signing over the issuance socket', async () => {
-	const { result } = renderSignHandler();
-	await expect(result.current.handleSignRequest({
-		flowId: 'remote', action: 'sign_presentation', params: {},
-	})).rejects.toThrow('The wallet handles presentation locally');
-});
-
 it('discards an issuance proof if the wallet changed during signing', async () => {
 	const { result } = renderSignHandler();
 	sign.mockResolvedValueOnce(['signed']);

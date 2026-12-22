@@ -9,28 +9,16 @@ import {
 import { ExportedWscdContainer, WscdContainer, WscdPlugin } from './resources';
 import {
 	AuthFactor,
-	GenerateDeviceResponseForDCAPIRequest,
-	GenerateDeviceResponseRequest,
-	GenerateDeviceResponseWithProximityRequest,
 	GenerateOpenid4vciProofsRequest,
 	IWscdManagerClient,
 	IWscdManagerHost,
 	Keypair,
-	SignSdJwtPresentationRequest,
-	SignVcdm2PresentationRequest,
 	WscdEligibilityRequirements,
 	WscdKeyAlgorithm,
 } from './types';
-import {
-	buildOid4vpDcApiSessionTranscript,
-	buildOid4vpSessionTranscript,
-	generateMdocDeviceResponse,
-	prepareSdJwtPresentation,
-} from '../verifiable-credentials';
 import { base64url } from 'jose';
 import { logger } from '@/logger';
 import { Mutex } from '../utils';
-import { prepareVcdm2Presentation } from '../verifiable-credentials/formats/vcdm2';
 
 /**
  * The algorithm holder keys are generated for.
@@ -65,97 +53,6 @@ export class WscdManagerClient implements IWscdManagerClient {
 		callback: (container: ExportedWscdContainer) => Promise<void>,
 	): void {
 		this.#containerExportCallback = callback;
-	}
-
-	public async signSdJwtPresentation({
-		audience,
-		nonce,
-		verifiableCredential,
-		transactionDataResponseParams,
-	}: SignSdJwtPresentationRequest): Promise<string> {
-		const { kid, sdJwt, signingInput } = await prepareSdJwtPresentation(
-			verifiableCredential,
-			nonce,
-			audience,
-			transactionDataResponseParams,
-		);
-
-		const sig = await this.#dispatchSignRequest(
-			kid,
-			new TextEncoder().encode(signingInput),
-		);
-
-		const kbJwt = `${signingInput}.${base64url.encode(sig)}`;
-		return sdJwt + kbJwt;
-	}
-
-	public async signVcdm2Presentation({
-		audience,
-		nonce,
-		verifiableCredentials,
-		transactionDataResponseParams,
-	}: SignVcdm2PresentationRequest): Promise<string> {
-		if (verifiableCredentials.length === 0) {
-			throw new Error("A presentation must contain at least one credential");
-		}
-
-		const { kid, signingInput } = await prepareVcdm2Presentation(
-			verifiableCredentials,
-			nonce,
-			audience,
-			transactionDataResponseParams,
-		);
-
-		const sig = await this.#dispatchSignRequest(
-			kid,
-			new TextEncoder().encode(signingInput),
-		);
-
-		return `${signingInput}.${base64url.encode(sig)}`;
-	}
-
-	public async generateDeviceResponse({
-		credential,
-		disclosedClaims,
-		sessionTranscript,
-	}: GenerateDeviceResponseRequest): Promise<Uint8Array> {
-		const transcript = await buildOid4vpSessionTranscript(sessionTranscript);
-
-		return generateMdocDeviceResponse(
-			credential,
-			disclosedClaims,
-			transcript,
-			(kid, data) => this.#dispatchSignRequest(kid, data),
-		);
-	}
-
-	public async generateDeviceResponseForDCAPI({
-		credential,
-		disclosedClaims,
-		sessionTranscript,
-	}: GenerateDeviceResponseForDCAPIRequest): Promise<Uint8Array> {
-		const transcript =
-			await buildOid4vpDcApiSessionTranscript(sessionTranscript);
-
-		return generateMdocDeviceResponse(
-			credential,
-			disclosedClaims,
-			transcript,
-			(kid, data) => this.#dispatchSignRequest(kid, data),
-		);
-	}
-
-	public async generateDeviceResponseWithProximity({
-		credential,
-		disclosedClaims,
-		sessionTranscriptBytes,
-	}: GenerateDeviceResponseWithProximityRequest): Promise<Uint8Array> {
-		return generateMdocDeviceResponse(
-			credential,
-			disclosedClaims,
-			sessionTranscriptBytes,
-			(kid, data) => this.#dispatchSignRequest(kid, data),
-		);
 	}
 
 	public async generateKeypairs(count: number): Promise<Keypair[]> {
@@ -227,32 +124,16 @@ export class WscdManagerClient implements IWscdManagerClient {
 		await Promise.all(this.#availableHosts.map((h) => h.dispose?.()));
 	}
 
-	public signPresentation(request: PresentationSigningRequest) {
-		return this.#dispatchSignRequest(request.kid, { request });
-	}
-
-	async #dispatchSignRequest(
-		kid: string,
-		data: Uint8Array | { request: PresentationSigningRequest },
-	): Promise<Uint8Array> {
+	public async signPresentation(request: PresentationSigningRequest): Promise<Uint8Array> {
 		await this.#ready;
-
 		return this.#lock.runExclusive(async () => {
-			const requirements = requirementsForCredential(kid);
-			const host = await this.#selectHost(requirements);
+			const { kid, algorithm } = request;
+			const host = await this.#selectHost(requirementsForCredential(kid));
 			await this.#seedHostContainer(host);
-
-			if ('request' in data) {
-				const { request } = data;
-				if (await host.keyAlgorithm(kid) !== request.algorithm) throw new Error('Key algorithm changed');
-				// Check the SDK's one-shot approval after all waits, still inside the key lock.
-				data = consumePresentationSignature(request);
-			}
-			const result = await host.sign(kid, data);
-
-			logger.debug(`Completed sign request with host '${host.id}'`);
-			return result;
-		})
+			if (await host.keyAlgorithm(kid) !== algorithm) throw new Error('Key algorithm changed');
+			// Consume the SDK's one-shot approval after all waits, still inside the key lock.
+			return host.sign(kid, consumePresentationSignature(request));
+		});
 	}
 
 	async #determineElegibilityRequirements(): Promise<WscdEligibilityRequirements> {

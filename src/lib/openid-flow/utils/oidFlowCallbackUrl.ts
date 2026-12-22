@@ -1,4 +1,4 @@
-import { OIDFlowCallbackURL } from '../types';
+import type { OIDFlowCallbackURL } from '../types/OIDFlowTypes';
 
 /**
  * Parses a callback URL to determine the OpenID flow type and relevant parameters.

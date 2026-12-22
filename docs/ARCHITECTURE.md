@@ -46,7 +46,7 @@ application MUST use the wrapper, not the WASM module directly.
 ### 1.2 Expose clear public APIs
 
 Business logic SHOULD be exposed through a public API whose names describe what
-it does, not how it does it (e.g. `signSdJwtPresentation`, not `dispatch`). Side
+it does, not how it does it (e.g. `signPresentation`, not `dispatch`). Side
 effects, such as network requests, storage writes, user prompts, or changes to
 shared state, MUST be clear from the method name or documented in a JSDoc
 comment.

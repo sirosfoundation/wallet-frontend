@@ -79,15 +79,13 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
 
   **Runtime variables (injected at container startup):**
   - `BASE_PATH`: Base path for asset loading (default is `/`). Used for sub-path deployments.
-  - `WS_URL`: The URL of the websocket service.
+  - `WS_URL`: WebSocket endpoint for credential issuance.
   - `WALLET_BACKEND_URL`: The URL of your backend service.
   - `DID_KEY_VERSION`: DID key version format (e.g., `jwk_jcs-pub`).
   - `LOG_LEVEL`: Set the log level of the browser console. Supported options: `"error" | "info" | "warn" | "debug"`. Defaults to `info`.
   - `WEBAUTHN_RPID`: WebAuthn relying party ID (when running locally, set to `localhost`). This must match the `config.webauthn.rp.id` setting in `wallet-backend-server`.
   - `OPENID4VCI_REDIRECT_URI`: Redirect uri after authentication and token request at the authorization server in OID4VCI flow.
   - `OPENID4VCI_PROOF_TYPE_PRECEDENCE`: Proof type precedence for OID4VCI (e.g., `"attestation,jwt"`).
-  - `OPENID4VP_SAN_DNS_CHECK`: Verify at the OID4VP incoming authorization request that the SAN contained in the certificate is the same with the response_uri (`true` or `false`).
-  - `OPENID4VP_SAN_DNS_CHECK_SSL_CERTS`: Flag to switch (`true` or `false`) the Subject Alternative Name validation of the certificates during the OpenID4VP.
   - `MULTI_LANGUAGE_DISPLAY`: Enable or disable multi-language support (`true` or `false`). If left empty, it will be handled as `false`.
   - `STATIC_PUBLIC_URL`: The installation's public url.
   - `STATIC_NAME`: The installation's public name.
