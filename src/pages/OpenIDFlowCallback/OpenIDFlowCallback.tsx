@@ -18,8 +18,8 @@ import { parseOIDFlowCallbackUrl } from '@/lib/openid-flow/utils/oidFlowCallback
 import IssuanceWarningPopup from '@/components/Popups/IssuanceWarningPopup';
 import OfferReview, { type OfferPrompt } from '@/components/Popups/OfferReview';
 import WalletReview from '@/components/Popups/WalletReview';
-import PopupLayout from '@/components/Popups/PopupLayout';
-import Button from '@/components/Buttons/Button';
+import { ReviewPage } from '@/components/Popups/ReviewLayout';
+import { ExternalLink, TriangleAlert } from 'lucide-react';
 import { sanitizeRedirectUrl } from '@/lib/utils/sanitizeRedirectUrl';
 import { useStatusContext } from '@/hooks/useStatusContext';
 
@@ -291,14 +291,10 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 		<>
 			<Spinner />
 			{review && <OfferReview {...review} />}
-			{authorization && <PopupLayout isOpen onClose={() => authorization.close(false)} ariaLabelledBy="authorize-issuer">
-				<h2 id="authorize-issuer">{t('issuance.authorize', 'Continue in a new window?')}</h2>
-				<p className="my-4 break-all"><bdi>{authorization.origin}</bdi></p>
-				<div className="flex justify-end gap-2">
-					<Button onClick={() => authorization.close(false)}>{t('common.cancel', 'Cancel')}</Button>
-					<Button variant="primary" onClick={() => authorization.close(true)}>{t('common.continue', 'Continue')}</Button>
-				</div>
-			</PopupLayout>}
+			{authorization && <ReviewPage title={t('issuance.authorize')} icon={ExternalLink} accept={t('common.continue')} decline={t('common.cancel')}
+				onDecline={() => authorization.close(false)} onAccept={() => authorization.close(true)}>
+				<bdi className="max-w-full rounded-xl bg-lm-gray-200 px-4 py-3 font-semibold dark:bg-dm-gray-800">{authorization.origin}</bdi>
+			</ReviewPage>}
 			<IssuanceWarningPopup
 				isOpen={warningState.isOpen}
 				warnings={warningState.warnings}
@@ -323,19 +319,25 @@ const OpenID4VPFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	const navigateHome = useNavigateHome();
 	const capabilities = useContext(OpenID4VPContext);
 	const prompt = useOID4VPFlow(callbackUrl, navigateHome, capabilities);
-	if (!prompt) return <Spinner />;
-	if ('screen' in prompt) return <WalletReview {...prompt} />;
+	const [sending, setSending] = useState(false);
+	if (!prompt) return sending ? <div className="grid min-h-dvh place-content-center justify-items-center gap-4" role="status">
+		<Spinner standalone />
+		<p className="font-semibold">{t('presentCredentialsFlow.sharing.sending')}</p>
+	</div> : <Spinner />;
+	if ('screen' in prompt) return <WalletReview screen={prompt.screen} onClose={choice => {
+		setSending(!!choice);
+		prompt.onClose(choice);
+	}} />;
 
 	const dismiss = () => prompt.onClose('dismiss');
-	return <PopupLayout isOpen onClose={dismiss} ariaLabelledBy="wallet-error">
-		<h2 id="wallet-error">{t('openIdCallback.vpFlowError.title')}</h2>
-		<p>{t('walletReview.releaseError', 'Send the following error to the requester?')}</p>
-		<p><bdi>{prompt.recipient}</bdi> · <bdi>{prompt.error}</bdi></p>
-		<div className="flex justify-end gap-2">
-			<Button onClick={dismiss}>{t('walletReview.cancel', 'Cancel')}</Button>
-			<Button variant="primary" onClick={() => prompt.onClose('return')}>{t('walletReview.sendError', 'Send error')}</Button>
+	return <ReviewPage title={t('openIdCallback.vpFlowError.title')} icon={TriangleAlert} decline={t('walletReview.cancel')} accept={t('walletReview.sendError')}
+		onDecline={dismiss} onAccept={() => prompt.onClose('return')}>
+		<p>{t('walletReview.releaseError')}</p>
+		<div className="w-full rounded-xl bg-lm-gray-200 p-4 dark:bg-dm-gray-800">
+			<bdi className="block font-semibold">{prompt.recipient}</bdi>
+			<bdi className="mt-1 block text-sm">{prompt.error}</bdi>
 		</div>
-	</PopupLayout>;
+	</ReviewPage>;
 };
 
 /**

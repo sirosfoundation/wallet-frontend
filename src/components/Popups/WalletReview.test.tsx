@@ -98,3 +98,47 @@ it('blocks incomplete payments and multiple authorizations under one confirmatio
 	expect(screen.getByText('€87')).toBeTruthy();
 	expect(screen.getByRole('button', { name: 'Share' })).toHaveProperty('disabled', true);
 });
+
+it('switches between same-name copies without retaining the previous disclosure or losing focus', () => {
+	Modal.setAppElement(document.createElement('div'));
+	const onClose = vi.fn();
+	const slot = { required: true, multiple: false, selected: [0], options: [copy('101', 'Ann'), copy('102', 'Bea')] };
+	render(<WalletReview screen={{
+		verifier: { type: 'origin', id: 'https://shop.example' }, ui_labels: labels, plans: [{ slots: [slot] }],
+	}} onClose={onClose} />);
+	const share = screen.getByRole('button', { name: 'Share' });
+	expect(share).toHaveProperty('disabled', true);
+	fireEvent.click(screen.getByRole('radio', { name: /101/ }));
+	expect(screen.getByText('Ann')).toBeTruthy();
+	const change = screen.getByRole('button', { name: /Switch credential/ });
+	expect(document.activeElement).toBe(change);
+	fireEvent.click(change);
+	expect(document.activeElement).toBe(screen.getByRole('radio', { name: /101/ }));
+	fireEvent.click(screen.getByRole('radio', { name: /102/ }));
+	expect(screen.queryByText('Ann')).toBeNull();
+	expect(screen.getByText('Bea')).toBeTruthy();
+	fireEvent.click(share);
+	expect(onClose).toHaveBeenCalledWith({ plan: 0, slots: [[1]] });
+});
+
+it('removes the transaction and its confirmation when its only optional credential is unchecked', () => {
+	Modal.setAppElement(document.createElement('div'));
+	const onClose = vi.fn();
+	const identity = { required: true, multiple: false, selected: [0], options: [copy('101', 'Ann')] };
+	const transaction = {
+		type: 'access', items: [field('Access', 'Read balance')],
+		ui_labels: { ...labels, transaction_title: 'Account access', affirmative_action_label: 'Allow access' },
+	};
+	const account = { ...identity, required: false, options: [copy('102', 'Bank')], transaction };
+	render(<WalletReview screen={{
+		verifier: { type: 'origin', id: 'https://shop.example' }, ui_labels: labels, plans: [{ slots: [identity, account] }],
+	}} onClose={onClose} />);
+	const optional = screen.getByRole('checkbox');
+	fireEvent.click(optional);
+	expect(screen.getByRole('button', { name: 'Allow access' })).toBeTruthy();
+	expect(screen.getByText('Read balance')).toBeTruthy();
+	fireEvent.click(optional);
+	expect(screen.queryByText('Read balance')).toBeNull();
+	fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+	expect(onClose).toHaveBeenCalledWith({ plan: 0, slots: [[0], []] });
+});
