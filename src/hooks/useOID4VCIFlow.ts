@@ -585,7 +585,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 			await api.updatePrivateData(privateData);
 			await commit();
 
-			if (!replacesBatchId) {
+			if (replacesBatchId === undefined) {
 				toast('newCredential');
 			}
 
