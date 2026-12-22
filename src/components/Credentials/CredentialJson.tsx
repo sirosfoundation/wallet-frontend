@@ -26,7 +26,7 @@ export const CredentialJson: FC<{ parsedCredential?: ParsedCredential }> = ({
 
 		if (container) {
 			container.classList.remove('animate-quick-blur');
-			void container.offsetWidth;
+			container.offsetWidth;
 			container.classList.add('animate-quick-blur');
 		}
 	};

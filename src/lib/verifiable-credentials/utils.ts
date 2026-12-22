@@ -177,7 +177,7 @@ export function inferFormatFromCredential(
 	try {
 		const bytes = Uint8Array.from(
 			atob(credential.replaceAll('-', '+').replaceAll('_', '/')),
-			(c) => c.charCodeAt(0),
+			(c) => c.codePointAt(0),
 		);
 		if (
 			(bytes[0] === 0xa2 && bytes[1] === 0x6a) ||

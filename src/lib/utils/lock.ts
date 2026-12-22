@@ -47,7 +47,7 @@ export async function withLock(
 		});
 	} catch (error) {
 		// Stolen by another tab: our task keeps running, so wait for its real result.
-		if (!(running && isStolen(error))) throw error;
+		if (!(running !== undefined && isStolen(error))) throw error;
 		await running;
 	}
 }
@@ -89,9 +89,9 @@ export async function withLockOrSteal<T>(
 		);
 	} catch (error) {
 		// Stolen by another tab: our task keeps running, so wait for its real result.
-		if (running && isStolen(error)) return running;
+		if (running !== undefined && isStolen(error)) return running;
 		if (
-			running ||
+			running !== undefined ||
 			!(error instanceof DOMException && error.name === 'TimeoutError')
 		) {
 			throw error;
@@ -103,7 +103,7 @@ export async function withLockOrSteal<T>(
 	try {
 		return await navigator.locks.request(name, { steal: true }, run);
 	} catch (error) {
-		if (running && isStolen(error)) return running;
+		if (running !== undefined && isStolen(error)) return running;
 		throw error;
 	}
 }
