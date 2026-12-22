@@ -187,12 +187,12 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	const mainKeyRef = useRef<BufferSource | null>(null);
 	// Render on each commit without retaining old decrypted snapshots in callbacks.
 	// Readers follow the latest commit only for the unlock in which they started.
-	const [published, renderWalletState] = useState<{ epoch: number } | null>(null);
+	const [published, setPublished] = useState<{ epoch: number } | null>(null);
 	const committedState = useRef<CommittedWallet | null>(null);
 	const session = useRef(0);
 	const setCalculatedWalletState = useCallback((account: string, state: WalletState) => {
 		committedState.current = { account, state, epoch: session.current };
-		renderWalletState({ epoch: session.current });
+		setPublished({ epoch: session.current });
 	}, []);
 	const expireSession = useCallback(() => {
 		session.current = ++nextEpoch;
@@ -202,7 +202,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	const forgetWallet = useCallback(() => {
 		expireSession();
 		mainKeyRef.current = null;
-		renderWalletState(null);
+		setPublished(null);
 	}, [expireSession]);
 	const clearSessionStorage = useClearStorages(clearUserHandleB64u, clearMainKey, clearTabId);
 
@@ -266,7 +266,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	}, [writePrivateDataOnIdb, setPrivateData]);
 
 	const closeSessionTabLocal = useCallback(
-		async (): Promise<void> => {
+		() => {
 			forgetWallet();
 			setPrivateData(null);
 			eventTarget.dispatchEvent(new CustomEvent(KeystoreEvent.CloseSessionTabLocal));
@@ -354,31 +354,21 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	);
 
 	useEffect(() => {
+		// During login this tab may still be waiting for its own session.
+		if (!userHandleB64u) return;
+		if (userHandleB64u !== globalUserHandleB64u) return closeSessionTabLocal();
+
 		const owner = session.current;
 		let active = true;
-		const checkPrivateData = async () => {
-			// Only run cleanup when this tab actually has a local session. While a
-			// login is in progress the server session cookie already exists but
-			// globalUserHandleB64u is not set yet. bailing out here prevents this
-			// effect from logging the user out immediately after login.
-			if (!userHandleB64u) {
-				return;
-			}
-
-			if (userHandleB64u !== globalUserHandleB64u) {
-				closeSessionTabLocal();
-				return;
-			}
-
-			const saved = await readPrivateDataFromIdb(userHandleB64u);
+		readPrivateDataFromIdb(userHandleB64u).then(saved => {
 			if (!active || owner !== session.current) return;
 			if (!saved) closeSessionTabLocal();
 			else if (!privateDataRef.current) setPrivateData(saved);
-		};
-
-		checkPrivateData();
+		}).catch(error => {
+			if (active && owner === session.current) showBoundary(error);
+		});
 		return () => { active = false; };
-	}, [closeSessionTabLocal, userHandleB64u, globalUserHandleB64u, readPrivateDataFromIdb, setPrivateData]);
+	}, [closeSessionTabLocal, userHandleB64u, globalUserHandleB64u, readPrivateDataFromIdb, setPrivateData, showBoundary]);
 
 	const openPrivateData = useCallback(async (): Promise<[PrivateData, CryptoKey, WalletState]> => {
 		if (!currentWallet()) throw new Error("Wallet session ended");

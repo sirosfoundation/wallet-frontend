@@ -59,7 +59,7 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 			return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
 		}
 		transport.socket?.releaseFlow();
-		const error = cause instanceof Error ? cause : new Error(String(cause));
+		const error = cause instanceof Error ? cause : new Error(typeof cause === 'string' ? cause : code);
 		onError?.(error);
 		return { success: false, error: { code, message: error.message } };
 	}
