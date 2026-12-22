@@ -19,8 +19,7 @@ import type {
 } from '@/lib/openid-flow/types/OID4VPTypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DcqlQuery } from 'dcql';
-import { getLeastUsedCredentialInstance } from '@/lib/services/CredentialBatchHelper';
-import { applySelectiveDisclosure } from '@/lib/verifiable-credentials';
+import { applySelectiveDisclosure, getLeastUsedCredentialInstance } from '@/lib/verifiable-credentials';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
 import { DCAPIRequest, DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
@@ -290,12 +289,14 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 			if (preMatchedCredentials) {
 				conformantCredentialsMap = new Map(preMatchedCredentials);
 			} else if (dcqlQuery) {
+				// Exhausted batches stay usable: the least-used instance is presented again.
 				const matchResult = matchCredentials(credentials, dcqlQuery);
 
 				if (matchResult.matches.length === 0) {
 					noMatchPendingRef.current = true;
 					throw noMatchError(matchResult);
 				}
+
 
 				conformantCredentialsMap = new Map(buildConformantCredentialsMap(
 					matchResult.matches,
@@ -323,7 +324,7 @@ export function useOID4VPFlow(options: UseOID4VPFlowOptions = {}): UseOID4VPFlow
 				const walletState = keystore?.getCalculatedWalletState();
 				if (!walletState) throw new OIDFlowError({ code: 'WALLET_STATE_UNAVAILABLE', message: 'Wallet state not available' });
 
-				const instance = await getLeastUsedCredentialInstance(batchId, credentials, walletState);
+				const instance = getLeastUsedCredentialInstance(batchId, credentials, walletState);
 				if (!instance) continue;
 
 				selected.push({

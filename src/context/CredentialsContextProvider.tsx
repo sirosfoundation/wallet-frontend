@@ -1,16 +1,21 @@
-import React, { useState, useCallback, useContext, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useContext, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import SessionContext from './SessionContext';
 import { initializeCredentialEngine } from "../lib/initializeCredentialEngine";
 import { CredentialVerificationError, ParsedCredential } from "wallet-common";
 import { AuthZENClient, AuthZENClientConfig } from "@sirosfoundation/authzen-client";
 import CredentialsContext, { ExtendedVcEntity, Instance } from "./CredentialsContext";
 import { useOpenID4VCIHelper } from "@/lib/services/OpenID4VCIHelper";
-import { CurrentSchema } from '@/services/WalletStateSchema';
+import { CurrentSchema, WalletStateExtension } from '@/services/WalletStateSchema';
 import { logger } from '../logger';
 import { BACKEND_URL } from '@/config';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { useHttpClient } from '@/hooks/useHttpClient';
 import { createDeferred } from '@/lib/utils/createDeferred';
+import { useTokenStatusLists } from '@/hooks/useTokenStatusLists';
+import { deriveTokenBatchStatus, TokenEntity } from '@sirosfoundation/token-status-list';
+import { getTokenStatusListEntity, isUsableInstance } from '@/lib/verifiable-credentials';
+import { forbidsReuse } from '@/lib/openid-reissuance/rules';
+import { parseOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
 
@@ -48,6 +53,58 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 		};
 		return new AuthZENClient(clientConfig);
 	}, [authTokens, httpClient]);
+
+	const tokenStatusLists = useTokenStatusLists();
+
+	useEffect(() => {
+		if (!vcEntityList) return;
+		const tokens = new Map<number, TokenEntity>();
+		for (const cred of vcEntityList) {
+			for (const instance of cred.instances) {
+				if (instance.statusList) tokens.set(
+					instance.credentialId,
+					instance.statusList,
+				);
+			}
+		}
+
+		tokenStatusLists.setTokens(tokens);
+	}, [vcEntityList, tokenStatusLists]);
+
+
+	const subscribeToStatuses = useCallback(
+		(onChange: () => void) => tokenStatusLists.subscribe(onChange),
+		[tokenStatusLists],
+	);
+	const getStatuses = useCallback(
+		() => tokenStatusLists.getStatuses(),
+		[tokenStatusLists],
+	);
+	const vcEntityStatuses = useSyncExternalStore(subscribeToStatuses, getStatuses);
+
+	/**
+	 * Combine VCs with external info, for now just status.
+	 */
+	const vcEntityListWithDeps = useMemo(
+		() =>
+			vcEntityList?.map((vc) => {
+				const instances = vc.instances.map((i) => ({
+					...i,
+					status: vcEntityStatuses.get(i.credentialId),
+				}));
+
+				return {
+					...vc,
+					instances,
+					usableInstanceCount: instances.filter(isUsableInstance).length,
+					status: deriveTokenBatchStatus(instances.map(i => ({
+						status: i.status,
+						spent: i.sigCount > 0,
+					}))),
+				};
+			}) ?? null,
+		[vcEntityList, vcEntityStatuses],
+	);
 
 	useEffect(() => {
 		if (!getCalculatedWalletState) return;
@@ -147,14 +204,18 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 			return null;
 		}
 		// Create a map of instances grouped by credentialIdentifier
-		const instancesMap = credentials.reduce((acc: any, vcEntity: WalletStateCredential) => {
+		const instancesMap = credentials.reduce((acc: Record<number, Instance[]>, vcEntity: WalletStateCredential) => {
 			if (!acc[vcEntity.batchId]) {
 				acc[vcEntity.batchId] = [];
 			}
 
+			const statusList = getTokenStatusListEntity(vcEntity.data, vcEntity.format);
+
 			acc[vcEntity.batchId].push({
 				instanceId: vcEntity.instanceId,
+				credentialId: vcEntity.credentialId,
 				sigCount: presentations.filter(x => x.usedCredentialIds.includes(vcEntity.credentialId)).length,
+				statusList,
 			});
 			return acc;
 		}, {});
@@ -179,15 +240,33 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 					}
 					const result = await credentialVerifyingEngine.verify({ rawCredential: credential.data, opts: {} });
 
+					// History moved over from a renewed batch predates this one and is not usage.
+					const signed = parsedCredential.validityInfo?.signed;
+					const issuedAtSeconds = signed ? Math.floor(signed.getTime() / 1000) : 0;
+					const instances: Instance[] = instancesMap[credential.batchId].map(({ credentialId, ...instance }) => ({
+						...instance,
+						credentialId,
+						sigCount: presentations.filter((p) =>
+							p.usedCredentialIds.includes(credentialId) &&
+							p.presentationTimestampSeconds >= issuedAtSeconds
+						).length,
+					}));
+
 					// Attach the instances array from the map and add parsedCredential
 					return {
 						...credential,
-						instances: instancesMap[credential.batchId],
+						instances,
 						parsedCredential,
 						isExpired: result.success === false && result.error === CredentialVerificationError.ExpiredCredential,
-						sigCount: instancesMap[credential.batchId].reduce((acc: number, curr: Instance) =>
-							acc + curr.sigCount
-							, 0),
+						isBatchExhausted: instances.length > 1 && instances.every((i) => i.sigCount > 0),
+						isReuseForbidden: forbidsReuse(
+							parseOID4VCIRefreshEntry(
+								S.extensions?.[WalletStateExtension.OID4VCI_REFRESH]?.[String(credential.batchId)],
+							)?.reusePolicy,
+						),
+						sigCount: instances.reduce((acc, curr) => acc + curr.sigCount, 0),
+						// Statuses aren't known yet; vcEntityListWithDeps recounts with them.
+						usableInstanceCount: instances.filter(isUsableInstance).length,
 					};
 				})
 		);
@@ -212,7 +291,14 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 				if (
 					!prev ||
 					prev.length !== storedCredentials.length ||
-					prev.some((vc, i) => vc.batchId !== storedCredentials[i].batchId)
+					prev.some((vc, i) => {
+						const next = storedCredentials[i];
+						return vc.batchId !== next.batchId
+							|| vc.sigCount !== next.sigCount
+							|| vc.isExpired !== next.isExpired
+							|| vc.isBatchExhausted !== next.isBatchExhausted
+							|| vc.isReuseForbidden !== next.isReuseForbidden;
+					})
 				) {
 					return storedCredentials;
 				}
@@ -238,7 +324,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	}, [getData, getCalculatedWalletState, credentialEngine, isLoggedIn]);
 
 	const value = useMemo(() => ({
-		vcEntityList,
+		vcEntityList: vcEntityListWithDeps,
 		latestCredentials,
 		fetchVcData,
 		getData,
@@ -249,7 +335,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 		pendingTransactions,
 		removeCredential,
 	}), [
-		vcEntityList,
+		vcEntityListWithDeps,
 		latestCredentials,
 		fetchVcData,
 		getData,

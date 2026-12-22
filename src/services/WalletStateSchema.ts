@@ -1,5 +1,6 @@
-import { FOLD_EVENT_HISTORY_AFTER_SECONDS } from "@/config";
+import { FOLD_EVENT_HISTORY_AFTER_SECONDS, PRESERVE_PRESENTATION_HISTORY } from "@/config";
 import { compareBy, last, splitWhen } from '@/lib/utils';
+import { NotificationSubjectKind } from '@/lib/notifications/resources';
 
 import * as SchemaV1 from "./WalletStateSchemaVersion1";
 import * as SchemaV2 from "./WalletStateSchemaVersion2";
@@ -45,6 +46,10 @@ export function getSchema(schemaVersion: number): WalletStateOperations<WalletSt
 	}
 }
 
+export enum WalletStateExtension {
+	OID4VCI_REFRESH = 'org.siros.oid4vci.refresh',
+	NOTIFICATIONS = 'org.siros.notifications',
+}
 
 export async function createWalletSessionEvent(container: WalletStateContainer): Promise<{ schemaVersion: number, eventId: number, parentHash: string, timestampSeconds: number }> {
 	const baseEvent = {
@@ -282,6 +287,129 @@ export async function addDeleteCredentialIssuanceSessionEvent(container: WalletS
 	await validateEventHistoryContinuity(newContainer);
 	return newContainer;
 }
+
+export async function addSetExtensionEvent(
+	container: WalletStateContainer,
+	namespace: string,
+	key: string,
+	value: string | null,
+): Promise<WalletStateContainer> {
+	await validateEventHistoryContinuity(container);
+	const newContainer: WalletStateContainer = {
+		lastEventHash: container.lastEventHash,
+		events: [
+			...container.events,
+			{
+				...(await createWalletSessionEvent(container)),
+				type: 'set_extension',
+				namespace,
+				key,
+				value,
+			},
+		],
+		S: container.S,
+	};
+	await validateEventHistoryContinuity(newContainer);
+	return newContainer;
+}
+
+/**
+ * Add the events that delete a batch: its credentials, their keypairs, its
+ * refresh entry, its notifications (moved to the replacement instead, if
+ * any), and its presentations unless the batch is being replaced or history
+ * is preserved.
+ *
+ * Throws when replacing a batch that no longer exists, e.g. deleted while it
+ * was being renewed: storing the replacement would bring it back.
+ */
+export async function addDeleteBatchEvents(
+	container: WalletStateContainer,
+	batchId: number,
+	options?: { replacedBy?: number },
+): Promise<WalletStateContainer> {
+	// Folded from the container itself, so it includes events added earlier in the same update.
+	const state = foldState(container);
+
+	const deletedCredentials = state.credentials.filter((credential) => credential.batchId === batchId);
+	if (options?.replacedBy !== undefined && deletedCredentials.length === 0) {
+		throw new Error(`Batch ${batchId} no longer exists, so it can't be replaced`);
+	}
+	const deletedCredentialIds = new Set(deletedCredentials.map((credential) => credential.credentialId));
+	for (const credential of deletedCredentials) {
+		container = await addDeleteCredentialEvent(container, credential.credentialId);
+	}
+
+	// A replacement may reuse the old key, so keep keypairs still in use.
+	const keptKids = new Set(
+		state.credentials
+			.filter((credential) => !deletedCredentialIds.has(credential.credentialId))
+			.map((credential) => credential.kid),
+	);
+	const deletedKids = new Set(
+		deletedCredentials
+			.map((credential) => credential.kid)
+			.filter((kid) => kid && !keptKids.has(kid)),
+	);
+	for (const kid of deletedKids) {
+		container = await addDeleteKeypairEvent(container, kid);
+	}
+
+	const refreshEntries = state.extensions?.[WalletStateExtension.OID4VCI_REFRESH];
+	if (refreshEntries && Object.hasOwn(refreshEntries, String(batchId))) {
+		container = await addSetExtensionEvent(
+			container,
+			WalletStateExtension.OID4VCI_REFRESH,
+			String(batchId),
+			null,
+		);
+	}
+
+	const notificationEntries = state.extensions?.[WalletStateExtension.NOTIFICATIONS] ?? {};
+	for (const [id, value] of Object.entries(notificationEntries)) {
+		if (isNotificationForBatch(value, batchId)) {
+			container = await addSetExtensionEvent(
+				container,
+				WalletStateExtension.NOTIFICATIONS,
+				id,
+				options?.replacedBy === undefined ? null : moveNotification(value, options.replacedBy),
+			);
+		}
+	}
+
+	// A replaced batch keeps its history, which stays in the main History page.
+	if (options?.replacedBy === undefined && !PRESERVE_PRESENTATION_HISTORY) {
+		const affectedPresentations = state.presentations.filter((presentation) =>
+			presentation.usedCredentialIds.some((id) => deletedCredentialIds.has(id))
+		);
+		for (const presentation of affectedPresentations) {
+			container = await addDeletePresentationEvent(container, presentation.presentationId);
+		}
+	}
+
+	return container;
+}
+
+function isNotificationForBatch(value: string, batchId: number): boolean {
+	try {
+		const { subject } = JSON.parse(value) ?? {};
+
+		return subject?.kind === NotificationSubjectKind.CREDENTIAL
+			&& subject?.id === String(batchId);
+	} catch {
+		return false;
+	}
+}
+
+// Unread notices would otherwise be lost when a batch is renewed again before the user saw them.
+function moveNotification(value: string, batchId: number): string {
+	const notification = JSON.parse(value);
+
+	return JSON.stringify({
+		...notification,
+		subject: { ...notification.subject, id: String(batchId) },
+	});
+}
+
 
 /**
  * Returns the container with the next event, if any, folded into the base

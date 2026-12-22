@@ -18,7 +18,7 @@ import { clearOIDCState } from '../lib/oidc';
 import { AuthTokens } from '@/lib/auth';
 import { useAuthServerClient } from '@/hooks/useAuthServerClient';
 import { UnsupportedSchemaVersionError } from '../services/WalletStateSchemaCommon';
-import { notify } from '../context/notifier';
+import { toast } from '../context/toaster';
 
 const walletBackendUrl = config.BACKEND_URL;
 
@@ -298,7 +298,7 @@ export function useApi({
 					const remotePrivateData = getPrivateDataResponse.data.privateData;
 					const mergeResult = await keystore.syncWithRemoteData(remotePrivateData);
 					if (mergeResult.ok === false && mergeResult.error === 'unsupportedVersion') {
-						notify('unsupportedVersion');
+						toast('unsupportedVersion');
 						return err('unsupportedVersion');
 					}
 					if (mergeResult.ok) {

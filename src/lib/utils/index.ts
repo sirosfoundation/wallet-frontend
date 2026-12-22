@@ -2,6 +2,7 @@ export { truncateByWords } from "./truncateByWords";
 export { prettyDomain } from "./prettyDomain";
 export * from "./binary";
 export * from "./array";
+export * from './compare';
 export { calculateByteSize } from "./calculateByteSize"
 export { coerce } from "./coerce"
 export { filterObject } from "./filterObject"

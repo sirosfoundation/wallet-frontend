@@ -1,7 +1,14 @@
-import { assert, describe, expect, it } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { CredentialKeyPair } from "./keystore";
-import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, CurrentSchema, findMergeBase, foldNextEvent, foldOldEventsIntoBaseState, foldState, mergeEventHistories, SchemaV1 } from "./WalletStateSchema";
+import { addAlterSettingsEvent, addDeleteBatchEvents, addDeleteCredentialEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, addSetExtensionEvent, CurrentSchema, findMergeBase, foldNextEvent, foldOldEventsIntoBaseState, foldState, mergeEventHistories, SchemaV1, WalletStateExtension } from "./WalletStateSchema";
 import { jsonParseTaggedBinary, last } from '@/lib/utils';
+
+const config = vi.hoisted(() => ({ PRESERVE_PRESENTATION_HISTORY: false }));
+vi.mock('@/config', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	// A getter, so each test can pick the deployment setting.
+	get PRESERVE_PRESENTATION_HISTORY() { return config.PRESERVE_PRESENTATION_HISTORY; },
+}));
 
 
 describe("The current WalletStateSchema version", () => {
@@ -678,6 +685,189 @@ describe("Merging set_extension events across schema versions", () => {
 	});
 });
 
+describe("addSetExtensionEvent", () => {
+	it("writes a set_extension event of the current schema version", async () => {
+		const container = await addSetExtensionEvent(empty(), "ns", "k", "v");
+
+		expect(last(container.events)).toMatchObject({
+			type: "set_extension",
+			schemaVersion: CurrentSchema.SCHEMA_VERSION,
+			namespace: "ns",
+			key: "k",
+			value: "v",
+		});
+		expect(foldState(container).extensions).toEqual({ ns: { k: "v" } });
+	});
+
+	it("lets a later value overwrite an earlier one", async () => {
+		let container = await addSetExtensionEvent(empty(), "ns", "k", "v1");
+		container = await addSetExtensionEvent(container, "ns", "k", "v2");
+
+		expect(foldState(container).extensions).toEqual({ ns: { k: "v2" } });
+	});
+
+	it("removes only the entry a null value names", async () => {
+		let container = await addSetExtensionEvent(empty(), "ns", "a", "1");
+		container = await addSetExtensionEvent(container, "ns", "b", "2");
+		container = await addSetExtensionEvent(container, "other", "a", "3");
+		container = await addSetExtensionEvent(container, "ns", "a", null);
+
+		expect(foldState(container).extensions).toEqual({ ns: { b: "2" }, other: { a: "3" } });
+	});
+
+	it("keeps a removed entry removed after folding old events", async () => {
+		let container = await addSetExtensionEvent(empty(), "ns", "k", "v");
+		container = await addSetExtensionEvent(container, "ns", "k", null);
+		container = await foldOldEventsIntoBaseState(container, -1);
+
+		expect(container.events).toHaveLength(0);
+		expect(foldState(container).extensions?.["ns"]).not.toHaveProperty("k");
+	});
+
+	it("lets a removal on one device win over an older write on another", async () => {
+		const base = await addSetExtensionEvent(empty(), "ns", "k", "v1");
+		last(base.events).timestampSeconds = 100;
+
+		const removed = await addSetExtensionEvent(base, "ns", "k", null);
+		last(removed.events).timestampSeconds = 300;
+
+		const rewritten = await addSetExtensionEvent(base, "ns", "k", "v2");
+		last(rewritten.events).timestampSeconds = 200;
+
+		const merged = await mergeEventHistories(removed, rewritten);
+
+		expect(foldState(merged as CurrentSchema.WalletStateContainer).extensions?.["ns"]).not.toHaveProperty("k");
+	});
+
+	it("lets a newer write on one device win over an older removal on another", async () => {
+		const base = await addSetExtensionEvent(empty(), "ns", "k", "v1");
+		last(base.events).timestampSeconds = 100;
+
+		const removed = await addSetExtensionEvent(base, "ns", "k", null);
+		last(removed.events).timestampSeconds = 200;
+
+		const rewritten = await addSetExtensionEvent(base, "ns", "k", "v2");
+		last(rewritten.events).timestampSeconds = 300;
+
+		const merged = await mergeEventHistories(removed, rewritten);
+
+		expect(foldState(merged as CurrentSchema.WalletStateContainer).extensions).toEqual({ ns: { k: "v2" } });
+	});
+});
+
+describe("addDeleteBatchEvents", () => {
+	afterEach(() => {
+		config.PRESERVE_PRESENTATION_HISTORY = false;
+	});
+
+	it("deletes every credential in the batch and leaves the others", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.credentials.map((c) => c.credentialId)).toEqual([201]);
+	});
+
+	it("deletes the batch's keypair but keeps one still used by another credential", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.keypairs.map((k) => k.kid)).toEqual(['kid-2']);
+	});
+
+	it("keeps a keypair the replacement batch already reuses", async () => {
+		let container = await seed();
+		// A new batch 3 issued against the same key as batch 1.
+		container = await addNewCredentialEvent(container, 'c3', 'mso_mdoc', 'kid-1', 3, '', '', 0, 301);
+
+		const state = foldState(await addDeleteBatchEvents(container, 1, { replacedBy: 3 }));
+
+		expect(state.keypairs.map((k) => k.kid).sort()).toEqual(['kid-1', 'kid-2']);
+	});
+
+	it("deletes the batch's refresh entry and leaves the others", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+		const refresh = state.extensions?.[WalletStateExtension.OID4VCI_REFRESH];
+
+		expect(refresh?.['1']).toBeFalsy();
+		expect(refresh?.['2']).toBe('refresh-2');
+	});
+
+	it("does nothing to refresh entries when the batch has none", async () => {
+		let container: CurrentSchema.WalletStateContainer =
+			CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+		container = await addNewCredentialEvent(container, 'c9', 'mso_mdoc', 'kid-9', 9, '', '', 0, 901);
+
+		const deleted = await addDeleteBatchEvents(container, 9);
+
+		expect(foldState(deleted).credentials).toEqual([]);
+		expect(deleted.events.slice(container.events.length).map((e) => e.type))
+			.toEqual(['delete_credential', 'delete_keypair']);
+	});
+
+	it("deletes the batch's notifications when nothing replaces it", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+		const notifications = state.extensions?.[WalletStateExtension.NOTIFICATIONS];
+
+		expect(notifications?.['n-1']).toBeFalsy();
+		expect(notifications?.['n-2']).toBe(notification(2));
+	});
+
+	it("moves the batch's notifications onto the replacement batch", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1, { replacedBy: 7 }));
+		const moved = state.extensions?.[WalletStateExtension.NOTIFICATIONS]?.['n-1'];
+
+		expect(moved).toBeTruthy();
+		expect(JSON.parse(moved as string)).toMatchObject({
+			id: 'n-1',
+			subject: { kind: 'credential', id: '7' },
+		});
+	});
+
+	it("leaves a notification whose stored value is not JSON", async () => {
+		let container = await seed();
+		container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'broken', 'not json');
+
+		const state = foldState(await addDeleteBatchEvents(container, 1));
+
+		expect(state.extensions?.[WalletStateExtension.NOTIFICATIONS]?.['broken']).toBe('not json');
+	});
+
+	it("deletes presentations that used the batch when history is not preserved", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.presentations.map((p) => p.data)).toEqual(['p2']);
+	});
+
+	it("keeps presentations on a plain delete when history is preserved", async () => {
+		config.PRESERVE_PRESENTATION_HISTORY = true;
+
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.presentations.map((p) => p.data).sort()).toEqual(['p1', 'p2']);
+	});
+
+	it("keeps presentation history when the batch is being replaced", async () => {
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1, { replacedBy: 7 }));
+
+		expect(state.presentations.map((p) => p.data).sort()).toEqual(['p1', 'p2']);
+	});
+
+	it("is a no-op for a batch that does not exist", async () => {
+		const container = await seed();
+
+		const after = await addDeleteBatchEvents(container, 999);
+
+		expect(after.events).toHaveLength(container.events.length);
+	});
+
+	it("refuses to replace a batch that no longer exists", async () => {
+		await expect(addDeleteBatchEvents(await seed(), 999, { replacedBy: 7 }))
+			.rejects.toThrow('Batch 999 no longer exists');
+	});
+});
+
+function empty(): CurrentSchema.WalletStateContainer {
+	return CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+}
+
 let nextSetExtensionEventId = 1;
 function setExtension(fields: object, schemaVersion: number) {
 	const eventId = nextSetExtensionEventId++;
@@ -693,5 +883,39 @@ async function branch(events: object[]): Promise<CurrentSchema.WalletStateContai
 		container.events.push(linked);
 		parentHash = await CurrentSchema.WalletStateOperations.calculateEventHash(linked);
 	}
+	return container;
+}
+
+function notification(batchId: number): string {
+	return JSON.stringify({
+		id: `n-${batchId}`,
+		type: 'credential-changed',
+		subject: { kind: 'credential', id: String(batchId) },
+	});
+}
+
+/**
+ * Two batches: 1 is the one being deleted, 2 survives. Each has its own
+ * keypair, refresh entry, notification and presentation.
+ */
+async function seed(): Promise<CurrentSchema.WalletStateContainer> {
+	const keypair = {} as CredentialKeyPair;
+	let container: CurrentSchema.WalletStateContainer =
+		CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+
+	container = await addNewKeypairEvent(container, 'kid-1', keypair);
+	container = await addNewKeypairEvent(container, 'kid-2', keypair);
+	container = await addNewCredentialEvent(container, 'c1a', 'mso_mdoc', 'kid-1', 1, '', '', 0, 101);
+	container = await addNewCredentialEvent(container, 'c1b', 'mso_mdoc', 'kid-1', 1, '', '', 1, 102);
+	container = await addNewCredentialEvent(container, 'c2', 'mso_mdoc', 'kid-2', 2, '', '', 0, 201);
+
+	container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '1', 'refresh-1');
+	container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '2', 'refresh-2');
+	container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-1', notification(1));
+	container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-2', notification(2));
+
+	container = await addNewPresentationEvent(container, 1, 'p1', [101], 1000, 'verifier');
+	container = await addNewPresentationEvent(container, 2, 'p2', [201], 1000, 'verifier');
+
 	return container;
 }

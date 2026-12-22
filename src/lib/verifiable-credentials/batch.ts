@@ -1,0 +1,105 @@
+import { VerifiableCredentialFormat } from 'wallet-common';
+import type { ParsingEngineI } from 'wallet-common';
+import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
+import { assertSameDataset } from './diff';
+import {
+	deriveHolderKidFromCredential,
+	inferFormatFromCredential,
+} from './utils';
+
+type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
+
+/**
+ * A batch holds one kind of credential, so each configuration gets its own.
+ */
+export function groupByConfiguration(
+	credentials: IssuedCredential[],
+	fallbackId: string,
+): Map<string, IssuedCredential[]> {
+	const batches = new Map<string, IssuedCredential[]>();
+	for (const c of credentials) {
+		const id = c.credentialConfigurationId ?? fallbackId;
+		batches.set(id, [...(batches.get(id) ?? []), c]);
+	}
+	return batches;
+}
+
+/**
+ * Validates a batch and builds its storage entries.
+ */
+export async function prepareBatch(
+	batch: IssuedCredential[],
+	{
+		batchId,
+		credentialIssuer,
+		credentialConfigurationId,
+		parsingEngine,
+	}: {
+		batchId: number;
+		credentialIssuer: string;
+		credentialConfigurationId: string;
+		parsingEngine: ParsingEngineI;
+	},
+) {
+	const formats = batch.map((c) =>
+		c.format
+			? (c.format as VerifiableCredentialFormat)
+			: inferFormatFromCredential(c.credential),
+	);
+	const format = formats[0];
+	if (formats.some((f) => f !== format)) {
+		throw new Error(
+			'Mixed credential formats in a single batch are not supported',
+		);
+	}
+
+	const credentialsToStore = await Promise.all(
+		batch.map(async (c, idx) => {
+			let kid = '';
+			if (
+				format === VerifiableCredentialFormat.VC_SDJWT ||
+				format === VerifiableCredentialFormat.DC_SDJWT ||
+				format === VerifiableCredentialFormat.MSO_MDOC
+			) {
+				kid = (await deriveHolderKidFromCredential(c.credential, format)) ?? '';
+			}
+			return {
+				data: c.credential,
+				format,
+				kid,
+				batchId,
+				credentialIssuerIdentifier: credentialIssuer,
+				credentialConfigurationId,
+				instanceId: idx,
+			};
+		}),
+	);
+
+	const parsedCredentials = await Promise.all(
+		credentialsToStore.map(async ({ data }) => {
+			const parseResult = await parsingEngine.parse({
+				rawCredential: data,
+				credentialIssuer: {
+					credentialIssuerIdentifier: credentialIssuer,
+					credentialConfigurationId,
+				},
+			});
+			if (parseResult.success === false) {
+				throw new Error(`Credential parsing failed: ${parseResult.error}`);
+			}
+			return parseResult.value;
+		}),
+	);
+
+	assertSameDataset(
+		parsedCredentials.map((parsedCredential) => ({ format, parsedCredential })),
+	);
+
+	const parsedCredential = parsedCredentials[0];
+
+	return {
+		credentialsToStore,
+		parsedCredential,
+		warnings: parsedCredential.warnings ?? [],
+	};
+}

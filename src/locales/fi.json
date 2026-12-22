@@ -53,6 +53,16 @@
 		"tryAgain": "Yritä uudelleen",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "Jälkeen",
+		"before": "Ennen",
+		"changed": "Muutettu",
+		"couldNotCompare": "<em>{{credentialName}}</em> on uusittu, mutta emme voineet tarkistaa, mitkä tiedot muuttuivat. Jos jokin näyttää väärältä, ota yhteyttä myöntäjään.",
+		"description": "<em>{{credentialName}}</em> on uusittu, ja joitakin tietoja on muutettu. Tarkista muutokset alta. Jos jokin näyttää väärältä, ota yhteyttä myöntäjään.",
+		"dismiss": "Kuittaa ja sulje",
+		"title": "Todistuksen tiedot muuttuivat",
+		"unnamedCredential": "Tämä todistus"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Attribuuttien selite",
 		"legendRequested": "Todentajan pyytämä",
@@ -114,6 +124,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "Saadaksesi reaaliaikaiset päivitykset <strong>todistuksista, salli ilmoitukset ja lataa tämä sivu uudelleen</strong>.",
+		"messageCredentialChanged_one": "Todistus on päivitetty. Katso, mikä muuttui.",
+		"messageCredentialChanged_other": "{{count}} todistusta on päivitetty. Katso, mikä muuttui.",
+		"messageCredentialChangedView": "Näytä",
+		"messageRefreshNeeded_one": "Todistusta ei voitu uusia automaattisesti, ja se vaatii toimenpiteitäsi.",
+		"messageRefreshNeeded_other": "{{count}} todistusta ei voitu uusia automaattisesti, ja ne vaativat toimenpiteitäsi.",
+		"messageRefreshNeededView": "Näytä",
 		"messageOffline": "Olet tällä hetkellä <strong>offline. Jotkin toiminnot eivät ehkä ole käytettävissä.</strong>",
 		"messageResetPermission": "Jokin <strong>ei toimi oikein ilmoitusten kanssa</strong>, <reloadButton>lataa tämä sivu uudelleen</reloadButton>."
 	},
@@ -202,7 +218,7 @@
 		"message": "Valitettavasti etsimääsi sivua ei voida avata",
 		"title": "Hups, sivua ei löytynyt!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "Uusi todistus on saapunut.",
 			"title": "Uusi todistus"
@@ -265,6 +281,18 @@
 			"CONNECTION_LOST": {
 				"description": "Yhteys keskeytyi. Yritä uudelleen.",
 				"title": "Yhteys katkesi"
+			},
+			"CREDENTIAL_EXPIRED": {
+				"description": "Tähän pyyntöön sopivat todistukset ovat vanhentuneet, eikä niitä voi jakaa.",
+				"title": "Todistus vanhentunut"
+			},
+			"CREDENTIAL_REVOKED_OR_SUSPENDED": {
+				"description": "Myöntäjä on peruuttanut tai keskeyttänyt tähän pyyntöön sopivat todistukset, eikä niitä voi jakaa.",
+				"title": "Todistus ei ole voimassa"
+			},
+			"CREDENTIAL_USED_UP": {
+				"description": "Tähän pyyntöön sopivat todistukset on käytetty loppuun. Myöntäjä sallii kunkin jakamisen vain kerran. Päivitä ne ja yritä uudelleen.",
+				"title": "Todistus käytetty loppuun"
 			},
 			"FLOW_ERROR": {
 				"description": "Todistusprosessin aikana tapahtui virhe. Yritä uudelleen.",
@@ -433,7 +461,18 @@
 		"credentialDetailsTitle": "Napsauta nähdäksesi tiedot: {{friendlyName}}",
 		"credentialFullScreenTitle": "Napsauta nähdäksesi {{friendlyName}} koko näytöllä",
 		"credentialTitle": "Todistus",
-		"datasetTitle": "Tietojoukko",
+		"debug": {
+			"batch": "Erä",
+			"batchStatus": "Erän tila",
+			"dataset": "Tietojoukko",
+			"exhausted": "Käytetty loppuun",
+			"expired": "Vanhentunut",
+			"format": "Muoto",
+			"instances": "Instanssit",
+			"instancesCount": "{{total}} ({{signed}} allekirjoitettu)",
+			"title": "Vianetsintä",
+			"usableInstances": "Käytettävät instanssit"
+		},
 		"delete": "Poista todistus",
 		"deletePopupMessage": "Haluatko varmasti poistaa todistuksen <strong>{{credentialName}}</strong>?<br/> Jos poistat sen, <strong>kaikki tämän VC:n sisältävät esitykset poistetaan historiastasi.</strong>",
 		"deletePopupMessagePreserveHistory": "Haluatko varmasti poistaa todistuksen <strong>{{credentialName}}</strong>?",
@@ -444,12 +483,63 @@
 			"expired": "Tämä todistus on vanhentunut"
 		},
 		"presentationsTitle": "Esitykset",
+		"refresh": "Päivitä",
 		"slideButtonAriaLabelDisable": "Ei {{direction}} todistusta",
 		"slideButtonAriaLabelEnable": "Siirry {{direction}} todistukseen",
 		"slideButtonTitleDisable": "Ei {{direction}} todistusta saatavilla",
 		"slideButtonTitleEnable": "Napsauta siirtyäksesi {{direction}} todistukseen",
 		"slideNext": "seuraava",
-		"slidePrevious": "edellinen"
+		"slidePrevious": "edellinen",
+		"status": {
+			"batchExhausted": {
+				"description": "Todistus toimii yhä, mutta jokainen uusi käyttökerta käyttää uudelleen aiempaa, jolloin tarkastajat voivat yhdistää jakamisesi toisiinsa. Päivitä se saadaksesi uusia.",
+				"label": "Kaikki käyttökerrat käytetty",
+				"short": "Toimii yhä, mutta päivitä se pian.",
+				"title": "Kaikki uudet käyttökerrat käytetty"
+			},
+			"expired": {
+				"description": "Tämä todistus on vanhentunut. Jotta voit jatkaa sen käyttöä, se on päivitettävä.",
+				"label": "Vanhentunut",
+				"short": "Vaatii päivityksen.",
+				"title": "Todistus vanhentunut"
+			},
+			"invalid": {
+				"description": "Myöntäjä on peruuttanut tämän todistuksen, joten sitä ei voi enää käyttää. Ota yhteyttä myöntäjään, jos uskot tämän olevan virhe.",
+				"label": "Peruutettu",
+				"short": "Myöntäjä on peruuttanut.",
+				"title": "Todistus peruutettu"
+			},
+			"reissueFailed": {
+				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, eikä lompakko pystynyt päivittämään sitä automaattisesti. Päivitä se, jotta voit jatkaa sen käyttöä.",
+				"label": "Päivitys tarvitaan",
+				"short": "Automaattinen päivitys epäonnistui.",
+				"title": "Päivitä tämä todistus"
+			},
+			"reissueOffline": {
+				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, ja lompakko tarvitsee internetyhteyden päivittääkseen sen. Yhdistä internetiin, jotta voit jatkaa sen käyttöä.",
+				"label": "Yhdistä päivittääksesi",
+				"short": "Yhdistä internetiin päivittääksesi sen.",
+				"title": "Yhdistä internetiin"
+			},
+			"reissueSoon": {
+				"description": "Tämän todistuksen käyttökerrat ovat loppumassa tai se vanhenee pian, eikä lompakko voi päivittää sitä itse. Päivitä se, jotta voit jatkaa sen käyttöä.",
+				"label": "Päivitä pian",
+				"short": "Loppumassa tai vanhenee pian.",
+				"title": "Päivitä tämä todistus pian"
+			},
+			"suspended": {
+				"description": "Myöntäjä on keskeyttänyt tämän todistuksen väliaikaisesti. Sitä ei voi käyttää juuri nyt, mutta se voi tulla taas käyttöön. Ota yhteyttä myöntäjään saadaksesi lisätietoja.",
+				"label": "Keskeytetty",
+				"short": "Tilapäisesti poissa käytöstä.",
+				"title": "Todistus keskeytetty"
+			},
+			"usedUp": {
+				"description": "Myöntäjä sallii tämän todistuksen kunkin käyttökerran jakamisen vain kerran, ja kaikki on käytetty. Päivitä se, jotta voit jatkaa sen käyttöä.",
+				"label": "Käytetty loppuun",
+				"short": "Päivitä se käyttääksesi sitä uudelleen.",
+				"title": "Todistus käytetty loppuun"
+			}
+		}
 	},
 	"pageHistory": {
 		"description": "Näytä todistusten lähetyshistoria, milloin ja mille todentajille lähetit",
