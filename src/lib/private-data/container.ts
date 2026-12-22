@@ -38,6 +38,7 @@ import type {
 	UploadedLocalData,
 } from './types';
 import { jsonParseTaggedBinary, jsonStringifyTaggedBinary } from '../utils';
+import { logger } from '@/logger';
 
 // TODO: Remove with the move to Yrs, where the worker owns the document.
 
@@ -64,7 +65,10 @@ export async function uploadContainers(
 
 		// Without a server copy there is no etag to upload against, so the
 		// change stays pending.
-		if (merged.local.etag === null) return merged;
+		if (merged.local.etag === null) {
+			logger.warn('No server copy of the private data to upload against');
+			return merged;
+		}
 
 		return await uploadOnce(options, merged.local, merged.events) ?? merged;
 	} catch (error) {
