@@ -1,10 +1,10 @@
 // Copyright 2026 SIROS Foundation. BSD 2-Clause License.
 import type {
-	PresentationRequest, ReviewChoice, ReviewOption, ReviewScreen, SignPurpose, WalletHost, WasmEngineConfig,
+	PresentationRequest, ReviewChoice, ReviewOption, ReviewScreen, SignPurpose, WalletHost,
 } from '@sirosfoundation/siros-wallet-core';
 import type { IWscdManagerClient } from '@/lib/wscd-manager';
 import type { ProofSupport, WalletInventory } from './inventory';
-import { Declined, loadWalletCore, withWallet } from './load';
+import { Declined, loadWalletCore, withWallet, type WalletNetwork } from './load';
 import { requireWebOrigin } from './origin';
 
 /** One prover per presentation. Seed reads return a fresh, disposable buffer. */
@@ -14,7 +14,7 @@ export type ProofProvider = ProofSupport & Required<Pick<WalletHost, 'seed' | 'p
 /** Return undefined when this account has no protected seed reader. */
 type OptionalProofs = ProofProvider | undefined;
 export type OpenProofs = (scope: { account: string; signal: AbortSignal }) => OptionalProofs | Promise<OptionalProofs>;
-export type PresentationServices = Pick<WasmEngineConfig, 'fetch' | 'pdp'> & {
+export type PresentationServices = WalletNetwork & {
 	signal: AbortSignal;
 	keys: Pick<IWscdManagerClient, 'signApproved'>;
 	review(screen: ReviewScreen): Promise<ReviewChoice | null>;
@@ -100,13 +100,21 @@ async function run(inventory: WalletInventory, request: PresentationRequest, ser
 		async wallet({ flow_id }) {
 			check();
 			if (flow !== undefined && flow !== flow_id) throw new Declined();
-			if (flow === undefined) {
-				flow = flow_id;
-				await operation.refresh();
-				check();
-			}
+			flow = flow_id;
 			reading = operation.reading({ proofSystems, available: proofs?.available });
 			return reading.result;
+		},
+		status: {
+			async candidates({ flow_id }) {
+				check();
+				if (!reading || flow_id !== flow) throw new Declined();
+				return reading.candidates();
+			},
+			async refresh(ids) {
+				check();
+				await operation.refresh(ids);
+				check();
+			},
 		},
 		async review(screen) {
 			check();
@@ -126,7 +134,7 @@ async function run(inventory: WalletInventory, request: PresentationRequest, ser
 			if (!approved || ask.flow_id !== flow) throw new Declined();
 			const result = await services.authenticate(ask);
 			check();
-			await operation.refresh();
+			await operation.refresh(approved.ids);
 			check();
 			approved.reading.check(approved.ids);
 			authenticated = true;

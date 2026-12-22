@@ -10,10 +10,7 @@
 export { type IOIDFlowTransport, NullOIDFlowTransport, nullOIDFlowTransport } from './types/IOIDFlowTransport';
 
 // Transport implementations
-export { OIDFlowHttpProxyTransport } from './transports/OIDFlowHttpProxyTransport';
 export { OIDFlowWebSocketTransport } from './transports/OIDFlowWebSocketTransport';
-export { OIDFlowDirectTransport } from './transports/OIDFlowDirectTransport';
-export type { CorsCheckResult } from './transports/OIDFlowDirectTransport';
 
 // Retry and recovery
 export { withRetry } from './decorators/OIDFlowTransportWithRetry';

@@ -43,5 +43,5 @@ cp -R "$core/target/npm-pkg/." vendor/siros-wallet-core/
 
 if [[ ${1:-} == --test ]]; then
 	make -C "$core" sdk-fixture
-	WALLET_CORE_VECTORS="$core/target/sdk-fixture" pnpm exec vitest run src/lib/wallet-core/issue.test.ts src/lib/wallet-core/inventory.test.ts src/lib/wallet-core/payment.test.tsx
+	WALLET_CORE_VECTORS="$core/target/sdk-fixture" pnpm exec vitest run src/lib/wallet-core/issue.test.ts src/lib/wallet-core/inventory.test.ts src/lib/wallet-core/status.test.ts src/lib/wallet-core/payment.test.tsx
 fi

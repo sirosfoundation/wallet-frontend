@@ -1,19 +1,6 @@
-/**
- * Tests for OID4VCI §11 credential notification across transports.
- *
- * Covers:
- * - dispatchCredentialNotifications utility function
- * - NullOIDFlowTransport.sendCredentialNotification (no-op)
- * - OIDFlowDirectTransport.sendCredentialNotification (no-op)
- * - OIDFlowHttpProxyTransport.sendCredentialNotification (no-op)
- * - OIDFlowTransportWithRetry delegate
- */
-
 import { describe, it, expect, vi } from 'vitest';
 import { OIDFlowTransportWithRetry } from '../decorators/OIDFlowTransportWithRetry';
 import { NullOIDFlowTransport } from '../types/IOIDFlowTransport';
-import { OIDFlowDirectTransport } from '../transports/OIDFlowDirectTransport';
-import { OIDFlowHttpProxyTransport } from '../transports/OIDFlowHttpProxyTransport';
 import { dispatchCredentialNotifications } from '../utils/credentialNotifications';
 
 // ─── dispatchCredentialNotifications ──────────────────────────────────────────
@@ -88,34 +75,6 @@ describe('NullOIDFlowTransport.sendCredentialNotification', () => {
 		const t = new NullOIDFlowTransport();
 		expect(() => {
 			t.sendCredentialNotification('f', 'n', 'credential_accepted');
-		}).not.toThrow();
-	});
-});
-
-// ─── OIDFlowDirectTransport ───────────────────────────────────────────────────
-
-describe('OIDFlowDirectTransport.sendCredentialNotification', () => {
-	it('is a no-op and does not throw', () => {
-		const t = new OIDFlowDirectTransport();
-		expect(() => {
-			t.sendCredentialNotification('flow-1', 'notif-1', 'credential_accepted');
-		}).not.toThrow();
-	});
-});
-
-// ─── OIDFlowHttpProxyTransport ────────────────────────────────────────────────
-
-describe('OIDFlowHttpProxyTransport.sendCredentialNotification', () => {
-	it('is a no-op and does not throw', () => {
-		const mockHttpClient = {
-			get: vi.fn(),
-			post: vi.fn(),
-			put: vi.fn(),
-			delete: vi.fn(),
-		} as any;
-		const t = new OIDFlowHttpProxyTransport(mockHttpClient);
-		expect(() => {
-			t.sendCredentialNotification('flow-1', 'notif-1', 'credential_accepted');
 		}).not.toThrow();
 	});
 });

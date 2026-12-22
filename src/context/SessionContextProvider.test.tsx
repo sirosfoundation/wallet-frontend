@@ -8,12 +8,16 @@ import { KeystoreEvent } from '@/services/LocalStorageKeystore';
 import keystoreEvents from '@/services/keystoreEvents';
 
 const mocks = vi.hoisted(() => ({
+	keys: vi.fn(),
+	displayError: vi.fn(),
+	t: (key: string) => key,
 	api: {
 		isLoggedIn: vi.fn(),
 		clearSession: vi.fn(),
 	},
 	keystore: {
 		isOpen: vi.fn(),
+		getUserHandleB64u: vi.fn(() => 'alice'),
 		close: vi.fn(),
 		getCalculatedWalletState: vi.fn(() => ({ settings: {} })),
 	},
@@ -42,11 +46,11 @@ vi.mock('@/hooks/useOIDFlowClientAuthStore', () => ({
 }));
 vi.mock('@/hooks/useAuthServerClient', () => ({ useAuthServerClient: () => null }));
 vi.mock('@/hooks/useErrorDialog', () => ({
-	default: () => ({ displayError: vi.fn() }),
+	default: () => ({ displayError: mocks.displayError }),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mocks.t }) }));
 vi.mock('@/lib/tenant', () => ({ getTenantFromUrlPath: () => 'default' }));
-vi.mock('@/lib/utils/ohttpHelpers', () => ({ fetchKeyConfig: vi.fn() }));
+vi.mock('@/lib/utils/ohttpHelpers', () => ({ fetchKeyConfig: mocks.keys }));
 vi.mock('@/config', () => ({ OHTTP_KEY_CONFIG: '' }));
 vi.mock('../logger', () => ({ logger: { debug: vi.fn() } }));
 vi.mock('@/components/Popups/SessionRecoveryPopup', () => ({
@@ -58,6 +62,7 @@ describe('SessionContextProvider logout', () => {
 		vi.clearAllMocks();
 		mocks.api.isLoggedIn.mockReturnValue(true);
 		mocks.keystore.isOpen.mockReturnValue(true);
+		mocks.keystore.getCalculatedWalletState.mockReturnValue({ settings: {} });
 		mocks.keystore.close.mockResolvedValue(undefined);
 	});
 
@@ -66,6 +71,30 @@ describe('SessionContextProvider logout', () => {
 	const wrapper = ({ children }: React.PropsWithChildren) => (
 		<SessionContextProvider>{children}</SessionContextProvider>
 	);
+
+	it('waits for the requested privacy route and lets the user retry a failed key fetch', async () => {
+		mocks.keystore.getCalculatedWalletState.mockReturnValue({ settings: { useOblivious: 'true' } });
+		mocks.keys.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ keyId: 7 });
+		const { result } = renderHook(() => useContext(SessionContext), { wrapper });
+		await act(async () => {});
+		expect(result.current).toBeNull();
+		await act(async () => mocks.displayError.mock.calls[0][0].onClose());
+		expect(result.current.obliviousKeyConfig).toEqual({ keyId: 7 });
+	});
+
+	it('keeps the wallet mounted when a commit changes the state reader but not the relay account', async () => {
+		const state = { settings: { useOblivious: 'true' } };
+		mocks.keystore.getCalculatedWalletState.mockReturnValue(state);
+		mocks.keys.mockResolvedValue({ keyId: 7 });
+		const { result, rerender } = renderHook(() => React.useRef({}), { wrapper });
+		await act(async () => {});
+		const child = result.current;
+		expect(child).toBeTruthy();
+		mocks.keystore.getCalculatedWalletState = vi.fn(() => state);
+		rerender();
+		expect(mocks.keys).toHaveBeenCalledOnce();
+		expect(result.current).toBe(child);
+	});
 
 	it.each(['before', 'during', 'after', 'without'] as const)(
 		'awaits shared cleanup with a keystore event %s explicit logout',

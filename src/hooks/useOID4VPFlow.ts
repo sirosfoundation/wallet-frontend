@@ -2,7 +2,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Act, ReviewChoice, ReviewScreen } from '@sirosfoundation/siros-wallet-core';
-import { DIRECT_TRANSPORT_ALLOWED } from '@/config';
+import { ALLOWED_TRANSPORTS } from '@/config';
 import SessionContext from '@/context/SessionContext';
 import { DCAPISession } from '@/lib/openid-flow/platforms/dc-api';
 import type { OIDFlowCallbackURL } from '@/lib/openid-flow/types/OIDFlowTypes';
@@ -72,7 +72,7 @@ export default function useOID4VPFlow(
 			window.history.replaceState(window.history.state, '', window.location.pathname);
 			// QR and link responses require the wallet's network port. A companion
 			// can exchange an inline request and response entirely via postMessage.
-			if (type === 'presentation_request' && !DIRECT_TRANSPORT_ALLOWED) {
+			if (type === 'presentation_request' && !ALLOWED_TRANSPORTS.length) {
 				const { t, displayError, finish } = current.current;
 				displayError({
 					title: t('openIdCallback.vpFlowError.title'),

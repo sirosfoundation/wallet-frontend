@@ -8,6 +8,7 @@ import SessionContext, { SessionContextValue } from './SessionContext';
 import { useLocalStorage, useSessionStorage } from '@/hooks/useStorage';
 import { fetchKeyConfig, HpkeConfig } from '@/lib/utils/ohttpHelpers';
 import { OHTTP_KEY_CONFIG } from '@/config';
+import { forgetCors } from '@/lib/wallet-core/cors';
 import { logger } from '../logger';
 import useErrorDialog from '@/hooks/useErrorDialog';
 import { useOIDFlowClientAuthStore } from '@/hooks/useOIDFlowClientAuthStore';
@@ -30,13 +31,15 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	);
 	const api = useApi({ isOnline, authTokens });
 	const keystore = useLocalStorageKeystore(keystoreEvents);
-	const { getCalculatedWalletState } = keystore;
 	const isLoggedIn = useMemo(() => api.isLoggedIn() && keystore.isOpen(), [keystore, api]);
 	const { displayError } = useErrorDialog();
 	const { t } = useTranslation();
 
-	const [walletStateLoaded, setWalletStateLoaded] = useState<boolean>(false);
-	const [obliviousKeyConfig, setObliviousKeyConfig] = useState<HpkeConfig>(null);
+	const wallet = isLoggedIn ? keystore.getCalculatedWalletState() : null;
+	const requiresRelay = wallet?.settings['useOblivious'] === 'true';
+	const relayAccount = requiresRelay ? keystore.getUserHandleB64u() : null;
+	const [relay, setRelay] = useState<{ account: string; keys: HpkeConfig } | null>(null);
+	const obliviousKeyConfig = relayAccount && relay?.account === relayAccount ? relay.keys : null;
 
 	const [sessionRecovery, setSessionRecovery] = useState<{
 		resolve: () => void;
@@ -78,12 +81,13 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		if (!sessionCleanupRef.current) {
 			window.history.replaceState({}, '', `${window.location.pathname}`);
 			sessionClearedRef.current = true;
+			forgetCors(authTokens);
 			oidFlowClientAuthMaterialManager.clear();
 			logger.debug('[Session Context] Clear Session');
 			sessionCleanupRef.current = api.clearSession();
 		}
 		return sessionCleanupRef.current;
-	}, [api, oidFlowClientAuthMaterialManager]);
+	}, [api, authTokens, oidFlowClientAuthMaterialManager]);
 
 	// Update the ref whenever clearSession changes
 	useEffect(() => {
@@ -137,23 +141,29 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	}, []);
 
 	useEffect(() => {
-		const S = getCalculatedWalletState();
-		if (S) {
-			if (S.settings['useOblivious'] === "true") {
-				// To use oblivious, keys must be fetched.
-				// Delay setWalletStateLoaded till then.
-				async function fetchKeyConfigAndUpdate() {
-					const keyConfig = await fetchKeyConfig(OHTTP_KEY_CONFIG);
-					setObliviousKeyConfig(keyConfig);
-					setWalletStateLoaded(true);
-				}
-				fetchKeyConfigAndUpdate();
-			} else {
-				setObliviousKeyConfig(null);
-				setWalletStateLoaded(true);
+		if (!relayAccount) {
+			setRelay(null);
+			return;
+		}
+		if (obliviousKeyConfig) return;
+
+		let active = true;
+		async function loadKeys() {
+			if (!active) return;
+			try {
+				const keys = await fetchKeyConfig(OHTTP_KEY_CONFIG);
+				if (active) setRelay({ account: relayAccount, keys });
+			} catch {
+				if (active) displayError({
+					title: t('openIdCallback.errorCodes.CONNECTION_LOST.title'),
+					description: t('openIdCallback.errorCodes.CONNECTION_LOST.description'),
+					onClose: loadKeys,
+				});
 			}
 		}
-	}, [getCalculatedWalletState]);
+		void loadKeys();
+		return () => { active = false; };
+	}, [relayAccount, obliviousKeyConfig, displayError, t]);
 
 	const value: SessionContextValue = useMemo(() => ({
 		api,
@@ -196,9 +206,7 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		}
 	}, [isLoggedIn, isOnline, logout]);
 
-	if ((api.isLoggedIn() === true && (keystore.isOpen() === false || !walletStateLoaded))) {
-		return <></>
-	}
+	if (api.isLoggedIn() && (!wallet || (requiresRelay && !obliviousKeyConfig))) return null;
 	return (
 		<SessionContext.Provider value={value}>
 			{children}

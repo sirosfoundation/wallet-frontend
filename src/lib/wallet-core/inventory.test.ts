@@ -70,25 +70,21 @@ it.skipIf(!vectors)('applies the same live proof filter to search and review wit
 	try {
 		const dc = ['openid4vp-v1-signed', request(), origin] as const;
 		const operation = inventory.operation({ fetch, pdp: { evaluate: vi.fn(), resolve: vi.fn() } });
-		await operation.refresh();
 		const expected = [{ query: 'nym', ids: ['7'] }];
 		expect(() => inventory.matchDcApi(dc[0], dc[1], origin + '/shop')).toThrow('Invalid website origin');
 		expect(inventory.matchDcApi(...dc).candidates).toEqual(expected);
-		expect(operation.matchDcApi(...dc).candidates).toEqual(expected);
 		const before = operation.reading();
-		for (const { credentials } of [before.result, inventory.read()]) {
-			expect(credentials?.filter(c => c.format === 'zkp_req').map(c => c.id)).toEqual(['7']);
-		}
+		expect(before.candidates()).toBeNull();
+		expect(before.result.credentials?.filter(c => c.format === 'zkp_req').map(c => c.id)).toEqual(['7']);
 		live = wallet(8);
 		expect(() => before.check(['7'])).toThrow('Approved wallet copy changed');
-		expect(operation.matchDcApi(...dc).candidates[0].ids).toEqual(['8']);
+		expect(inventory.matchDcApi(...dc).candidates[0].ids).toEqual(['8']);
 		systems = [];
 		expect(inventory.matchDcApi(...dc).satisfiable).toBe(false);
 		const pid = { credentials: [{
 			id: 'pid', format: 'mso_mdoc', meta: { doctype_value: 'eu.europa.ec.eudi.pid.1' },
 		}] } as Parameters<typeof inventory.match>[0];
 		expect(inventory.match(pid).resolve('pid', 9).credentialId).toBe(9);
-		expect(operation.match(pid).resolve('pid', 9).credentialId).toBe(9);
 		for (const unused of [worker, opening, fetch]) expect(unused).not.toHaveBeenCalled();
 	} finally {
 		inventory.close();

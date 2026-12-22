@@ -178,7 +178,7 @@ export const ALLOWED_TRANSPORTS: OIDFlowTransportType[] =
 
 /**
  * Transport preference order (first available wins)
- * Default prefers WebSocket over HTTP proxy over Direct
+ * Default prefers WebSocket before direct issuance
  */
 export const TRANSPORT_PREFERENCE: OIDFlowTransportType[] =
 	(config.transport_preference || 'websocket,direct')
@@ -188,7 +188,6 @@ export const TRANSPORT_PREFERENCE: OIDFlowTransportType[] =
 
 /** Derived convenience checks */
 
-export const HTTP_PROXY_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('http_proxy');
 export const WEBSOCKET_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('websocket');
 export const DIRECT_TRANSPORT_ALLOWED = ALLOWED_TRANSPORTS.includes('direct');
 export const BRANDING = {

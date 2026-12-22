@@ -16,7 +16,6 @@ const { connect, httpClient } = vi.hoisted(() => ({
 vi.mock('@/config', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/config')>()),
 	WS_URL: 'wss://wallet.example.org/api/v2/wallet',
-	HTTP_PROXY_TRANSPORT_ALLOWED: false,
 	WEBSOCKET_TRANSPORT_ALLOWED: true,
 	DIRECT_TRANSPORT_ALLOWED: false,
 	TRANSPORT_PREFERENCE: ['websocket'],

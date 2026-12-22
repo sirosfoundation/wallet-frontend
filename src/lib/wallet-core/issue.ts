@@ -1,6 +1,6 @@
 // Copyright 2026 SIROS Foundation. BSD 2-Clause License.
 import type {
-	AvailableCredential, IssuanceOutcome, JsonValue, TxCodePrompt, WalletHost, WasmEngineConfig,
+	AvailableCredential, IssuanceOutcome, JsonValue, TxCodePrompt, WalletHost,
 } from '@sirosfoundation/siros-wallet-core';
 import type { IWscdManagerClient } from '@/lib/wscd-manager';
 import type { CurrentSchema } from '@/services/WalletStateSchema';
@@ -9,11 +9,11 @@ import { localProofs, protectedOpening, type OID4VCIFlowResult } from '@/lib/ope
 import type { ParsingEngineI, VerifiableCredentialFormat } from 'wallet-common';
 import { publicMetadata } from '@/services/WalletStateView';
 import { notify } from '@/context/notifier';
-import { Declined, loadWalletCore, withWallet } from './load';
+import { Declined, loadWalletCore, withWallet, type WalletNetwork } from './load';
 
 export type OfferReview = { issuer: string; configurations: readonly AvailableCredential[] };
 export type IssuedCopy = Omit<CurrentSchema.WalletStateCredential, 'credentialId'>;
-export type IssuanceServices = Pick<WasmEngineConfig, 'fetch' | 'pdp'> & {
+export type IssuanceServices = WalletNetwork & {
 	account: string;
 	signal: AbortSignal;
 	check(): void;

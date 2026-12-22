@@ -45,7 +45,6 @@ it('matches a surviving copy without a display card and rechecks withdrawal agai
 	const brokenFirst = { ...copy, credentialId: 6, instanceId: 0, data: 'unreadable' };
 	session.state.mockReturnValue({ ...state, credentials: [brokenFirst, ...state.credentials] });
 	expect(inventory.match(query).resolve('pid', 4).credentialId).toBe(7);
-	expect(inventory.read().credentials?.filter(c => c.usable).map(c => c.id)).toEqual(['7']);
 	session.state.mockReturnValue({ ...state, credentials: unavailable });
 	expect(() => selection.resolve('pid', 4)).toThrow('Wallet selection changed');
 	expect(inventory.match(query).matches).toEqual([]);

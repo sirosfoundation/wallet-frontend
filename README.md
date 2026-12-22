@@ -97,8 +97,8 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
   - `OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE`: Configure the maximum accepted batch size during an OpenID4VCI flow.
   - `OPENID4VCI_TRANSACTION_ID_POLLING_INTERVAL_IN_SECONDS`: Polling interval in seconds for transaction ID.
   - `OPENID4VCI_TRANSACTION_ID_LIFETIME_IN_SECONDS`: Lifetime in seconds of transaction ID.
-  - `ALLOWED_TRANSPORTS` controls network access. Local QR and link presentations require `direct`. The template allows `websocket,direct`. A WebSocket-only deployment declines these presentations. Configure OHTTP for relay privacy. Direct browser requests require CORS and expose the client IP to the endpoint.
-  - `TRANSPORT_PREFERENCE` selects issuance transports in order. The template uses `websocket` for remote issuance. To use wallet-core issuance, set `direct` and enable it in the allowlist. WebSocket receipts require trusted issuer metadata from AuthZEN. The wallet asks which configurations to accept and passes each approved mdoc and SD-JWT VC batch to the same Rust verifier as direct issuance. The browser keeps proof key handles in memory for that flow. SD-JWT VC key discovery also requires `direct` in the allowlist. Verification failure or unsupported credential auxiliary data stops storage of the whole receipt. DIIP and other VCDM formats use their existing format providers.
+  - [`ALLOWED_TRANSPORTS`](docs/presentation-network.md) controls wallet HTTP and issuance. With both `websocket,direct` enabled, the browser tries CORS first and can use the authenticated backend `/proxy` for text requests. Direct access exposes the client IP. Binary CWT submissions require direct access and CORS.
+  - `TRANSPORT_PREFERENCE` selects issuance transports in order. The template uses `websocket` for remote issuance. To use wallet-core issuance, set `direct` and enable it in the allowlist. WebSocket receipts require trusted issuer metadata from AuthZEN. The wallet asks which configurations to accept and passes each approved mdoc and SD-JWT VC batch to the same Rust verifier as direct issuance. The browser keeps proof key handles in memory for that flow. Verification failure or unsupported credential auxiliary data stops storage of the whole receipt. DIIP and other VCDM formats use their existing format providers.
   - `OHTTP_KEY_CONFIG`: URL of OHTTP key config endpoint.
   - `OHTTP_RELAY`: URL of OHTTP relay endpoint.
   - `VCT_REGISTRY_URL`: URL of the Type Metadata registry for SD-JWT VC credentials.
@@ -137,11 +137,10 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
 `useWalletInventory()`. Call `inventory.match(query)` for ordinary DCQL or
 `inventory.matchDcApi(protocol, data, verifiedOrigin)` for an original DC API
 request. Signed proof requests need the verifier's metadata and the
-browser-confirmed origin. To refresh issuer status first, call
-`const search = inventory.operation(network)`, then `await search.refresh()`
-and use the same methods on `search`. Search checks proof availability without
-opening a seed or starting the prover. Only presentation authenticates the
-request and asks for approval.
+browser-confirmed origin. Search runs offline and omits credentials that require
+an issuer status check. During presentation the wallet authenticates the
+request and checks the status of matching copies before review. Search checks
+proof availability without opening a seed or starting the prover.
 
 If the host maintains a metadata cache, provide `AppProvider` with
 `matching={{ documents: () => cache.documents() }}`. Return `types` and

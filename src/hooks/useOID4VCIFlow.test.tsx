@@ -13,6 +13,7 @@ import useOID4VCIFlow from './useOID4VCIFlow';
 const { transport } = vi.hoisted(() => ({
 	transport: {
 		releaseFlow: vi.fn(),
+		onProgress: vi.fn(),
 		startOID4VCIFlow: vi.fn(),
 		sendCredentialNotification: vi.fn(),
 		isConnected: vi.fn().mockReturnValue(true),
@@ -212,6 +213,17 @@ describe('useOID4VCIFlow: aborting a flow reaches the transport', () => {
 
 		expect(settled.error?.code).toBe('ABORTED');
 		expect(transport.releaseFlow).toHaveBeenCalledTimes(1);
+	});
+
+	it('forwards a pre-authorized code once and unsubscribes on failure', async () => {
+		const unsubscribe = vi.fn();
+		transport.onProgress.mockReturnValueOnce(unsubscribe);
+		transport.startOID4VCIFlow.mockReset().mockRejectedValueOnce(new Error('declined'));
+		const { result } = renderHook(() => useOID4VCIFlow({ onProgress: vi.fn() }), { wrapper });
+		const outcome = await result.current.requestWithPreAuthorization('grant', '1234');
+		expect(transport.startOID4VCIFlow).toHaveBeenCalledExactlyOnceWith({ preAuthorizedCode: 'grant', txCodeInput: '1234' });
+		expect(outcome.error?.code).toBe('PREAUTH_ERROR');
+		expect(unsubscribe).toHaveBeenCalledOnce();
 	});
 
 	it('releases it when starting the flow fails locally', async () => {

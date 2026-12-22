@@ -1,10 +1,10 @@
 import { displayFields, publicMetadata, type UnlockedWallet } from '@/services/WalletStateView';
-import type { InstanceStatus, LiveWallet, MatchDocuments, StoredCredential, WalletMatches, StatusObservation, WasmEngineConfig } from '@sirosfoundation/siros-wallet-core';
+import type { InstanceStatus, LiveWallet, MatchDocuments, StoredCredential, WalletMatches, StatusObservation } from '@sirosfoundation/siros-wallet-core';
 import type { DcqlQuery } from 'dcql';
 import type { LocalStorageKeystore } from '@/services/LocalStorageKeystore';
 import type { CurrentSchema } from '@/services/WalletStateSchema';
 import { noMatch, type CredentialMatch, type CredentialsMatchedResult } from '../services/credentialMatchResult';
-import { loadWalletCore } from './load';
+import { loadWalletCore, type WalletNetwork } from './load';
 import { requireWebOrigin } from './origin';
 
 type Keystore = Pick<LocalStorageKeystore, 'isOpen' | 'getUserHandleB64u' | 'getCalculatedWalletState'>;
@@ -38,7 +38,6 @@ export interface WalletCandidates extends CredentialsMatchedResult {
 export type WalletInventory = Awaited<ReturnType<typeof openWalletInventory>>;
 
 type Evidence = Map<string, { copy: Credential; observation: StatusObservation }>;
-type Network = Pick<WasmEngineConfig, 'fetch' | 'pdp'>;
 
 function sameCopy(a: Credential, b: Credential) {
 	return a.credentialId === b.credentialId && a.instanceId === b.instanceId && a.batchId === b.batchId &&
@@ -130,12 +129,10 @@ export async function openWalletInventory(current: () => Keystore | null, host: 
 		return state;
 	}
 
-	function snapshot(batches?: ReadonlySet<string>, verified?: Evidence, proofs = host.proofs) {
+	function register() {
 		const state = currentState();
 		const records: StoredCredential[] = [];
 		const instances = new Map<string, Credential>();
-		const live: LiveWallet = { instances: [], settings: host.settings?.() ?? {} };
-		const key = host.key ?? localKeys(state.keypairs);
 		for (const item of state.credentials) {
 			const credential = instance(item);
 			const stored = registration(credential, item.metadata, host.metadata?.(credential));
@@ -144,21 +141,36 @@ export async function openWalletInventory(current: () => Keystore | null, host: 
 		}
 		const documents = host.documents?.();
 		matcher.register(records, documents);
+		return { state, records, instances, documents };
+	}
+
+	function snapshot(batches?: ReadonlySet<string>, statusSource?: Evidence | { pending: Map<string, Credential> }, proofs = host.proofs) {
+		const { state, records, instances, documents } = register();
+		const live: LiveWallet = { instances: [], settings: host.settings?.() ?? {} };
+		const key = host.key ?? localKeys(state.keypairs);
 		const checks = new Map(matcher.statusChecks().map(check => [check.id, check]));
+		const now = Math.floor(Date.now() / 1000);
+		let hasLists = false;
 		for (const stored of records) {
 			const credential = instances.get(stored.id)!;
 			if (batches && !batches.has(String(credential.batchId))) continue;
 			// A live wallet entry alone cannot satisfy an issuer status check.
-			if (checks.has(stored.id)) {
-				const proof = verified?.get(stored.id);
-				if (!proof || !sameCopy(proof.copy, credential)) continue;
-				const { issuedAt, expiresAt } = proof.observation;
-				const now = Math.floor(Date.now() / 1000);
-				if (now < issuedAt || (expiresAt != null && now >= expiresAt)) continue;
-				const { status } = proof.observation;
-				if (status !== 'valid') {
-					if (status === 'revoked' || status === 'suspended') live.instances.push({ id: stored.id, status });
-					continue;
+			const check = checks.get(stored.id);
+			if (check) {
+				if (!statusSource) continue;
+				if (check.list) hasLists = true;
+				if ('pending' in statusSource) {
+					if (!credential.credentialIssuerIdentifier || !check.list) continue;
+					statusSource.pending.set(stored.id, credential);
+				} else {
+					const proof = statusSource.get(stored.id);
+					if (!proof || !sameCopy(proof.copy, credential)) continue;
+					const { issuedAt, expiresAt, status } = proof.observation;
+					if (now < issuedAt || (expiresAt != null && now >= expiresAt)) continue;
+					if (status !== 'valid') {
+						live.instances.push({ id: stored.id, status });
+						continue;
+					}
 				}
 			}
 			const capability = key(credential) ?? { status: 'key_unavailable' };
@@ -178,14 +190,14 @@ export async function openWalletInventory(current: () => Keystore | null, host: 
 				proof_credentials: enabled && available ? ids.filter(id => instances.has(id) && available(id)) : settings?.proof_credentials,
 			};
 		}
-		return { records, instances, presentations: state.presentations, live, checks, documents };
+		return { records, instances, presentations: state.presentations, live, documents, hasLists };
 	}
 
-	function match(query: DcqlQuery.Input, selectedBatchIds: readonly string[] = [], verified?: Evidence): WalletCandidates {
+	function match(query: DcqlQuery.Input, selectedBatchIds: readonly string[] = []): WalletCandidates {
 		const input = JSON.stringify(query);
 		const batches = selectedBatchIds.length ? new Set(selectedBatchIds) : undefined;
 		function search() {
-			const { instances, live, presentations } = snapshot(batches, verified);
+			const { instances, live, presentations } = snapshot(batches);
 			const result = matcher.match(input, live);
 			const uses = new Map<number, number>();
 			for (const { usedCredentialIds } of presentations) {
@@ -243,47 +255,52 @@ export async function openWalletInventory(current: () => Keystore | null, host: 
 		return { ...live, settings: { ...settings, wording: wording(host.locales?.()) } };
 	}
 
-	function matchDcApi(protocol: string, data: string, verifiedOrigin: string, verified?: Evidence) {
+	function matchDcApi(protocol: string, data: string, verifiedOrigin: string) {
 		requireWebOrigin(verifiedOrigin);
-		return matcher.matchDcApi(protocol, data, verifiedOrigin, localized(snapshot(undefined, verified).live));
+		return matcher.matchDcApi(protocol, data, verifiedOrigin, localized(snapshot().live));
 	}
 
-	// A status result belongs to one operation. Resolve all copies together and
-	// discard the previous evidence even if the refresh cannot reach a provider.
-	function operation(network: Network) {
+	// Only the planning callback can see unchecked copies. Evidence never crosses presentations.
+	function operation(network: WalletNetwork) {
 		const verified: Evidence = new Map();
-		async function refresh() {
-			const { instances, checks } = snapshot();
+		const pending = new Map<string, Credential>();
+
+		async function refresh(ids: Iterable<string>) {
 			const issuers: Record<string, string> = Object.create(null);
-			for (const [id, check] of checks) {
-				const copy = instances.get(id);
-				if (copy?.credentialIssuerIdentifier && check.list) {
-					issuers[id] = copy.credentialIssuerIdentifier;
+			const previous = new Map<string, number>();
+			const now = Math.floor(Date.now() / 1000);
+			for (const id of ids) {
+				const copy = pending.get(id);
+				if (!copy) continue;
+				const old = verified.get(id)?.observation;
+				if (old) {
+					if (old.issuedAt <= now && old.expiresAt != null && now < old.expiresAt) continue;
+					previous.set(id, old.issuedAt);
+					verified.delete(id);
 				}
+				issuers[id] = copy.credentialIssuerIdentifier;
 			}
-			const previous = new Map(verified);
-			verified.clear();
-			if (!Object.keys(issuers).length) return;
+			const requested = Object.keys(issuers);
+			if (!requested.length) return;
+			const { instances } = register();
+			for (const id of requested) {
+				const live = instances.get(id);
+				if (!live || !sameCopy(live, pending.get(id)!)) throw new Error('Wallet copy changed');
+			}
 			const results = await matcher.resolveStatus(issuers, network);
 			currentState();
 			for (const observation of results) {
 				const { id } = observation;
-				const copy = instances.get(id);
-				const old = previous.get(id);
-				if (!copy || (old && sameCopy(copy, old.copy) && observation.issuedAt < old.observation.issuedAt)) continue;
-				verified.set(id, { copy, observation });
+				if (issuers[id] && observation.issuedAt >= (previous.get(id) ?? 0)) {
+					verified.set(id, { copy: pending.get(id)!, observation });
+				}
 			}
 		}
-		return {
-			refresh,
-			reading: (proofs?: ProofSupport) => reading(verified, proofs),
-			match: (query: DcqlQuery.Input, batches?: readonly string[]) => match(query, batches, verified),
-			matchDcApi: (protocol: string, data: string, origin: string) => matchDcApi(protocol, data, origin, verified),
-		};
+		return { refresh, reading: (proofs?: ProofSupport) => reading(verified, pending, proofs) };
 	}
 
 	// Give approval a stable reference to the exact credential and key last shown by Rust.
-	function reading(verified: Evidence, proofs?: ProofSupport) {
+	function reading(verified: Evidence, pending: Map<string, Credential>, proofs?: ProofSupport) {
 		const before = snapshot(undefined, verified, proofs);
 		const result = matcher.read(localized(before.live));
 		// Host caches may update documents in place while the user is reviewing the plan.
@@ -302,6 +319,12 @@ export async function openWalletInventory(current: () => Keystore | null, host: 
 		}
 		return {
 			result,
+			candidates() {
+				if (!before.hasLists) return null;
+				pending.clear();
+				const { live } = snapshot(undefined, { pending }, proofs);
+				return pending.size ? matcher.read(localized(live)) : null;
+			},
 			check(ids: Iterable<string>) {
 				const after = snapshot(undefined, verified, proofs);
 				if (reviewed !== context(after)) throw new Error('Review metadata changed');
@@ -326,8 +349,7 @@ export async function openWalletInventory(current: () => Keystore | null, host: 
 		check: () => { currentState(); },
 		close,
 		operation,
-		match: (query: DcqlQuery.Input, batches?: readonly string[]) => match(query, batches),
-		read: () => matcher.read(localized(snapshot().live)),
-		matchDcApi: (protocol: string, data: string, origin: string) => matchDcApi(protocol, data, origin),
+		match,
+		matchDcApi,
 	};
 }

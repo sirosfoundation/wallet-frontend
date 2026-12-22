@@ -1,15 +1,3 @@
-/**
- * Flow Transport Interface
- *
- * This interface defines the contract for transport implementations
- * that handle OID4VCI and OID4VP flows. The wallet frontend uses
- * this abstraction to support multiple transport mechanisms:
- *
- * - HTTP Proxy: Backend proxies all requests (current, with OHTTP)
- * - WebSocket: Backend orchestrates flows via persistent connection
- * - Direct: Browser makes direct CORS requests (future, when ecosystem ready)
- */
-
 import type { OIDFlowRequest, OIDFlowResponse, OIDFlowProgressEvent } from './OIDFlowTypes';
 import type { CredentialNotificationEvent, OID4VCIFlowParams, OID4VCIFlowResult } from './OID4VCITypes';
 import type { OID4VPFlowParams, OID4VPFlowResult } from './OID4VPTypes';

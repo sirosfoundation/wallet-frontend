@@ -7,10 +7,10 @@ import type { ReviewScreen } from '@sirosfoundation/siros-wallet-core';
 import useOID4VPFlow from './useOID4VPFlow';
 
 const wallet = vi.hoisted(() => ({
-	account: 'alice', ready: false, direct: true, present: vi.fn(), release: vi.fn(), fail: vi.fn(), finish: vi.fn(),
+	account: 'alice', ready: false, networkAllowed: true, present: vi.fn(), release: vi.fn(), fail: vi.fn(), finish: vi.fn(),
 }));
 
-vi.mock('@/config', () => ({ get DIRECT_TRANSPORT_ALLOWED() { return wallet.direct; } }));
+vi.mock('@/config', () => ({ get ALLOWED_TRANSPORTS() { return wallet.networkAllowed ? ['websocket'] : []; } }));
 vi.mock('@/context/SessionContext', async () => ({
 	default: (await import('react')).createContext({ keystore: {
 		isOpen: () => !!wallet.account, getUserHandleB64u: () => wallet.account,
@@ -36,11 +36,11 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	wallet.account = 'alice';
 	wallet.ready = true;
-	wallet.direct = true;
+	wallet.networkAllowed = true;
 });
 
-it('explains a WebSocket-only policy before a QR request reaches the wallet', async () => {
-	wallet.direct = false;
+it('explains a disabled wallet network before a QR request reaches the wallet', async () => {
+	wallet.networkAllowed = false;
 	const view = start();
 	await waitFor(() => expect(wallet.fail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
 		description: 'openIdCallback.vpFlowError.transportDisabled', onClose: wallet.finish,

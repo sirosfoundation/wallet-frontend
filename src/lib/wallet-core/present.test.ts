@@ -19,7 +19,7 @@ vi.mock('@sirosfoundation/siros-wallet-core', () => ({
 function fixture() {
 	const controller = new AbortController();
 	const check = vi.fn();
-	const operation = { refresh: vi.fn(), reading: vi.fn(() => ({ result: {}, check })) };
+	const operation = { candidates: vi.fn(), refresh: vi.fn(), reading: vi.fn(() => ({ result: {}, check })) };
 	const inventory = { account: 'alice', check: vi.fn(), operation: () => operation } as unknown as WalletInventory;
 	const seed = new Uint8Array(16).fill(11);
 	const job = new Uint8Array([17]);
@@ -64,6 +64,7 @@ it('opens one provider for this account, guards the selected seed and releases t
 	await start();
 	expect(openProofs).toHaveBeenCalledExactlyOnceWith({ account: 'alice', signal: controller.signal });
 	expect(operation.reading).toHaveBeenCalledWith({ proofSystems: provider.proofSystems, available: provider.available });
+	expect(operation.refresh).toHaveBeenCalledExactlyOnceWith(new Set(['chosen']));
 	expect(seed.every(byte => !byte) && job.every(byte => !byte)).toBe(true);
 	expect(save).toHaveBeenCalledOnce();
 	controller.abort();

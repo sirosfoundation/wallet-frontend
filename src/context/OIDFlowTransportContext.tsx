@@ -20,7 +20,6 @@ import {
 } from '@/lib/services/CapabilitiesService';
 import {
 	WS_URL,
-	HTTP_PROXY_TRANSPORT_ALLOWED,
 	WEBSOCKET_TRANSPORT_ALLOWED,
 	DIRECT_TRANSPORT_ALLOWED,
 	TRANSPORT_PREFERENCE,
@@ -206,13 +205,6 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const availableTransports = useMemo(() => {
 		const available: OIDFlowTransportType[] = [];
 
-		if (HTTP_PROXY_TRANSPORT_ALLOWED) {
-			throw new OIDFlowError({
-				code: 'DISCONTINUED_HTTP_PROXY_FLOW',
-				message: 'HTTP proxy transport flow is discontinued. Please use WebSocket transport instead.',
-			});
-		}
-
 		// Only add websocket if config allows AND engine has capability
 		if (WEBSOCKET_TRANSPORT_ALLOWED && WS_URL && wsCapabilityAvailable) {
 			available.push('websocket');
@@ -222,16 +214,6 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 		return available;
 	}, [wsCapabilityAvailable]);
-
-	// Create HTTP proxy transport only if allowed
-	const httpTransport = useMemo(() => {
-		if (!HTTP_PROXY_TRANSPORT_ALLOWED) return null;
-
-		throw new OIDFlowError({
-			code: 'DISCONTINUED_HTTP_PROXY_FLOW',
-			message: 'HTTP proxy transport flow is discontinued. Please use WebSocket transport instead.',
-		});
-	}, []);
 
 	// Create and manage WebSocket transport (only if capability is available)
 	useEffect(() => {
@@ -402,11 +384,6 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 						return { transport: wsTransport, transportType: 'websocket' as const };
 					}
 					break;
-				case 'http_proxy':
-					if (httpTransport) {
-						return { transport: httpTransport, transportType: 'http_proxy' as const };
-					}
-					break;
 				case 'direct':
 					// Local Wallet.issue owns this flow. Its fetch and trust ports are
 					// account-scoped, so no remote flow transport is created here.
@@ -416,7 +393,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 
 		// No transport available
 		return { transport: nullOIDFlowTransport, transportType: 'none' as const };
-	}, [availableTransports, wsTransport, isConnected, httpTransport]);
+	}, [availableTransports, wsTransport, isConnected]);
 
 	// Reconnect function for WebSocket
 	const reconnect = useCallback(async () => {
@@ -457,7 +434,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const value = useMemo(() => ({
 		transport,
 		transportType,
-		isConnected: transportType === 'websocket' ? isConnected : transportType === 'http_proxy' || transportType === 'direct',
+		isConnected: transportType === 'websocket' ? isConnected : transportType === 'direct',
 		reconnect,
 		availableTransports,
 		lastError,
