@@ -1,4 +1,4 @@
-import React, { useContext } from 'react';
+import React, { useContext, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { formatDate } from 'wallet-common';
 import type { ClaimMetadataEntry } from 'wallet-common';
@@ -36,6 +36,8 @@ export default function CredentialChangedPopup({
 			n.subject.id === batchId,
 	);
 
+	const [isOpen, setIsOpen] = useState(true);
+
 	if (notifications.length === 0) return null;
 
 	const changes = notifications.flatMap((n) =>
@@ -45,6 +47,8 @@ export default function CredentialChangedPopup({
 	const couldNotCompare = notifications.some((n) => 'error' in n.payload);
 
 	const handleClose = async () => {
+		setIsOpen(false);
+
 		try {
 			await inbox?.dismiss(notifications.map((n) => n.id));
 		} catch (error) {
@@ -54,7 +58,7 @@ export default function CredentialChangedPopup({
 
 	return (
 		<PopupLayout
-			isOpen
+			isOpen={isOpen}
 			onClose={handleClose}
 			shouldCloseOnOverlayClick={false}
 			padding="p-4 md:p-8"
