@@ -12,13 +12,15 @@ import { CredentialsContextProvider } from './context/CredentialsContextProvider
 import { WalletCoreContextProvider } from './context/WalletCoreContextProvider';
 import type { PresentationCapabilities } from './lib/wallet-core/WalletCore';
 import { AppSettingsProvider } from './context/AppSettingsProvider';
-import { NotificationProvider } from './context/NotificationProvider';
+import { ToastProvider } from './context/ToastProvider';
 import { ErrorDialogContextProvider } from './context/ErrorDialogContextProvider';
 import { TxCodeInputProvider } from './context/TxCodeInputContext';
 import { WalletCompanionProvider } from './context/WalletCompanionContext';
 import { WscdManagerClientContextProvider } from './context/WscdManagerClientContextProvider';
+import { TokenStatusListsContextProvider } from './context/TokenStatusListsContextProvider';
 import { ActiveTabProvider } from './hocs/ActiveTabProvider';
-
+import { OpenIdReissuanceContextProvider } from './context/OpenIdReissuanceContextProvider';
+import { NotificationContextProvider } from './context/NotificationContextProvider';
 
 type RootProviderProps = PresentationCapabilities & { children: ReactNode };
 
@@ -30,19 +32,25 @@ const AppProvider: React.FC<RootProviderProps> = ({ children, ...capabilities })
 					<AppSettingsProvider>
 						<ActiveTabProvider>
 							<SessionContextProvider>
-								<CredentialsContextProvider>
-									<WscdManagerClientContextProvider>
-										<WalletCoreContextProvider {...capabilities}>
-											<TxCodeInputProvider>
-												<NotificationProvider>
-													<WalletCompanionProvider>
-														{children}
-													</WalletCompanionProvider>
-												</NotificationProvider>
-											</TxCodeInputProvider>
-										</WalletCoreContextProvider>
-									</WscdManagerClientContextProvider>
-								</CredentialsContextProvider>
+								<NotificationContextProvider>
+									<TokenStatusListsContextProvider>
+										<CredentialsContextProvider>
+											<WscdManagerClientContextProvider>
+												<WalletCoreContextProvider {...capabilities}>
+													<TxCodeInputProvider>
+														<ToastProvider>
+															<OpenIdReissuanceContextProvider>
+																<WalletCompanionProvider>
+																	{children}
+																</WalletCompanionProvider>
+															</OpenIdReissuanceContextProvider>
+														</ToastProvider>
+													</TxCodeInputProvider>
+												</WalletCoreContextProvider>
+											</WscdManagerClientContextProvider>
+										</CredentialsContextProvider>
+									</TokenStatusListsContextProvider>
+								</NotificationContextProvider>
 							</SessionContextProvider>
 						</ActiveTabProvider>
 					</AppSettingsProvider>

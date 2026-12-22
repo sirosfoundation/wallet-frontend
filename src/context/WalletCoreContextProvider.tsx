@@ -4,20 +4,22 @@ import { useWscdManagerClient } from '@/hooks/useWscdManagerClient';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { createWalletCore, type PresentationCapabilities, type WalletCore } from '@/lib/wallet-core/WalletCore';
 import SessionContext from './SessionContext';
+import CredentialsContext from './CredentialsContext';
 import { WalletCoreContext } from './WalletCoreContext';
 
 export function WalletCoreContextProvider({
 	children, matching, authenticate, openProofs,
 }: PropsWithChildren<PresentationCapabilities>) {
 	const session = useContext(SessionContext);
+	const cards = useContext(CredentialsContext)?.vcEntityList;
 	const client = useWscdManagerClient();
 	const epoch = session.keystore.getWalletSession();
 	const account = epoch == null ? null : session.keystore.getUserHandleB64u();
 	const tenant = getTenantFromUrlPath();
 	const owner = useMemo(() => ({ epoch, account, tenant, client, matching, authenticate, openProofs }),
 		[epoch, account, tenant, client, matching, authenticate, openProofs]);
-	const latest = useRef({ owner, session });
-	latest.current = { owner, session };
+	const latest = useRef({ owner, session, cards });
+	latest.current = { owner, session, cards };
 	const [active, setActive] = useState<{ owner: typeof owner; wallet: WalletCore } | null>(null);
 
 	useEffect(() => {
@@ -35,7 +37,7 @@ export function WalletCoreContextProvider({
 			}
 			return session;
 		}
-		const wallet = createWalletCore(current, owner.client, owner);
+		const wallet = createWalletCore(current, owner.client, owner, () => latest.current.cards);
 		setActive({ owner, wallet });
 
 		return () => {

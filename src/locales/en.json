@@ -53,6 +53,16 @@
 		"tryAgain": "Try again",
 		"walletName": "SIROS ID (dev)"
 	},
+	"credentialChangedPopup": {
+		"after": "After",
+		"before": "Before",
+		"changed": "Changed",
+		"couldNotCompare": "<em>{{credentialName}}</em> has been refreshed, but we couldn't check which details changed. If anything looks wrong, contact the issuing authority.",
+		"description": "<em>{{credentialName}}</em> has been refreshed, and some details have changed. Review the changes below. If anything looks wrong, contact the issuing authority.",
+		"dismiss": "Dismiss and close",
+		"title": "Credential details changed",
+		"unnamedCredential": "This credential"
+	},
 	"credentialInfo": {
 		"legendAriaLabel": "Claim legend",
 		"legendRequested": "Requested by verifier",
@@ -117,6 +127,12 @@
 	},
 	"layout": {
 		"messageAllowPermission": "To receive real-time updates of <strong>Credentials, allow notifications permission and reload this page</strong>.",
+		"messageCredentialChanged_one": "A credential was updated. Take a look at what changed.",
+		"messageCredentialChanged_other": "{{count}} credentials were updated. Take a look at what changed.",
+		"messageCredentialChangedView": "View",
+		"messageRefreshNeeded_one": "A credential couldn't be renewed automatically and needs your attention.",
+		"messageRefreshNeeded_other": "{{count}} credentials couldn't be renewed automatically and need your attention.",
+		"messageRefreshNeededView": "View",
 		"messageOffline": "You are currently <strong>offline. Some features may not be available.</strong>",
 		"messageResetPermission": "Something <strong>not working properly with the notifications</strong>, please <reloadButton>reload this page</reloadButton>."
 	},
@@ -205,7 +221,7 @@
 		"message": "Sorry, the page you're looking for cannot be accessed",
 		"title": "Oops, page not found!"
 	},
-	"notifications": {
+	"toasts": {
 		"newCredential": {
 			"message": "A new credential has arrived.",
 			"title": "New credential"
@@ -268,6 +284,18 @@
 			"CONNECTION_LOST": {
 				"description": "The connection was interrupted. Please try again.",
 				"title": "Connection Lost"
+			},
+			"CREDENTIAL_EXPIRED": {
+				"description": "The credentials that match this request have expired and cannot be shared.",
+				"title": "Credential Expired"
+			},
+			"CREDENTIAL_REVOKED_OR_SUSPENDED": {
+				"description": "The credentials that match this request have been revoked or suspended by their issuer and cannot be shared.",
+				"title": "Credential Not Valid"
+			},
+			"CREDENTIAL_USED_UP": {
+				"description": "The credentials that match this request have been used up. Their issuer allows each one to be shared only once. Refresh them and try again.",
+				"title": "Credential Used Up"
 			},
 			"FLOW_ERROR": {
 				"description": "An error occurred during the credential flow. Please try again.",
@@ -445,7 +473,18 @@
 		"credentialDetailsTitle": "Click to view details for {{friendlyName}}",
 		"credentialFullScreenTitle": "Click to view fullscreen the {{friendlyName}}",
 		"credentialTitle": "Credential",
-		"datasetTitle": "Dataset",
+		"debug": {
+			"batch": "Batch",
+			"batchStatus": "Batch status",
+			"dataset": "Dataset",
+			"exhausted": "Exhausted",
+			"expired": "Expired",
+			"format": "Format",
+			"instances": "Instances",
+			"instancesCount": "{{total}} ({{signed}} signed)",
+			"title": "Debug",
+			"usableInstances": "Usable instances"
+		},
 		"delete": "Delete Credential",
 		"deletePopupMessage": "Are you sure you want to delete the <strong>{{credentialName}}</strong> credential?<br/> If you delete it, <strong>all the presentations that include this VC will be removed from your history.</strong>",
 		"deletePopupMessagePreserveHistory": "Are you sure you want to delete the <strong>{{credentialName}}</strong> credential?",
@@ -456,12 +495,63 @@
 			"expired": "This Credential has been expired"
 		},
 		"presentationsTitle": "Presentations",
+		"refresh": "Refresh",
 		"slideButtonAriaLabelDisable": "No {{direction}} credential",
 		"slideButtonAriaLabelEnable": "Go to {{direction}} credential",
 		"slideButtonTitleDisable": "No {{direction}} credential available",
 		"slideButtonTitleEnable": "Click to move to the {{direction}} credential",
 		"slideNext": "next",
-		"slidePrevious": "previous"
+		"slidePrevious": "previous",
+		"status": {
+			"batchExhausted": {
+				"description": "This credential still works, but each further use reuses an earlier one, which can let verifiers link your presentations. Refresh it to get fresh ones.",
+				"label": "All uses spent",
+				"short": "Still works, but refresh it soon.",
+				"title": "All fresh uses spent"
+			},
+			"expired": {
+				"description": "This credential has expired. To continue using it, it needs to be refreshed.",
+				"label": "Expired",
+				"short": "Needs refresh.",
+				"title": "Credential expired"
+			},
+			"invalid": {
+				"description": "The issuer has revoked this credential, so it can no longer be used. Contact the issuer if you think this is a mistake.",
+				"label": "Revoked",
+				"short": "Revoked by the issuer.",
+				"title": "Credential revoked"
+			},
+			"reissueFailed": {
+				"description": "This credential is running low or expiring soon, and the wallet couldn't refresh it automatically. Refresh it to keep using it.",
+				"label": "Refresh needed",
+				"short": "Couldn't refresh automatically.",
+				"title": "Refresh this credential"
+			},
+			"reissueOffline": {
+				"description": "This credential is running low or expiring soon, and the wallet needs an internet connection to refresh it. Connect to the internet to keep using it.",
+				"label": "Connect to refresh",
+				"short": "Connect to the internet to refresh it.",
+				"title": "Connect to the internet"
+			},
+			"reissueSoon": {
+				"description": "This credential is running low or expiring soon, and the wallet can't refresh it on its own. Refresh it to keep using it.",
+				"label": "Refresh soon",
+				"short": "Running low or expiring soon.",
+				"title": "Refresh this credential soon"
+			},
+			"suspended": {
+				"description": "The issuer has temporarily suspended this credential. It can't be used for now, but it may become usable again. Contact the issuer for more information.",
+				"label": "Suspended",
+				"short": "Temporarily unavailable.",
+				"title": "Credential suspended"
+			},
+			"usedUp": {
+				"description": "The issuer allows each use of this credential to be shared only once, and all of them have been used. Refresh it to keep using it.",
+				"label": "Used up",
+				"short": "Refresh it to use it again.",
+				"title": "Credential used up"
+			}
+		}
 	},
 	"pageHistory": {
 		"description": "View history of credential transmissions, detailing when and to which verifiers you sent",

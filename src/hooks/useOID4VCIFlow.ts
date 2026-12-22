@@ -1,17 +1,32 @@
 import { useContext, useEffect, useRef } from 'react';
+import { z } from 'zod';
 import { useIssuanceTransport } from './useIssuanceTransport';
-import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
-import type { ParsingEngineI } from 'wallet-common';
+import { CredentialOfferSchema, CredentialReusePolicySchema } from 'wallet-common';
 import type { OID4VCIFlowParams, OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
-import { notify } from '@/context/notifier';
-import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
+import { toast } from '@/context/toaster';
+import { groupByConfiguration, prepareBatch } from '@/lib/verifiable-credentials/batch';
 import CredentialsContext from '@/context/CredentialsContext';
 import { logger } from '@/logger';
 import { dispatchCredentialNotifications } from '@/lib/openid-flow/utils/credentialNotifications';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { SerializedClientAuthMaterial } from '@/lib/openid-flow/OIDFlowClientAuthMaterial';
+import { WalletStateExtension } from '@/services/WalletStateSchema';
+import { toNotificationEntry } from '@/services/extensions/notifications';
+import { credentialChangedNotification } from '@/lib/notifications/producers/credential-changed';
+import { generateRandomIdentifier } from '@/lib/utils/generateRandomIdentifier';
+import { parseOID4VCIRefreshEntry, serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
+import { useOpenID4VCIHelper } from '@/lib/services/OpenID4VCIHelper';
+
+// Held by every OID4VCI flow, so a background refresh never overlaps a page flow.
+export const OID4VCI_FLOW_LOCK = 'oid4vci-flow';
+
+const ConfigurationReusePolicySchema = z.object({
+	credential_metadata: z.object({ credential_reuse_policy: CredentialReusePolicySchema }),
+});
+
+type ExtensionEntry = { namespace: string; key: string; value: string };
 
 interface UseOID4VCIFlowOptions {
 	onError?: (error: Error) => void;
@@ -21,38 +36,40 @@ interface UseOID4VCIFlowOptions {
 export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOptions = {}) {
 	const { credentialEngine } = useContext(CredentialsContext);
 	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	const { getCredentialIssuerMetadata } = useOpenID4VCIHelper();
 	const transport = useIssuanceTransport();
-	const active = useRef(transport);
+	const active = useRef<typeof transport | undefined>(transport);
 
 	useEffect(() => {
 		active.current = transport;
 		return () => {
 			active.current = undefined;
-			transport?.releaseFlow();
+			transport.socket?.releaseFlow();
+			transport.close();
 		};
 	}, [transport]);
 
-	function assertNotAborted() {
-		if (!transport || active.current !== transport) throw new Error('Issuance session ended');
+	function assertNotAborted(signal?: AbortSignal) {
+		signal?.throwIfAborted();
+		if (active.current !== transport) throw new Error('Issuance session ended');
 	}
 
-	function failure(code: string, cause: unknown): OID4VCIFlowResult {
-		if (active.current !== transport) {
+	function failure(code: string, cause: unknown, signal?: AbortSignal): OID4VCIFlowResult {
+		if (signal?.aborted || active.current !== transport) {
 			return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
 		}
-		transport?.releaseFlow();
+		transport.socket?.releaseFlow();
 		const error = cause instanceof Error ? cause : new Error(String(cause));
 		onError?.(error);
 		return { success: false, error: { code, message: error.message } };
 	}
 
-	async function issue(code: string, parameters: () => OID4VCIFlowParams): Promise<OID4VCIFlowResult> {
+	async function issue(code: string, parameters: () => OID4VCIFlowParams, replacesBatchId?: number): Promise<OID4VCIFlowResult> {
 		try {
-			if (!transport) throw new Error('No transport available for credential issuance');
 			assertNotAborted();
-			await transport.connect();
+			const socket = await transport.connect();
 			assertNotAborted();
-			const result = await transport.startOID4VCIFlow(parameters());
+			const result = await socket.startOID4VCIFlow(parameters());
 			assertNotAborted();
 			if (!result.success && result.error) throw new OIDFlowError(result.error);
 
@@ -67,6 +84,7 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 					authorizationContext: result.authorizationContext,
 					credentialOffer: result.credentialOffer ? JSON.stringify(result.credentialOffer) : undefined,
 					clientAuthKey,
+					replacesBatchId,
 					timestamp: Date.now(),
 				});
 			}
@@ -76,20 +94,22 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 		}
 	}
 
-	function handleCredentialOffer(url: URL) {
+	function handleCredentialOffer(url: URL, replacesBatchId?: number) {
 		return issue('FLOW_ERROR', () => {
 			const credentialOfferUri = url.searchParams.get('credential_offer_uri') || undefined;
 			const credentialOffer = url.searchParams.get('credential_offer') || undefined;
 			if (!!credentialOfferUri === !!credentialOffer) throw new Error('Expected exactly one credential offer');
 			if (credentialOffer) CredentialOfferSchema.parse(JSON.parse(credentialOffer));
 			return { credentialOfferUri, credentialOffer, redirectUri: OPENID4VCI_REDIRECT_URI };
-		});
+		}, replacesBatchId);
 	}
 
-	function handleAuthorizationResponse(authCode: string, state?: string, iss?: string) {
-		return issue('AUTH_RESPONSE_ERROR', () => {
+	async function handleAuthorizationResponse(authCode: string, state?: string, iss?: string) {
+		let replacesBatchId: number | undefined;
+		const result = await issue('AUTH_RESPONSE_ERROR', () => {
 			const stored = loadAndClearPendingFlow();
 			if (!stored || state !== stored.state) throw new Error('State mismatch in authorization response');
+			replacesBatchId = stored.replacesBatchId;
 			if (stored.clientAuthKey) oidFlowClientAuthMaterialManager.seedMaterial(stored.clientAuthKey);
 			return {
 				credentialOffer: stored.credentialOffer,
@@ -101,10 +121,62 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 				redirectUri: OPENID4VCI_REDIRECT_URI,
 			};
 		});
+		return { ...result, replacesBatchId };
 	}
 
 	function requestWithPreAuthorization(preAuthorizedCode: string, txCodeInput?: string) {
 		return issue('PREAUTH_ERROR', () => ({ preAuthorizedCode, txCodeInput }));
+	}
+
+	/**
+	 * One refresh-token entry per stored batch, or none when there is no refresh
+	 * token or its DPoP key is no longer held, since renewal couldn't work then.
+	 */
+	async function buildRefreshExtensions(
+		refresh: Pick<OID4VCIFlowResult, 'refreshToken' | 'dpopJwk' | 'dpopKeyId'>,
+		credentialIssuer: string,
+		plannedBatches: { batchId: number; configurationId: string }[],
+	): Promise<ExtensionEntry[]> {
+		const { refreshToken } = refresh;
+		if (!refreshToken) return [];
+
+		// Client-held key: only in memory, so store it with the token.
+		const clientKey = refresh.dpopKeyId
+			? await oidFlowClientAuthMaterialManager.exportAuthMaterial()
+			: undefined;
+
+		if (refresh.dpopKeyId && clientKey?.dpopKeyId !== refresh.dpopKeyId) {
+			logger.warn('DPoP key for refresh token not found, renewal will not be possible');
+			return [];
+		}
+
+		// Without metadata the reissuer falls back to its defaults.
+		// @todo set a short timeout once HttpClient supports it (#422),
+		// this must not hold up storing.
+		const issuerMetadata = credentialIssuer
+			? (await getCredentialIssuerMetadata(credentialIssuer, true))?.metadata
+			: undefined;
+		const dpopJwk = clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk));
+
+		return plannedBatches.map(({ batchId, configurationId }) => {
+			const reusePolicy = ConfigurationReusePolicySchema.safeParse(
+				issuerMetadata?.credential_configurations_supported?.[configurationId],
+			).data?.credential_metadata.credential_reuse_policy;
+
+			logger.debug('Stored refresh token with batchId', batchId);
+
+			return {
+				namespace: WalletStateExtension.OID4VCI_REFRESH,
+				key: String(batchId),
+				value: serializeOID4VCIRefreshEntry({
+					refreshToken,
+					dpopJwk,
+					credentialIssuerIdentifier: credentialIssuer,
+					credentialConfigurationId: configurationId,
+					reusePolicy,
+				}),
+			};
+		});
 	}
 
 	/**
@@ -115,6 +187,9 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 		credentialIssuerIdentifier?: OID4VCIFlowResult['credentialIssuerIdentifier'],
 		credentialConfigurationId?: OID4VCIFlowResult['selectedCredentialConfigurationId'],
 		flowId?: OID4VCIFlowResult['flowId'],
+		refresh?: Pick<OID4VCIFlowResult, 'refreshToken' | 'dpopJwk' | 'dpopKeyId'>,
+		replacesBatchId?: number,
+		signal?: AbortSignal,
 	): Promise<OID4VCIFlowResult> {
 		const credentialIssuer = credentialIssuerIdentifier ?? '';
 
@@ -122,13 +197,21 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 			if (!credentials || credentials.length === 0) throw new Error('No credentials to store');
 
 			const batches = groupByConfiguration(credentials, credentialConfigurationId ?? '');
+
 			const { credentialParsingEngine } = await credentialEngine;
+
 			const batchIdBase = Date.now();
-			const prepared = await Promise.all([...batches].map(([id, batch], index) =>
+			const plannedBatches = [...batches].map(([configurationId, batch], index) => ({
+				batchId: batchIdBase + index,
+				configurationId,
+				batch,
+			}));
+
+			const prepared = await Promise.all(plannedBatches.map(({ batchId, configurationId, batch }) =>
 				prepareBatch(batch, {
-					batchId: batchIdBase + index,
+					batchId,
 					credentialIssuer,
-					credentialConfigurationId: id,
+					credentialConfigurationId: configurationId,
 					parsingEngine: credentialParsingEngine,
 				}),
 			));
@@ -136,30 +219,160 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 			const credentialsToStore = prepared.flatMap(b => b.credentialsToStore);
 			const warnings = prepared.flatMap(b => b.warnings);
 
-			if (warnings.length > 0) {
-				if (DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
-					const consent = await onIssuanceWarnings(warnings);
-					if (!consent) throw new Error('User declined to store credential due to warnings');
-				}
+			if (warnings.length > 0 && DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
+				const consent = await onIssuanceWarnings(warnings);
+				if (!consent) throw new Error('User declined to store credential due to warnings');
 			}
 
-			assertNotAborted();
-			const [, privateData, commit] = await keystore.addCredentials(credentialsToStore);
+			assertNotAborted(signal);
 
-			assertNotAborted();
+			const extensions: ExtensionEntry[] = [];
+
+			if (refresh) {
+				extensions.push(...(await buildRefreshExtensions(refresh, credentialIssuer, plannedBatches)));
+			}
+
+			if (replacesBatchId !== undefined) {
+				const notification = await credentialChangedNotification({
+					oldCredential: keystore
+						.getCalculatedWalletState()
+						?.credentials.find((c) => c.batchId === replacesBatchId),
+					newBatchId: plannedBatches[0].batchId,
+					newCredential: {
+						format: prepared[0].credentialsToStore[0].format,
+						parsedCredential: prepared[0].parsedCredential,
+					},
+					parsingEngine: credentialParsingEngine,
+				});
+
+				if (notification) extensions.push(toNotificationEntry(notification));
+			}
+
+			assertNotAborted(signal);
+
+			const [, privateData, commit] = await keystore.addCredentials(
+				credentialsToStore,
+				extensions,
+				{ replacesBatchId },
+			);
+
+			assertNotAborted(signal);
 			await api.updatePrivateData(privateData);
-			assertNotAborted();
+			assertNotAborted(signal);
 			await commit();
 
-			notify('newCredential');
+			if (replacesBatchId === undefined) {
+				toast('newCredential');
+			}
 
 			// OID4VCI §11: once credentials are stored, send credential_accepted.
-			dispatchCredentialNotifications(transport, credentials, flowId);
+			dispatchCredentialNotifications(transport.socket, credentials, flowId);
 
 			return { success: true };
 		} catch (err) {
-			return failure('STORE_ERROR', err);
+			return failure('STORE_ERROR', err, signal);
 		}
+	}
+
+	/**
+	 * Renew a credential batch with its stored refresh token.
+	 */
+	async function refreshCredential(batchId: number, signal?: AbortSignal): Promise<OID4VCIFlowResult> {
+		try {
+			assertNotAborted(signal);
+			const walletState = keystore.getCalculatedWalletState();
+			const entry = parseOID4VCIRefreshEntry(
+				walletState?.extensions?.[WalletStateExtension.OID4VCI_REFRESH]?.[String(batchId)],
+			);
+
+			// A hardware-bound token (dpopKid) can't be used from here yet.
+			if (!entry || entry.dpopKid !== undefined) {
+				return {
+					success: false,
+					error: {
+						code: 'REFRESH_NOT_POSSIBLE',
+						message: 'No usable refresh token for this credential',
+					},
+				};
+			}
+
+			signal?.addEventListener('abort', transport.close, { once: true });
+			const socket = await transport.connect();
+			assertNotAborted(signal);
+
+			let dpopKeyId: string | undefined;
+			if (entry.dpopJwk) {
+				// The token is bound to this key, so the renewal has to sign with it.
+				const { d: _d, ...publicJwk } = entry.dpopJwk;
+				dpopKeyId = generateRandomIdentifier(16);
+				oidFlowClientAuthMaterialManager.seedMaterial({
+					dpopKeyId,
+					privateJwk: entry.dpopJwk,
+					publicJwk,
+				});
+			}
+
+			const result = await socket.startOID4VCIFlow({
+				renewal: {
+					refreshToken: entry.refreshToken,
+					credentialIssuer: entry.credentialIssuerIdentifier,
+					credentialConfigurationId: entry.credentialConfigurationId,
+					dpopKeyId,
+				},
+				redirectUri: OPENID4VCI_REDIRECT_URI,
+			});
+
+			assertNotAborted(signal);
+
+			// The backend reports any token endpoint rejection as TOKEN_ERROR (expired, revoked, ...).
+			if (result.error?.code === 'TOKEN_ERROR') {
+				oidFlowClientAuthMaterialManager.clear();
+				return result;
+			}
+
+			if (!result.success && result.error) {
+				throw new OIDFlowError(result.error);
+			}
+
+			// if no new refresh token is issued, the old one stays valid.
+			// A rotated token stays bound to the same DPoP key (RFC 9449).
+			return {
+				...result,
+				refreshToken: result.refreshToken ?? entry.refreshToken,
+				dpopKeyId: result.dpopKeyId ?? dpopKeyId,
+			};
+		} catch (err) {
+			transport.close();
+			return failure(err instanceof OIDFlowError ? err.code : 'REFRESH_ERROR', err, signal);
+		} finally {
+			signal?.removeEventListener('abort', transport.close);
+		}
+	}
+
+	/**
+	 * Reissue a credential batch with a new authorization code flow.
+	 */
+	async function reissueCredential(batchId: number): Promise<OID4VCIFlowResult> {
+		const credential = keystore.getCalculatedWalletState()?.credentials
+			.find((c) => c.batchId === batchId);
+
+		if (!credential?.credentialIssuerIdentifier || !credential.credentialConfigurationId) {
+			const error = new OIDFlowError({
+				code: 'REISSUANCE_NOT_POSSIBLE',
+				message: 'Credential has no issuer or configuration to reissue from',
+			});
+			onError?.(error);
+			return { success: false, error: { code: error.code, message: error.message } };
+		}
+
+		const offerUrl = new URL('openid-credential-offer://');
+		offerUrl.searchParams.set('credential_offer', JSON.stringify({
+			credential_issuer: credential.credentialIssuerIdentifier,
+			credential_configuration_ids: [credential.credentialConfigurationId],
+			grants: { authorization_code: {} },
+		}));
+
+		return await handleCredentialOffer(offerUrl, batchId);
 	}
 
 	return {
@@ -167,7 +380,9 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 		handleAuthorizationResponse,
 		requestWithPreAuthorization,
 		handleReceivedCredentials,
-		transportReady: transport !== undefined,
+		refreshCredential,
+		reissueCredential,
+		closeIssuance: transport.close,
 	};
 }
 
@@ -181,6 +396,7 @@ export interface PendingOID4VCIFlow {
 	authorizationContext?: string;
 	credentialOffer?: string;
 	clientAuthKey?: SerializedClientAuthMaterial;
+	replacesBatchId?: number;
 	timestamp: number;
 }
 
@@ -210,108 +426,6 @@ function loadAndClearPendingFlow(): PendingOID4VCIFlow | null {
 	} catch {
 		return null;
 	}
-}
-
-type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
-
-/**
- * A batch holds one kind of credential, so each configuration gets its own.
- */
-function groupByConfiguration(
-	credentials: IssuedCredential[],
-	fallbackId: string,
-): Map<string, IssuedCredential[]> {
-	const batches = new Map<string, IssuedCredential[]>();
-	for (const c of credentials) {
-		const id = c.credentialConfigurationId ?? fallbackId;
-		batches.set(id, [...(batches.get(id) ?? []), c]);
-	}
-	return batches;
-}
-
-/**
- * All credentials of a batch are alike, so parsing one validates it.
- */
-async function prepareBatch(
-	batch: IssuedCredential[],
-	{ batchId, credentialIssuer, credentialConfigurationId, parsingEngine }: {
-		batchId: number;
-		credentialIssuer: string;
-		credentialConfigurationId: string;
-		parsingEngine: ParsingEngineI;
-	},
-) {
-	const formats = batch.map(c =>
-		c.format ? c.format as VerifiableCredentialFormat : inferFormatFromCredential(c.credential)
-	);
-	const format = formats[0];
-	if (formats.some(f => f !== format)) {
-		throw new Error('Mixed credential formats in a single batch are not supported');
-	}
-
-	const credentialsToStore = await Promise.all(batch.map(async (c, idx) => {
-		let kid = '';
-		if (
-			format === VerifiableCredentialFormat.VC_SDJWT ||
-			format === VerifiableCredentialFormat.DC_SDJWT ||
-			format === VerifiableCredentialFormat.MSO_MDOC
-		) {
-			kid = await deriveHolderKidFromCredential(c.credential, format) ?? '';
-		}
-		return {
-			data: c.credential,
-			format,
-			kid,
-			batchId,
-			credentialIssuerIdentifier: credentialIssuer,
-			credentialConfigurationId,
-			instanceId: idx,
-		};
-	}));
-
-	const parseResult = await parsingEngine.parse({
-		rawCredential: credentialsToStore[0].data,
-		credentialIssuer: {
-			credentialIssuerIdentifier: credentialIssuer,
-			credentialConfigurationId,
-		},
-	});
-	if (parseResult.success === false) {
-		throw new Error(`Credential parsing failed: ${parseResult.error}`);
-	}
-
-	return { credentialsToStore, warnings: parseResult.value.warnings ?? [] };
-}
-
-/**
- * Infer credential format from the credential string
- */
-function inferFormatFromCredential(credential: string): VerifiableCredentialFormat {
-	try {
-		const jwtPart = credential.split('~')[0];
-		const headerB64 = jwtPart.split('.')[0];
-		const header = JSON.parse(atob(headerB64.replace(/-/g, '+').replace(/_/g, '/')));
-
-		if (header.typ === 'dc+sd-jwt') return VerifiableCredentialFormat.DC_SDJWT;
-		if (header.typ === 'vc+sd-jwt') return VerifiableCredentialFormat.VC_SDJWT;
-		if (header.typ === 'JWT' || header.typ === 'jwt_vc_json') return VerifiableCredentialFormat.JWT_VC_JSON;
-	} catch (error) {
-		logger.debug('Failed to parse credential as JWT for format inference', { error });
-	}
-
-	try {
-		const bytes = Uint8Array.from(atob(credential.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-		if (
-			(bytes[0] === 0xA2 && bytes[1] === 0x6A) ||
-			(bytes[0] === 0xB9 && bytes[1] === 0x00)
-		) {
-			return VerifiableCredentialFormat.MSO_MDOC;
-		}
-	} catch (error) {
-		logger.debug('Failed to parse credential as MSO for format inference', { error });
-	}
-
-	throw new Error('Unable to infer credential format');
 }
 
 export default useOID4VCIFlow;

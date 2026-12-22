@@ -79,7 +79,7 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
 
   **Runtime variables (injected at container startup):**
   - `BASE_PATH`: Base path for asset loading (default is `/`). Used for sub-path deployments.
-  - `WS_URL`: WebSocket endpoint for credential issuance.
+  - `WS_URL`: WebSocket endpoint for issuance and renewal.
   - `WALLET_BACKEND_URL`: The URL of your backend service.
   - `DID_KEY_VERSION`: DID key version format (e.g., `jwk_jcs-pub`).
   - `LOG_LEVEL`: Set the log level of the browser console. Supported options: `"error" | "info" | "warn" | "debug"`. Defaults to `info`.
@@ -95,7 +95,7 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
   - `OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE`: Configure the maximum accepted batch size during an OpenID4VCI flow.
   - `OPENID4VCI_TRANSACTION_ID_POLLING_INTERVAL_IN_SECONDS`: Polling interval in seconds for transaction ID.
   - `OPENID4VCI_TRANSACTION_ID_LIFETIME_IN_SECONDS`: Lifetime in seconds of transaction ID.
-  - [`WALLET_ENGINE_MODE`](docs/presentation-network.md) selects `remote` (default, requires WMP), `local` or `local-first` for QR codes and links. Keep `websocket` in `ALLOWED_TRANSPORTS` for issuance.
+  - [`WALLET_ENGINE_MODE`](docs/presentation-network.md) selects `remote` (default, requires WMP), `local` or `local-first` for QR codes and links. Keep `websocket` in `ALLOWED_TRANSPORTS` for issuance and renewal.
   - `OHTTP_KEY_CONFIG`: URL of OHTTP key config endpoint.
   - `OHTTP_RELAY`: URL of OHTTP relay endpoint.
   - `VCT_REGISTRY_URL`: URL of the Type Metadata registry for SD-JWT VC credentials.

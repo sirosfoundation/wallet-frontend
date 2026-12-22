@@ -13,7 +13,7 @@ import * as keystore from "./keystore";
 import type { AsymmetricEncryptedContainer, AsymmetricEncryptedContainerKeys, EncryptedContainer, OpenedContainer, PrivateData, UnlockSuccess, WebauthnPrfEncryptionKeyInfo, WebauthnPrfSaltInfo, WrappedKeyInfo } from "./keystore";
 import { MDoc } from "@auth0/mdl";
 import { WalletStateUtils } from "./WalletStateUtils";
-import { addAlterSettingsEvent, addDeleteCredentialEvent, addDeleteCredentialIssuanceSessionEvent, addDeleteKeypairEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, CurrentSchema, foldOldEventsIntoBaseState, foldState, mergeEventHistories } from "./WalletStateSchema";
+import { addAlterSettingsEvent, addDeleteBatchEvents, addDeleteCredentialIssuanceSessionEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, addSetExtensionEvent, CurrentSchema, foldOldEventsIntoBaseState, foldState, mergeEventHistories } from "./WalletStateSchema";
 import { UserId } from "@/api/types";
 import { getItem } from "@/indexedDB";
 import { UnsupportedSchemaVersionError, WalletStateContainerGeneric } from "./WalletStateSchemaCommon";
@@ -105,12 +105,16 @@ export interface LocalStorageKeystore {
 	getCalculatedWalletState(): WalletState | null,
 	/** Identity of this unlock. Earlier handles expire even when the same account signs back in. */
 	getWalletSession(): number | null,
-	addCredentials(credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number }[]): Promise<[
+	addCredentials(
+		credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number }[],
+		extensions?: { namespace: string, key: string, value: string }[],
+		options?: { replacesBatchId?: number },
+	): Promise<[
 		{},
 		AsymmetricEncryptedContainer,
 		CommitCallback,
 	]>,
-	deleteCredentialsByBatchId(batchId: number): Promise<[
+	deleteCredentialsByBatchId(batchId: number, options?: { replacedBy?: number }): Promise<[
 		{},
 		AsymmetricEncryptedContainer,
 		CommitCallback,
@@ -129,6 +133,14 @@ export interface LocalStorageKeystore {
 	]>,
 	getCredentialIssuanceSessionByState(state: string): Promise<WalletStateCredentialIssuanceSession | null>,
 	alterSettings(settings: WalletStateSettings): Promise<[
+		{},
+		AsymmetricEncryptedContainer,
+		CommitCallback,
+	]>,
+	/**
+	 * A `null` value deletes the entry.
+	 */
+	setExtensions(entries: { namespace: string, key: string, value: string | null }[]): Promise<[
 		{},
 		AsymmetricEncryptedContainer,
 		CommitCallback,
@@ -417,6 +429,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		);
 		// after private data update, the calculated wallet state must be re-computed
 		const [, , newCalculatedWalletState] = await keystore.openPrivateData(newMainKey, newPrivateData);
+		if (owner !== getWalletSession()) throw new Error("Wallet session ended");
 		return [
 			result,
 			newPrivateData,
@@ -744,7 +757,11 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 
 	const isOpen = useCallback(() => !!currentWallet(), [currentWallet]);
 
-	const addCredentials = useCallback(async (credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number, }[]): Promise<[
+	const addCredentials = useCallback(async (
+		credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number, }[],
+		extensions: { namespace: string, key: string, value: string }[] = [],
+		options?: { replacesBatchId?: number },
+	): Promise<[
 		{},
 		AsymmetricEncryptedContainer,
 		CommitCallback,
@@ -754,6 +771,18 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 
 		for (const { data, format, batchId, credentialIssuerIdentifier, kid, credentialConfigurationId, instanceId, credentialId } of credentials) {
 			walletStateContainer = await addNewCredentialEvent(walletStateContainer, data, format, kid, batchId, credentialIssuerIdentifier, credentialConfigurationId, instanceId, credentialId);
+		}
+
+		for (const { namespace, key, value } of extensions) {
+			walletStateContainer = await addSetExtensionEvent(walletStateContainer, namespace, key, value);
+		}
+
+		if (options?.replacesBatchId !== undefined) {
+			walletStateContainer = await addDeleteBatchEvents(
+				walletStateContainer,
+				options.replacesBatchId,
+				{ replacedBy: credentials[0].batchId },
+			);
 		}
 
 		return editPrivateData(async (originalContainer) => {
@@ -768,44 +797,24 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	}, [currentWallet]);
 
 
-	const deleteCredentialsByBatchId = useCallback(async (batchId: number): Promise<[
+	const deleteCredentialsByBatchId = useCallback(async (
+		batchId: number,
+		options?: { replacedBy?: number },
+	): Promise<[
 		{},
 		AsymmetricEncryptedContainer,
 		CommitCallback,
 	]> => {
 		let [walletStateContainer, ,] = await openPrivateData();
 		walletStateContainer = await foldOldEventsIntoBaseState(walletStateContainer);
-
-		const calculatedWalletState = getCalculatedWalletState();
-		if (!calculatedWalletState) throw new Error("Wallet session ended");
-		const credentialsToBeDeleted = calculatedWalletState.credentials.filter((cred) => cred.batchId === batchId);
-		const deletedCredentialIds = new Set(credentialsToBeDeleted.map((cred) => cred.credentialId));
-		for (const cred of credentialsToBeDeleted) {
-			walletStateContainer = await addDeleteCredentialEvent(walletStateContainer, cred.credentialId);
-			// delete keypair
-			const kid = calculatedWalletState.credentials.filter((c) => c.credentialId === cred.credentialId).map((c) => c.kid)[0];
-			if (kid) {
-				walletStateContainer = await addDeleteKeypairEvent(walletStateContainer, kid);
-			}
-		}
-
-		// delete presentations that reference any of the deleted credentials
-		// (unless the deployment has opted to preserve history via config)
-		if (!config.PRESERVE_PRESENTATION_HISTORY) {
-			const presentationsToDelete = calculatedWalletState.presentations.filter((p) =>
-				p.usedCredentialIds.some((id) => deletedCredentialIds.has(id))
-			);
-			for (const presentation of presentationsToDelete) {
-				walletStateContainer = await addDeletePresentationEvent(walletStateContainer, presentation.presentationId);
-			}
-		}
+		walletStateContainer = await addDeleteBatchEvents(walletStateContainer, batchId, options);
 
 		return editPrivateData(async (originalContainer) => {
 			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
 			return [{}, newContainer];
 		});
 
-	}, [editPrivateData, openPrivateData, getCalculatedWalletState]);
+	}, [editPrivateData, openPrivateData]);
 
 
 	const addPresentations = useCallback(async (presentations: { transactionId: number, data: string, usedCredentialIds: number[], audience: string, }[]): Promise<[
@@ -880,6 +889,25 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		let [walletStateContainer, ,] = await openPrivateData();
 		walletStateContainer = await foldOldEventsIntoBaseState(walletStateContainer);
 		walletStateContainer = await addAlterSettingsEvent(walletStateContainer, settings);
+
+		return editPrivateData(async (originalContainer) => {
+			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
+			return [{}, newContainer];
+		});
+	}, [editPrivateData, openPrivateData]);
+
+	const setExtensions = useCallback(async (
+		entries: { namespace: string, key: string, value: string | null }[],
+	): Promise<[
+		{},
+		AsymmetricEncryptedContainer,
+		CommitCallback,
+	]> => {
+		let [walletStateContainer, ,] = await openPrivateData();
+		walletStateContainer = await foldOldEventsIntoBaseState(walletStateContainer);
+		for (const { namespace, key, value } of entries) {
+			walletStateContainer = await addSetExtensionEvent(walletStateContainer, namespace, key, value);
+		}
 
 		return editPrivateData(async (originalContainer) => {
 			const { newContainer } = await keystore.updateWalletState(originalContainer, walletStateContainer);
@@ -999,6 +1027,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		saveCredentialIssuanceSessions,
 		getCredentialIssuanceSessionByState,
 		alterSettings,
+		setExtensions,
 		syncWithRemoteData,
 		exportToWscdContainer,
 		importFromWscdContainer,
@@ -1029,6 +1058,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		saveCredentialIssuanceSessions,
 		getCredentialIssuanceSessionByState,
 		alterSettings,
+		setExtensions,
 		syncWithRemoteData,
 		exportToWscdContainer,
 		importFromWscdContainer,

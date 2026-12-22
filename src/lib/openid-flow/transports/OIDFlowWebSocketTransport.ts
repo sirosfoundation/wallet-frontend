@@ -304,6 +304,20 @@ export class OIDFlowWebSocketTransport {
 	async startOID4VCIFlow(params: OID4VCIFlowParams): Promise<OID4VCIFlowResult> {
 		// Determine which phase of the flow we're in based on params
 
+		if (params.renewal) {
+			const response = await this.send({
+				type: 'flow_start',
+				protocol: 'oid4vci',
+				refresh_token: params.renewal.refreshToken,
+				credential_issuer: params.renewal.credentialIssuer,
+				selected_credential_configuration_id: params.renewal.credentialConfigurationId,
+				dpop_key_id: params.renewal.dpopKeyId,
+				redirect_uri: params.redirectUri,
+			});
+
+			return this.mapOID4VCIResponse(response);
+		}
+
 		// Resumption: same-tab redirect returned with auth code
 		// We have both the saved offer AND the authorization code from the redirect URL
 		if (params.authorizationCode && params.credentialOffer) {
@@ -520,6 +534,17 @@ export class OIDFlowWebSocketTransport {
 		const flowId = (response.flow_id as string) || (response.flowId as string);
 		if (flowId) {
 			result.flowId = flowId;
+		}
+
+		// Renewal
+		if (response.refresh_token) {
+			result.refreshToken = response.refresh_token as string;
+		}
+		if (response.dpop_jwk) {
+			result.dpopJwk = response.dpop_jwk as string;
+		}
+		if (response.dpop_key_id) {
+			result.dpopKeyId = response.dpop_key_id as string;
 		}
 
 		// Deferred

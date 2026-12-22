@@ -8,18 +8,24 @@ import SessionContext, {
 	type SessionContextValue,
 } from '@/context/SessionContext';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
+import { WalletStateExtension } from '@/services/WalletStateSchema';
+import { serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import useOID4VCIFlow from './useOID4VCIFlow';
 
 const { transport } = vi.hoisted(() => ({
 	transport: {
 		releaseFlow: vi.fn(),
 		startOID4VCIFlow: vi.fn(),
-		connect: vi.fn(),
 	},
 }));
 
-vi.mock('./useIssuanceTransport', () => ({
-	useIssuanceTransport: () => transport,
+vi.mock('./useIssuanceTransport', () => {
+	const session = { socket: transport, connect: async () => transport, close: vi.fn() };
+	return { useIssuanceTransport: () => session };
+});
+
+vi.mock('@/lib/services/OpenID4VCIHelper', () => ({
+	useOpenID4VCIHelper: () => ({ getCredentialIssuerMetadata: vi.fn() }),
 }));
 
 // The credentials context has no default value: the hook needs a provider (only the engine is read here).
@@ -201,6 +207,38 @@ describe('useOID4VCIFlow: resuming after a same-tab redirect', () => {
 	});
 });
 
+describe('useOID4VCIFlow: refreshing a credential', () => {
+	const seedMaterial = vi.mocked(session.oidFlowClientAuthMaterialManager.seedMaterial);
+
+	beforeEach(() => {
+		transport.startOID4VCIFlow.mockReset();
+		seedMaterial.mockClear();
+	});
+
+	it('keeps the seeded DPoP key when the issuer rotates the refresh token', async () => {
+		transport.startOID4VCIFlow.mockResolvedValueOnce({ success: true, refreshToken: 'new-rt' });
+		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper: refreshWrapper });
+
+		const outcome = await result.current.refreshCredential(7);
+
+		const [{ dpopKeyId: seededKeyId }] = seedMaterial.mock.lastCall!;
+		expect(seededKeyId).toEqual(expect.any(String));
+		expect(outcome.refreshToken).toBe('new-rt');
+		expect(outcome.dpopKeyId).toBe(seededKeyId);
+	});
+
+	it('falls back to the stored refresh token when the issuer returns none', async () => {
+		transport.startOID4VCIFlow.mockResolvedValueOnce({ success: true });
+		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper: refreshWrapper });
+
+		const outcome = await result.current.refreshCredential(7);
+
+		const [{ dpopKeyId: seededKeyId }] = seedMaterial.mock.lastCall!;
+		expect(outcome.refreshToken).toBe('old-rt');
+		expect(outcome.dpopKeyId).toBe(seededKeyId);
+	});
+});
+
 /**
  * Runs a credential offer that ends in an authorization redirect, then unmounts the hook like the page leaving.
  */
@@ -214,4 +252,34 @@ async function saveAuthorizationResult(
 
 	expect(outcome.authorizationUrl).toBe(authorizationResult.authorizationUrl);
 	unmount();
+}
+
+/**
+ * Like `wrapper`, with a stored DPoP-bound refresh entry for batch 7.
+ */
+function refreshWrapper({ children }: { children: ReactNode }) {
+	const walletState = {
+		extensions: {
+			[WalletStateExtension.OID4VCI_REFRESH]: {
+				'7': serializeOID4VCIRefreshEntry({
+					refreshToken: 'old-rt',
+					credentialIssuerIdentifier: 'https://issuer.example.com',
+					credentialConfigurationId: 'pid',
+					dpopJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' },
+				}),
+			},
+		},
+	};
+	const refreshSession = {
+		...session,
+		keystore: { getCalculatedWalletState: () => walletState },
+	} as unknown as SessionContextValue;
+
+	return (
+		<SessionContext.Provider value={refreshSession}>
+			<CredentialsContext.Provider value={credentials}>
+				{children}
+			</CredentialsContext.Provider>
+		</SessionContext.Provider>
+	);
 }
