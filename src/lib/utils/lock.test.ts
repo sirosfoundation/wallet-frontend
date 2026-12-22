@@ -47,6 +47,21 @@ describe('withLock', () => {
 		expect(task).toHaveBeenCalledTimes(1);
 	});
 
+	it('skips the task when this tab already holds the lock and the browser has no Web Locks', async () => {
+		removeLocks();
+
+		let release!: () => void;
+		const first = withLock('flow', () => new Promise<void>((resolve) => { release = resolve; }));
+
+		const second = vi.fn().mockResolvedValue(undefined);
+		await withLock('flow', second);
+
+		expect(second).not.toHaveBeenCalled();
+
+		release();
+		await first;
+	});
+
 	it('releases its hold even when the task throws', async () => {
 		installLocks(fakeLocks());
 

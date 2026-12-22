@@ -11,7 +11,7 @@ const localHolders = new Map<
 /**
  * Run `task` while holding the Web Lock `name`, shared across tabs. If another
  * tab already holds the lock, `task` is skipped instead of queued. Browsers
- * without Web Locks run `task` directly.
+ * without Web Locks run `task` directly, unless this tab already holds it.
  *
  * `signal` aborts when `withLockOrSteal` in this tab wants the lock.
  */
@@ -31,6 +31,8 @@ export async function withLock(
 	};
 
 	if (!navigator.locks) {
+		// Without Web Locks, still keep this tab to one task per lock.
+		if (localHolders.has(name)) return;
 		await run();
 		return;
 	}
