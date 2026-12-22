@@ -6,11 +6,15 @@ import { WalletStateExtension } from '@/services/WalletStateSchema';
  * Parse an org.siros.notifications entry. The entry key is the notification id.
  * Anything malformed or of an unknown type is treated as no entry.
  */
-export function parseNotificationEntry(id: string, value: string | undefined): StoredNotification | undefined {
+export function parseNotificationEntry(
+	id: string,
+	value: string | undefined,
+): StoredNotification | undefined {
 	if (!value) return undefined;
 
 	try {
-		return StoredNotificationSchema.safeParse({ ...JSON.parse(value), id }).data;
+		return StoredNotificationSchema.safeParse({ ...JSON.parse(value), id })
+			.data;
 	} catch {
 		return undefined;
 	}

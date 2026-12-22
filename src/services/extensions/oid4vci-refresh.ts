@@ -17,7 +17,9 @@ export type OID4VCIRefreshEntry = {
 /**
  * Parse an entry value. Anything malformed is treated as no entry.
  */
-export function parseOID4VCIRefreshEntry(value: string | undefined): OID4VCIRefreshEntry | undefined {
+export function parseOID4VCIRefreshEntry(
+	value: string | undefined,
+): OID4VCIRefreshEntry | undefined {
 	if (!value) return undefined;
 
 	let entry: Record<string, unknown>;
@@ -29,15 +31,23 @@ export function parseOID4VCIRefreshEntry(value: string | undefined): OID4VCIRefr
 
 	if (typeof entry !== 'object' || entry === null) return undefined;
 
-	const { refreshToken, dpopJwk, dpopKid, credentialIssuerIdentifier, credentialConfigurationId } = entry;
+	const {
+		refreshToken,
+		dpopJwk,
+		dpopKid,
+		credentialIssuerIdentifier,
+		credentialConfigurationId,
+	} = entry;
 	if (
 		typeof refreshToken !== 'string' ||
 		typeof credentialIssuerIdentifier !== 'string' ||
 		typeof credentialConfigurationId !== 'string' ||
-		(dpopJwk !== undefined && (typeof dpopJwk !== 'object' || dpopJwk === null)) ||
+		(dpopJwk !== undefined &&
+			(typeof dpopJwk !== 'object' || dpopJwk === null)) ||
 		(dpopKid !== undefined && typeof dpopKid !== 'string') ||
 		(dpopJwk !== undefined && dpopKid !== undefined)
-	) return undefined;
+	)
+		return undefined;
 
 	// A bad policy only loses the policy, not the refresh token.
 	const reusePolicy = CredentialReusePolicySchema.safeParse(entry.reusePolicy);
@@ -55,6 +65,8 @@ export function parseOID4VCIRefreshEntry(value: string | undefined): OID4VCIRefr
 /**
  * Serialize an entry into the stored value.
  */
-export function serializeOID4VCIRefreshEntry(entry: OID4VCIRefreshEntry): string {
+export function serializeOID4VCIRefreshEntry(
+	entry: OID4VCIRefreshEntry,
+): string {
 	return JSON.stringify(entry);
 }
