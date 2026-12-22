@@ -95,6 +95,7 @@
   },
   "scripts": {
     "wallet-core": "bash utils/build-wallet-core.sh",
+    "wallet-core:dev": "bash utils/build-wallet-core.sh --dev",
     "wallet-prover": "bash utils/build-wallet-core.sh --proofs",
     "start": "vite",
     "start-docker": "npx vite",

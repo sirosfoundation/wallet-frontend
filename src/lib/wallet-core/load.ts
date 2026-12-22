@@ -1,5 +1,5 @@
 // Copyright 2026 SIROS Foundation. BSD 2-Clause License.
-import type { Wallet, WalletHost, WalletNetwork } from '@sirosfoundation/siros-wallet-core';
+import type { WalletNetwork } from '@sirosfoundation/siros-wallet-core';
 
 export type { WalletNetwork };
 
@@ -25,32 +25,4 @@ export function loadWalletCore(): Promise<Core> {
 /** A rejected wallet callback with the cancellation marker understood by Rust. */
 export class Declined extends Error {
 	readonly declined = true;
-}
-
-/** Keep the engine alive until a pending callback or cancellation has settled. */
-export async function withWallet<T>(
-	WasmEngine: Core['WasmEngine'],
-	account: string,
-	services: WalletNetwork & { signal: AbortSignal },
-	host: WalletHost,
-	run: (wallet: Wallet) => Promise<T>,
-) {
-	const { signal } = services;
-	signal.throwIfAborted();
-	const engine = new WasmEngine({ host, network: services });
-	try {
-		const wallet = engine.wallet(account);
-		let cancellation: Promise<unknown> | undefined;
-		const cancel = () => { cancellation = wallet.cancel().catch(() => false); };
-		signal.addEventListener('abort', cancel, { once: true });
-		try {
-			return await run(wallet);
-		} finally {
-			signal.removeEventListener('abort', cancel);
-			await cancellation;
-			wallet.free();
-		}
-	} finally {
-		engine.free();
-	}
 }

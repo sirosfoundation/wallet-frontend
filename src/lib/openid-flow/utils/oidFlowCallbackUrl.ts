@@ -28,6 +28,7 @@ export function parseOIDFlowCallbackUrl(url: URL): OIDFlowCallbackURL {
 		(
 			url.searchParams.get('response_mode') === 'dc_api' ||
 			url.searchParams.get('response_mode') === 'dc_api.jwt' ||
+			url.searchParams.has('request_protocol') ||
 			url.searchParams.get('request')
 		)
 	) return {

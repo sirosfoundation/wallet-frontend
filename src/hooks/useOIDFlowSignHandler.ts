@@ -1,7 +1,4 @@
-import { useContext, useCallback } from 'react';
-import { calculateJwkThumbprint } from 'jose';
-import type { Keypair } from '@/lib/wscd-manager';
-import { localProofs } from '@/lib/openid-flow/types/OID4VCITypes';
+import { useContext, useCallback, useLayoutEffect, useRef } from 'react';
 import SessionContext from '@/context/SessionContext';
 import { logger } from '@/logger';
 import { OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE, OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/config';
@@ -15,7 +12,7 @@ type OIDFlowSignRequest = Pick<SignHandlerRequest, 'flowId' | 'action' | 'params
 type OIDFlowSignOptions = OIDFlowSignRequest['params'];
 
 export type OIDFlowSignResponse = Pick<SignResponse,
-	typeof localProofs | 'proofs' | 'clientAttestation' | 'clientAttestationPoP' | 'dpopKeyId' | 'dpopProof'>;
+	'proofs' | 'clientAttestation' | 'clientAttestationPoP' | 'dpopKeyId' | 'dpopProof'>;
 
 export function useOIDFlowSignHandler() {
 	const {
@@ -26,6 +23,12 @@ export function useOIDFlowSignHandler() {
 	} = useContext(SessionContext);
 	const httpClient = useHttpClient();
 	const wscd = useWscdManagerClient();
+	const account = keystore?.isOpen() ? keystore.getUserHandleB64u() : null;
+	const activeAccount = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		activeAccount.current = account;
+		return () => { activeAccount.current = null; };
+	}, [account]);
 
 	const generateProof = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
 		const { audience, nonce, proofTypesSupported, issuer, count = 1 } = options;
@@ -38,21 +41,14 @@ export function useOIDFlowSignHandler() {
 		if (!proofTypesSupported) {
 			throw new Error('Missing proofTypesSupported for proof generation');
 		}
-		const account = keystore?.getUserHandleB64u();
-		if (!account || !keystore.isOpen() || !Number.isSafeInteger(count) || count < 1 ||
-			count > OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE) {
+		if (!Number.isSafeInteger(count) || count < 1 || count > OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE) {
 			throw new Error('Invalid issuance request');
 		}
-		const issued = async (proofs: ProofObject[], holders: Keypair[]) => {
-			const keys = await Promise.all(holders.map(async ({ kid, publicKey }) => {
-				if (!kid || !publicKey) throw new Error('Missing local proof key');
-				return { key_id: kid, thumbprint: await calculateJwkThumbprint(publicKey) };
-			}));
-			if (keys.length !== count || !keystore.isOpen() || keystore.getUserHandleB64u() !== account) {
-				throw new Error('Issuance session ended');
-			}
-			return { proofs, [localProofs]: { account, issuer: audience, keys } };
+		// Key generation can replace the keystore. Follow the unlocked account instead.
+		const assertActive = () => {
+			if (!account || activeAccount.current !== account) throw new Error('Issuance session ended');
 		};
+		assertActive();
 
 		// Select proof type
 		logger.debug(`[WS Sign Handler] Selecting proof type from precedence: ${OPENID4VCI_PROOF_TYPE_PRECEDENCE}`);
@@ -63,6 +59,7 @@ export function useOIDFlowSignHandler() {
 		if (proofType === 'attestation') {
 			try {
 				const keypairs = await wscd.generateKeypairs(count);
+				assertActive();
 
 				const response = await api.post('/wallet-provider/key-attestation/generate', {
 					jwks: keypairs.map(kp => kp.publicKey),
@@ -77,8 +74,10 @@ export function useOIDFlowSignHandler() {
 				const proofs: ProofObject[] = [{ proof_type: 'attestation', attestation: keyAttestation }];
 
 				logger.debug(`[WS Sign Handler] Generated attestation proof for ${count} key(s)`);
-				return issued(proofs, keypairs);
+				assertActive();
+				return { proofs };
 			} catch (err) {
+				assertActive();
 				// An attestation proof is Tier 3 (best-effort) per config.ts's
 				// WIA_ENABLED docs: it should never block issuance. Fall back to a
 				// jwt proof when the issuer accepts one, instead of failing the
@@ -100,11 +99,13 @@ export function useOIDFlowSignHandler() {
 			}));
 
 			const signed = await wscd.generateOpenid4vciProofs(requests);
-			return issued(signed.map(({ jwt }) => ({ proof_type: 'jwt', jwt })), signed);
+			assertActive();
+			if (signed.length !== count) throw new Error('Unexpected issuance proof count');
+			return { proofs: signed.map(jwt => ({ proof_type: 'jwt', jwt })) };
 		}
 
 		throw new Error(`Unsupported proof type requested: ${proofType}`);
-	}, [wscd, api, keystore]);
+	}, [wscd, api, account]);
 
 	const signClientAuth = useCallback(async (
 		options: OIDFlowSignOptions,
@@ -179,7 +180,7 @@ export function useOIDFlowSignHandler() {
 			case 'generate_proof':
 				return await generateProof(request.params);
 			case 'sign_presentation':
-				throw new Error('Presentation requires local wallet review');
+				throw new Error('The wallet handles presentation locally');
 			default:
 				throw new Error(`Unknown sign action: ${request.action}`);
 		}

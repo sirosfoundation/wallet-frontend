@@ -22,6 +22,7 @@
 !/packages/
 !/patches/
 !/src/
+!/tests/
 !/translation_coverage/
 !/utils/
 !/vite-plugins/

@@ -1,24 +1,20 @@
-import { useContext, useEffect, useRef } from 'react';
-import { WscdManagerClientContext } from '@/context/WscdManagerClientContext';
-import { issue, prepareRemoteIssuance, saveIssuedCopies, type IssuanceServices } from '@/lib/wallet-core/issue';
-import { authorizeInWindow } from '@/lib/wallet-core/authorization';
-import { walletNetwork } from '@/lib/wallet-core/network';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
-import { CredentialOfferSchema } from 'wallet-common';
-import type { OID4VCIFlowParams, OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
-import type { OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
+import { CredentialOfferSchema, VerifiableCredentialFormat } from 'wallet-common';
+import type { ParsingEngineI } from 'wallet-common';
+import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
+import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
+import { notify } from '@/context/notifier';
 import { deriveHolderKidFromCredential } from '@/lib/verifiable-credentials';
 import CredentialsContext from '@/context/CredentialsContext';
+import { logger } from '@/logger';
 import { dispatchCredentialNotifications } from '@/lib/openid-flow/utils/credentialNotifications';
 import { OIDFlowError } from '@/lib/openid-flow/errors';
 import { SerializedClientAuthMaterial } from '@/lib/openid-flow/OIDFlowClientAuthMaterial';
 
 export interface UseOID4VCIFlowOptions {
-	review?: IssuanceServices['review'];
-	txCode?: IssuanceServices['txCode'];
-	authorize?(origin: string, open: () => Promise<string>): Promise<string>;
 	/**
 	 * Called when flow progress updates
 	 */
@@ -33,209 +29,455 @@ export interface UseOID4VCIFlowOptions {
 	onIssuanceWarnings?: (warnings: Array<{ code: string }>) => Promise<boolean>;
 }
 
-type IssuanceStep =
-	| { kind: 'offer'; url: URL }
-	| { kind: 'authorization'; code: string; state?: string; issuer?: string }
-	| { kind: 'preauthorized'; preAuthorizedCode: string; txCodeInput?: string };
+export interface UseOID4VCIFlowReturn {
+	/**
+	 * Start an OID4VCI flow with a credential offer URI
+	 */
+	handleCredentialOffer: (credentialOfferUri: URL) => Promise<OID4VCIFlowResult>;
+	/**
+	 * Continue flow with authorization code (after redirect)
+	 */
+	handleAuthorizationResponse: (authCode: string, state?: string, iss?: string) => Promise<OID4VCIFlowResult>;
+	/**
+	 * Continue flow with pre-authorized code and optional TX code
+	 */
+	requestWithPreAuthorization: (
+		preAuthorizedCode: string,
+		txCodeInput?: string
+	) => Promise<OID4VCIFlowResult>;
+	/**
+	 * Handle received credentials: validate, store in wallet, and notify
+	 */
+	handleReceivedCredentials: (
+		credentials: OID4VCIFlowResult['credentials'],
+		credentialIssuerIdentifier?: string,
+		credentialConfigurationId?: string,
+		flowId?: string,
+	) => Promise<OID4VCIFlowResult>;
+	/**
+	 * Current transport type being used
+	 */
+	transportType: OIDFlowActiveTransportType;
+	/**
+	 * Whether a flow is currently in progress
+	 */
+	isLoading: boolean;
+	/**
+	 * Last error if any
+	 */
+	error: Error | null;
+	/**
+	 * Clear the last error
+	 */
+	clearError: () => void;
+}
 
-const failureCodes = {
-	offer: 'FLOW_ERROR',
-	authorization: 'AUTH_RESPONSE_ERROR',
-	preauthorized: 'PREAUTH_ERROR',
-} as const;
-
-/** Pin the deployment's chosen transport for one offer and its callbacks. */
-export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}) {
-	const { onProgress, onError, onIssuanceWarnings, review, txCode, authorize } = options;
+/** Manage credential issuance through the wallet engine's WebSocket flow. */
+export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIFlowReturn {
+	const { onProgress, onError, onIssuanceWarnings } = options;
 
 	const { credentialEngine } = useContext(CredentialsContext);
-	const session = useContext(SessionContext);
-	const { keystore, oidFlowClientAuthMaterialManager } = session;
-	const current = useRef(session);
-	current.current = session;
-	const keys = useContext(WscdManagerClientContext)?.wscdManagerClient;
+	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
 	const transportContext = useOIDFlowTransportSafe();
 
 	const abortRef = useRef<AbortController>(new AbortController());
+	const [isLoading, setIsLoading] = useState(false);
+	const [error, setError] = useState<Error | null>(null);
+
+	// Track offer state from handleCredentialOffer for use in requestWithPreAuthorization.
+	// Uses useRef to avoid stale closure issues in useCallback — the ref always
+	// reflects the latest value without needing to be in dependency arrays.
+	const offerStateRef = useRef<{
+		credentialIssuer: string;
+		selectedCredentialConfigurationId: string;
+	} | null>(null);
 
 	const transportType = transportContext?.transportType ?? 'none';
 	const transport = transportContext?.transport;
-	const account = keystore?.isOpen() ? keystore.getUserHandleB64u() : null;
-	const owner = useRef<string | null>(null);
 
-	// Release the transport’s pending key material on unmount or account change.
+	// The latest transport, for the unmount cleanup below (which runs once).
 	const transportRef = useRef(transport);
 	transportRef.current = transport;
 
+	/**
+	 * Cleanup on unmount: abort the flow, and tell the transport so it drops what it holds for it
+	 * (a response-encryption key and what it decrypted).
+	 */
 	useEffect(() => {
-		const controller = new AbortController();
-		abortRef.current = controller;
+		const controller = abortRef.current;
 		return () => {
 			controller.abort();
 			transportRef.current?.releaseFlow?.();
 		}
-	}, [account]);
+	}, []);
 
-	function checkAccount(signal: AbortSignal) {
-		signal.throwIfAborted();
-		const store = current.current.keystore;
-		if (!account || !store?.isOpen() || account !== store.getUserHandleB64u()) throw new Error('Wallet session ended');
-	}
+	/**
+	 * Assert that the flow has not been aborted. Used to short-circuit after aborting.
+	 */
+	const assertNotAborted = useCallback(() => {
+		if (abortRef.current.signal.aborted) {
+			throw new Error('Flow aborted');
+		}
+	}, []);
 
-	async function issueLocally(url: URL, signal: AbortSignal): Promise<OID4VCIFlowResult> {
-		if (owner.current && owner.current !== account) throw new Error('Wallet session ended');
-		owner.current = account;
-		const check = () => checkAccount(signal);
-		check();
-		if (!account || !keys || !review || !txCode) throw new Error('Wallet unavailable');
-		const values = ['credential_offer', 'credential_offer_uri'].flatMap(name => url.searchParams.getAll(name));
-		if (values.length !== 1 || !values[0]) throw new Error('Invalid credential offer');
-		const result = await issue('openid-credential-offer:' + url.search, {
-			account, keys, signal, check, ...walletNetwork(session, signal),
-			review,
-			txCode,
-			authorization: authorize ? {
-				redirectUri: OPENID4VCI_REDIRECT_URI,
-				authorize: url => authorize(new URL(url).origin, () => {
-					check();
-					return authorizeInWindow(url, OPENID4VCI_REDIRECT_URI, signal);
-				}),
-			} : undefined,
-			save: (copies, ensureCurrent) => saveIssuedCopies(() => current.current, copies, ensureCurrent),
-		});
-		check();
-		return { success: result.status === 'issued' };
-	}
+	const clearError = useCallback(() => {
+		setError(null);
+		transportContext?.clearError?.();
+	}, [transportContext]);
 
-	function remoteParams(step: IssuanceStep): OID4VCIFlowParams {
-		switch (step.kind) {
-			case 'offer': {
-				const credentialOfferUri = step.url.searchParams.get('credential_offer_uri') || undefined;
-				const credentialOffer = step.url.searchParams.get('credential_offer') || undefined;
-				if (!!credentialOffer === !!credentialOfferUri) throw new Error('Expected exactly one credential offer');
-				if (credentialOffer) CredentialOfferSchema.parse(JSON.parse(credentialOffer));
-				return { credentialOfferUri, credentialOffer, redirectUri: OPENID4VCI_REDIRECT_URI };
-			}
-			case 'authorization': {
-				const saved = loadAndClearPendingFlow();
-				if (!saved || !step.state || step.state !== saved.state || account !== saved.account) {
-					throw new Error('Authorization response does not belong to this wallet session');
+	/**
+	 * Validate a credential offer URI by parsing parameters through CredentialOfferSchema.
+	 * This provides defense-in-depth: even when the backend handles the flow (WebSocket),
+	 * the frontend validates the offer structure before dispatching.
+	 *
+	 * For `credential_offer_uri` (fetch-based) offers, validation is deferred to the
+	 * backend/service since the frontend hasn't fetched the offer content yet.
+	 */
+	const validateCredentialOffer = useCallback((credentialOfferUrl: URL): void => {
+		const inlineOffer = credentialOfferUrl.searchParams.get('credential_offer');
+		if (inlineOffer) {
+			// Throws ZodError if the offer is malformed — caught by the outer try/catch
+			CredentialOfferSchema.parse(JSON.parse(inlineOffer));
+		}
+		// credential_offer_uri: content not available yet, validated when fetched
+	}, []);
+
+	/**
+	 * Handle credential offer using the appropriate transport
+	 */
+	const handleCredentialOffer = useCallback(async (
+		credentialOfferUrl: URL
+	): Promise<OID4VCIFlowResult> => {
+		setIsLoading(true);
+		setError(null);
+
+		try {
+			// Validate inline offers before dispatching to any transport
+			validateCredentialOffer(credentialOfferUrl);
+
+			// WebSocket transport: delegate to backend
+			if (transportType === 'websocket' && transport) {
+				const credentialOfferUri = credentialOfferUrl.searchParams.get('credential_offer_uri') || undefined;
+				const credentialOffer = credentialOfferUrl.searchParams.get('credential_offer') || undefined;
+
+				if (!credentialOfferUri && !credentialOffer) {
+					throw new Error('WebSocket transport requires credential_offer_uri or credential_offer parameter');
 				}
-				// PAR and token requests must use the same attestation and client key.
-				if (saved.clientAuthKey) oidFlowClientAuthMaterialManager.seedMaterial(saved.clientAuthKey);
-				return {
-					credentialOffer: saved.credentialOffer,
-					authorizationCode: step.code,
-					codeVerifier: saved.codeVerifier,
-					state: step.state,
-					authorizationResponseIssuer: step.issuer,
-					authorizationContext: saved.authorizationContext,
-					redirectUri: OPENID4VCI_REDIRECT_URI,
-				};
-			}
-			case 'preauthorized':
-				return { preAuthorizedCode: step.preAuthorizedCode, txCodeInput: step.txCodeInput };
-		}
-	}
 
-	async function run(step: IssuanceStep): Promise<OID4VCIFlowResult> {
-		const signal = abortRef.current.signal;
-		let unsubscribeProgress: (() => void) | undefined;
-		let unsubscribeError: (() => void) | undefined;
-		try {
-			if (step.kind === 'offer' && transportType === 'direct') return await issueLocally(step.url, signal);
-			if (transportType !== 'websocket' || !transport) throw new Error('No transport available');
-			checkAccount(signal);
-			const params = remoteParams(step);
-			if (onProgress) unsubscribeProgress = transport.onProgress(onProgress);
-			if (step.kind === 'offer' && onError) unsubscribeError = transport.onError(onError);
+				if (credentialOfferUri && credentialOffer) {
+					throw new Error('WebSocket transport should not have both credential_offer_uri and credential_offer parameters');
+				}
 
-			const result = await transport.startOID4VCIFlow(params);
-			checkAccount(signal);
-			if (!result.success && result.error) throw new OIDFlowError(result.error);
-			if (step.kind === 'offer' && result.authorizationUrl && result.authorizationContext) {
-				const clientAuthKey = await oidFlowClientAuthMaterialManager.exportAuthMaterial();
-				checkAccount(signal);
-				if (!account || !result.issuerState) throw new Error('Missing authorization state');
-				savePendingFlow({
-					account, clientAuthKey, state: result.issuerState,
-					codeVerifier: result.codeVerifier,
-					authorizationContext: result.authorizationContext,
-					credentialOffer: result.credentialOffer ? JSON.stringify(result.credentialOffer) : undefined,
-					timestamp: Date.now(),
-				});
+				// Subscribe to progress events for this flow
+				const unsubscribeProgress = onProgress
+					? transport.onProgress(onProgress)
+					: () => {};
+				const unsubscribeError = onError
+					? transport.onError(onError)
+					: () => {};
+
+				try {
+					const result = await transport.startOID4VCIFlow({
+						credentialOfferUri,
+						credentialOffer,
+						redirectUri: OPENID4VCI_REDIRECT_URI,
+					});
+
+					assertNotAborted();
+
+					if (result.authorizationUrl && result.authorizationContext) {
+						// Persist the flow's client-held key (+ its WIA) so the
+						// post-redirect token leg reuses it: the issuer binds the
+						// WIA to the issuance session, so PAR and token must carry
+						// the same one. Survives the redirect via sessionStorage,
+						// the same channel code_verifier already uses.
+						const clientAuthKey = await oidFlowClientAuthMaterialManager.exportAuthMaterial();
+						// Save pending flow state for resumption after redirect
+						savePendingFlow({
+							flowId: result.transactionId,
+							codeVerifier: result.codeVerifier,
+							state: result.issuerState,
+							authorizationContext: result.authorizationContext,
+							credentialOffer: result.credentialOffer
+								? JSON.stringify(result.credentialOffer)
+								: undefined,
+							clientAuthKey,
+							timestamp: Date.now(),
+						});
+					}
+
+					if (!result.success && result.error) {
+						throw new OIDFlowError(result.error);
+					}
+
+					return result;
+				} finally {
+					unsubscribeProgress();
+					unsubscribeError();
+				}
 			}
-			return result;
+
+			throw new Error('No transport available for credential issuance');
 		} catch (err) {
-			// Unmount already released its flow. A second release could hit the next one.
-			if (signal.aborted) return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
-			transport?.releaseFlow?.();
-			const error = transportType === 'direct' ? new Error('Local credential issuance failed')
-				: err instanceof Error ? err : new Error(String(err));
-			onError?.(error);
-			return { success: false, error: { code: failureCodes[step.kind], message: error.message } };
-		} finally {
-			unsubscribeProgress?.();
-			unsubscribeError?.();
-		}
-	}
-
-	async function handleReceivedCredentials(receipt: OID4VCIFlowResult): Promise<OID4VCIFlowResult> {
-		const signal = abortRef.current.signal;
-		const check = () => checkAccount(signal);
-
-		try {
-			check();
-			if (!account || !review) throw new Error('Wallet unavailable');
-
-			const { credentialParsingEngine } = await credentialEngine;
-			const { copies, warnings, accepted } = await prepareRemoteIssuance(
-				receipt, { ...walletNetwork(current.current, signal), account, review, check },
-				credentialParsingEngine, deriveHolderKidFromCredential,
-			);
-			check();
-			if (warnings.length && DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
-				const consent = await onIssuanceWarnings(warnings);
-				if (!consent) throw new Error('User declined to store credential due to warnings');
+			// The flow failed locally: nothing it held may outlive it. (An abort was already released on
+			// unmount; releasing again here could hit a flow started since.)
+			if (!abortRef.current.signal.aborted) {
+				transport?.releaseFlow?.();
 			}
-
-			await saveIssuedCopies(() => current.current, copies, check);
-
-			// OID4VCI §11: once credentials are stored, send credential_accepted.
-			dispatchCredentialNotifications(transport, accepted, receipt.flowId);
-
-			return { success: true };
-		} catch {
-			if (signal.aborted) {
+			if (abortRef.current.signal.aborted) {
 				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
 			}
 
-			// A parser or key-provider error can contain private credential data.
-			const error = new Error('Could not store issued credentials');
+			const error = err instanceof Error ? err : new Error(String(err));
+			setError(error);
 			onError?.(error);
-			return { success: false, error: { code: 'STORE_ERROR', message: error.message } };
+			return {
+				success: false,
+				error: {
+					code: 'FLOW_ERROR',
+					message: error.message,
+				},
+			};
+		} finally {
+			setIsLoading(false);
 		}
-	}
+	}, [transportType, transport, onProgress, onError, validateCredentialOffer, assertNotAborted, oidFlowClientAuthMaterialManager]);
+
+	/**
+	 * Handle authorization response (after OAuth redirect)
+	 */
+	const handleAuthorizationResponse = useCallback(async (
+		authCode: string,
+		state?: string,
+		iss?: string,
+	): Promise<OID4VCIFlowResult> => {
+		setIsLoading(true);
+		setError(null);
+
+		try {
+			// WebSocket transport: continue flow on backend
+			if (transportType === 'websocket' && transport) {
+				const unsubscribeProgress = onProgress
+					? transport.onProgress(onProgress)
+					: () => {};
+
+				const storedFlow = loadAndClearPendingFlow();
+
+				if (state !== storedFlow?.state) throw new Error('State mismatch in authorization response');
+
+				// Reuse the PAR leg's client-held key + WIA so this token leg
+				// presents the identical attestation the issuer bound to the
+				// issuance session (see savePendingFlow above).
+				if (storedFlow?.clientAuthKey) {
+					oidFlowClientAuthMaterialManager.seedMaterial(storedFlow.clientAuthKey);
+				}
+
+				try {
+					// Resumption: pass saved offer + auth code to start fresh backend flow
+					const result = await transport.startOID4VCIFlow({
+						credentialOffer: storedFlow?.credentialOffer,
+						authorizationCode: authCode,
+						codeVerifier: storedFlow?.codeVerifier,
+						state,
+						authorizationResponseIssuer: iss,
+						authorizationContext: storedFlow?.authorizationContext,
+						redirectUri: OPENID4VCI_REDIRECT_URI,
+					});
+
+					assertNotAborted();
+
+					if (!result.success && result.error) {
+						throw new OIDFlowError(result.error);
+					}
+
+					return result;
+				} finally {
+					unsubscribeProgress();
+				}
+			}
+
+			throw new Error('No transport available');
+
+		} catch (err) {
+			// The flow failed locally: nothing it held may outlive it. (An abort was already released on
+			// unmount; releasing again here could hit a flow started since.)
+			if (!abortRef.current.signal.aborted) {
+				transport?.releaseFlow?.();
+			}
+			if (abortRef.current.signal.aborted) {
+				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
+			}
+
+			const error = err instanceof Error ? err : new Error(String(err));
+			setError(error);
+			onError?.(error);
+			return {
+				success: false,
+				error: {
+					code: 'AUTH_RESPONSE_ERROR',
+					message: error.message,
+				},
+			};
+		} finally {
+			setIsLoading(false);
+		}
+	}, [transportType, transport, onProgress, onError, assertNotAborted, oidFlowClientAuthMaterialManager]);
+
+	/**
+	 * Request credentials with pre-authorized code flow
+	 */
+	const requestWithPreAuthorization = useCallback(async (
+		preAuthorizedCode: string,
+		txCodeInput?: string
+	): Promise<OID4VCIFlowResult> => {
+		setIsLoading(true);
+		setError(null);
+
+		try {
+			// WebSocket transport
+			if (transportType === 'websocket' && transport) {
+				const unsubscribeProgress = onProgress
+					? transport.onProgress(onProgress)
+					: () => {};
+
+				try {
+					const result = await transport.startOID4VCIFlow({
+						preAuthorizedCode,
+						txCodeInput,
+					});
+
+					assertNotAborted();
+
+					if (!result.success && result.error) {
+						throw new OIDFlowError(result.error);
+					}
+
+					return result;
+				} finally {
+					unsubscribeProgress();
+				}
+			}
+
+			throw new Error('No transport available');
+
+		} catch (err) {
+			// The flow failed locally: nothing it held may outlive it. (An abort was already released on
+			// unmount; releasing again here could hit a flow started since.)
+			if (!abortRef.current.signal.aborted) {
+				transport?.releaseFlow?.();
+			}
+			if (abortRef.current.signal.aborted) {
+				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
+			}
+
+			const error = err instanceof Error ? err : new Error(String(err));
+			setError(error);
+			onError?.(error);
+			return {
+				success: false,
+				error: {
+					code: 'PREAUTH_ERROR',
+					message: error.message,
+				},
+			};
+		} finally {
+			offerStateRef.current = null;
+			setIsLoading(false);
+		}
+	}, [transportType, transport, onProgress, onError, assertNotAborted]);
+
+	/**
+	 * Handle received credentials: validate, store in wallet, and notify.
+	 */
+	const handleReceivedCredentials = useCallback(async (
+		credentials: OID4VCIFlowResult['credentials'],
+		credentialIssuerIdentifier?: OID4VCIFlowResult['credentialIssuerIdentifier'],
+		credentialConfigurationId?: OID4VCIFlowResult['selectedCredentialConfigurationId'],
+		flowId?: OID4VCIFlowResult['flowId'],
+	): Promise<OID4VCIFlowResult> => {
+		setIsLoading(true);
+		setError(null);
+
+		const credentialIssuer = credentialIssuerIdentifier ?? '';
+
+		try {
+			if (!credentials || credentials.length === 0) throw new Error('No credentials to store');
+
+			const batches = groupByConfiguration(credentials, credentialConfigurationId ?? '');
+			const { credentialParsingEngine } = await credentialEngine;
+			const batchIdBase = Date.now();
+			const prepared = await Promise.all([...batches].map(([id, batch], index) =>
+				prepareBatch(batch, {
+					batchId: batchIdBase + index,
+					credentialIssuer,
+					credentialConfigurationId: id,
+					parsingEngine: credentialParsingEngine,
+				}),
+			));
+
+			const credentialsToStore = prepared.flatMap(b => b.credentialsToStore);
+			const warnings = prepared.flatMap(b => b.warnings);
+
+			if (warnings.length > 0) {
+				if (DISPLAY_ISSUANCE_WARNINGS && onIssuanceWarnings) {
+					const consent = await onIssuanceWarnings(warnings);
+					if (!consent) throw new Error('User declined to store credential due to warnings');
+				}
+			}
+
+			assertNotAborted();
+			const [, privateData, commit] = await keystore.addCredentials(credentialsToStore);
+
+			assertNotAborted();
+			await api.updatePrivateData(privateData);
+			await commit();
+
+			notify('newCredential');
+
+			// OID4VCI §11: once credentials are stored, send credential_accepted.
+			dispatchCredentialNotifications(transport, credentials, flowId);
+
+			return { success: true };
+		} catch (err) {
+			if (abortRef.current.signal.aborted) {
+				return { success: false, error: { code: 'ABORTED', message: 'Flow cancelled' } };
+			}
+
+			const error = err instanceof Error ? err : new Error(String(err));
+			setError(error);
+			onError?.(error);
+			return {
+				success: false,
+				error: {
+					code: 'STORE_ERROR',
+					message: error.message,
+				},
+			};
+		} finally {
+			setIsLoading(false);
+		}
+	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport]);
 
 	return {
-		ready: transportType !== 'direct' || (!!keys && !!account && (!owner.current || account === owner.current)),
-		transportType,
-		handleCredentialOffer: (url: URL) => run({ kind: 'offer', url }),
-		handleAuthorizationResponse: (code: string, state?: string, issuer?: string) =>
-			run({ kind: 'authorization', code, state, issuer }),
-		requestWithPreAuthorization: (preAuthorizedCode: string, txCodeInput?: string) =>
-			run({ kind: 'preauthorized', preAuthorizedCode, txCodeInput }),
+		handleCredentialOffer,
+		handleAuthorizationResponse,
+		requestWithPreAuthorization,
 		handleReceivedCredentials,
+		transportType,
+		isLoading,
+		error,
+		clearError,
 	};
 }
 
+// Storage key for pending OID4VCI flow state
 const OID4VCI_PENDING_FLOW_KEY = 'oid4vci_pending_flow';
 
-interface PendingOID4VCIFlow {
-	account: string;
+export interface PendingOID4VCIFlow {
+	flowId?: string;
 	codeVerifier?: string;
-	state: string;
-	authorizationContext: string;
+	state?: string;
+	authorizationContext?: string;
 	credentialOffer?: string;
 	clientAuthKey?: SerializedClientAuthMaterial;
 	timestamp: number;
@@ -260,13 +502,115 @@ function loadAndClearPendingFlow(): PendingOID4VCIFlow | null {
 	try {
 		const flow = JSON.parse(stored) as PendingOID4VCIFlow;
 		// Matches the backend's authorization_context lifetime
-		if (!Number.isSafeInteger(flow.timestamp) || Date.now() - flow.timestamp > 5 * 60 * 1000) {
+		if (Date.now() - flow.timestamp > 5 * 60 * 1000) {
 			return null;
 		}
 		return flow;
 	} catch {
 		return null;
 	}
+}
+
+type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
+
+/**
+ * A batch holds one kind of credential, so each configuration gets its own.
+ */
+function groupByConfiguration(
+	credentials: IssuedCredential[],
+	fallbackId: string,
+): Map<string, IssuedCredential[]> {
+	const batches = new Map<string, IssuedCredential[]>();
+	for (const c of credentials) {
+		const id = c.credentialConfigurationId ?? fallbackId;
+		batches.set(id, [...(batches.get(id) ?? []), c]);
+	}
+	return batches;
+}
+
+/**
+ * All credentials of a batch are alike, so parsing one validates it.
+ */
+async function prepareBatch(
+	batch: IssuedCredential[],
+	{ batchId, credentialIssuer, credentialConfigurationId, parsingEngine }: {
+		batchId: number;
+		credentialIssuer: string;
+		credentialConfigurationId: string;
+		parsingEngine: ParsingEngineI;
+	},
+) {
+	const formats = batch.map(c =>
+		c.format ? c.format as VerifiableCredentialFormat : inferFormatFromCredential(c.credential)
+	);
+	const format = formats[0];
+	if (formats.some(f => f !== format)) {
+		throw new Error('Mixed credential formats in a single batch are not supported');
+	}
+
+	const credentialsToStore = await Promise.all(batch.map(async (c, idx) => {
+		let kid = '';
+		if (
+			format === VerifiableCredentialFormat.VC_SDJWT ||
+			format === VerifiableCredentialFormat.DC_SDJWT ||
+			format === VerifiableCredentialFormat.MSO_MDOC
+		) {
+			kid = await deriveHolderKidFromCredential(c.credential, format) ?? '';
+		}
+		return {
+			data: c.credential,
+			format,
+			kid,
+			batchId,
+			credentialIssuerIdentifier: credentialIssuer,
+			credentialConfigurationId,
+			instanceId: idx,
+		};
+	}));
+
+	const parseResult = await parsingEngine.parse({
+		rawCredential: credentialsToStore[0].data,
+		credentialIssuer: {
+			credentialIssuerIdentifier: credentialIssuer,
+			credentialConfigurationId,
+		},
+	});
+	if (parseResult.success === false) {
+		throw new Error(`Credential parsing failed: ${parseResult.error}`);
+	}
+
+	return { credentialsToStore, warnings: parseResult.value.warnings ?? [] };
+}
+
+/**
+ * Infer credential format from the credential string
+ */
+function inferFormatFromCredential(credential: string): VerifiableCredentialFormat {
+	try {
+		const jwtPart = credential.split('~')[0];
+		const headerB64 = jwtPart.split('.')[0];
+		const header = JSON.parse(atob(headerB64.replace(/-/g, '+').replace(/_/g, '/')));
+
+		if (header.typ === 'dc+sd-jwt') return VerifiableCredentialFormat.DC_SDJWT;
+		if (header.typ === 'vc+sd-jwt') return VerifiableCredentialFormat.VC_SDJWT;
+		if (header.typ === 'JWT' || header.typ === 'jwt_vc_json') return VerifiableCredentialFormat.JWT_VC_JSON;
+	} catch (error) {
+		logger.debug('Failed to parse credential as JWT for format inference', { error });
+	}
+
+	try {
+		const bytes = Uint8Array.from(atob(credential.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+		if (
+			(bytes[0] === 0xA2 && bytes[1] === 0x6A) ||
+			(bytes[0] === 0xB9 && bytes[1] === 0x00)
+		) {
+			return VerifiableCredentialFormat.MSO_MDOC;
+		}
+	} catch (error) {
+		logger.debug('Failed to parse credential as MSO for format inference', { error });
+	}
+
+	throw new Error('Unable to infer credential format');
 }
 
 export default useOID4VCIFlow;

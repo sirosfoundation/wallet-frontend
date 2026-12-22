@@ -24,34 +24,15 @@ vi.mock('@/context/OIDFlowTransportContext', () => ({
 	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
 }));
 
-vi.mock('@/config', async original => ({
-	...await original<typeof import('@/config')>(), DISPLAY_ISSUANCE_WARNINGS: true,
-}));
-
-const verifyIssued = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/wallet-core/load', async original => ({
-	...await original<typeof import('@/lib/wallet-core/load')>(),
-	loadWalletCore: async () => ({ verifyIssued }),
-}));
-vi.mock('@/lib/wallet-core/network', () => ({
-	walletNetwork: () => ({ pdp: { resolve: async ({ uri }) => ({ metadata: {
-		credential_issuer: uri, credential_configurations_supported: {
-			pid: { format: 'dc+sd-jwt', vct: 'urn:pid' },
-			degree: { format: 'vc+sd-jwt', credential_definition: { type: ['Example'] } },
-		},
-	} }) } }),
-}));
-
 const parse = vi.fn();
 const addCredentials = vi.fn();
 const commit = vi.fn();
 const updatePrivateData = vi.fn();
-const account = vi.fn(() => 'alice');
 const credentials = {
 	credentialEngine: Promise.resolve({ credentialParsingEngine: { parse } }),
 } as unknown as CredentialsContextValue;
 const session = {
-	keystore: { isOpen: () => true, getUserHandleB64u: account, addCredentials },
+	keystore: { addCredentials },
 	api: { updatePrivateData },
 	oidFlowClientAuthMaterialManager: {
 		exportAuthMaterial: vi.fn().mockResolvedValue(undefined),
@@ -85,81 +66,32 @@ const CONTEXT_LIFETIME_MS = 5 * 60 * 1000;
 
 describe('WebSocket credential receipt', () => {
 	const batch = ['first', 'second'].map(credential => ({ credential, format: 'dc+sd-jwt', notificationId: 'n1' }));
-	const issuer = { id: OFFER.credential_issuer };
-	const pid = { format: 'dc+sd-jwt', vct: 'urn:pid' };
-	const parsed = (credential = pid, warning = false) => ({
-		success: true, value: {
-			metadata: { credential, issuer },
-			warnings: warning ? [{ code: 'NotFound' }] : [],
-		},
-	});
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		parse.mockReset().mockResolvedValue(parsed());
-		verifyIssued.mockReset().mockImplementation(async (_issuer, _config, copies) => copies.map(() => null));
-		account.mockReturnValue('alice');
+		parse.mockResolvedValue({ success: true, value: {} });
 		addCredentials.mockResolvedValue([{}, 'encrypted', commit]);
 	});
 
-	function start(onIssuanceWarnings = vi.fn().mockResolvedValue(true)) {
-		const { result } = renderHook(() => useOID4VCIFlow({ onIssuanceWarnings, review: async ({ configurations }) => configurations.map(c => c.id) }), { wrapper });
-		return async (entries: OID4VCIFlowResult['credentials'] = batch) => {
-			let outcome: OID4VCIFlowResult;
-			await act(async () => {
-				outcome = await result.current.handleReceivedCredentials({
-					success: true, credentials: entries, credentialIssuerIdentifier: issuer.id,
-					selectedCredentialConfigurationId: 'pid', flowId: 'flow',
-				});
-			});
-			return outcome!;
-		};
+	async function receive(entries: OID4VCIFlowResult['credentials']) {
+		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper });
+		await act(async () => {
+			await result.current.handleReceivedCredentials(entries, OFFER.credential_issuer, 'pid', 'flow');
+		});
+		return result.current.error;
 	}
 
-	it.each([
-		{ success: false, error: 'CouldNotParse' },
-		parsed({ ...pid, vct: 'urn:other' }),
-		{ success: true, value: { metadata: { credential: pid, issuer: { id: 'https://other.example' } } } },
-	])('rejects a malformed or inconsistent second copy before any storage or notification', async second => {
-		parse.mockResolvedValueOnce(parsed()).mockResolvedValueOnce(second);
-		expect((await start()()).success).toBe(false);
-		expect(parse).toHaveBeenCalledTimes(2);
-		expect(addCredentials).not.toHaveBeenCalled();
-		expect(transport.sendCredentialNotification).not.toHaveBeenCalled();
-	});
-
-	it('reviews warnings from later copies before storing the batch', async () => {
-		parse.mockResolvedValueOnce(parsed()).mockResolvedValueOnce(parsed(pid, true));
-		const review = vi.fn().mockResolvedValue(false);
-		expect((await start(review)()).success).toBe(false);
-		expect(review).toHaveBeenCalledExactlyOnceWith([{ code: 'NotFound' }]);
-		expect(addCredentials).not.toHaveBeenCalled();
-	});
-
-	it('stops after account changes during review', async () => {
-		parse.mockResolvedValue(parsed(pid, true));
-		const review = vi.fn(async () => { account.mockReturnValue('bob'); return true; });
-		expect((await start(review)()).success).toBe(false);
-		expect(review).toHaveBeenCalledExactlyOnceWith([{ code: 'NotFound' }]);
-		expect(addCredentials).not.toHaveBeenCalled();
-	});
-
-	it('withholds the entire receipt and notifications when core rejects a copy', async () => {
-		verifyIssued.mockRejectedValueOnce(new Error('invalid issuer signature'));
-		expect((await start()()).success).toBe(false);
-		expect(verifyIssued).toHaveBeenCalledOnce();
-		expect(addCredentials).not.toHaveBeenCalled();
+	it('withholds notifications when the wallet cannot persist the batch', async () => {
+		updatePrivateData.mockRejectedValueOnce(new Error('save failed'));
+		expect(await receive(batch)).toMatchObject({ message: 'save failed' });
+		expect(commit).not.toHaveBeenCalled();
 		expect(transport.sendCredentialNotification).not.toHaveBeenCalled();
 	});
 
 	it('preserves the DIIP wire format, groups configurations and accepts once per response after commit', async () => {
-		parse.mockResolvedValueOnce(parsed()).mockResolvedValueOnce(parsed()).mockResolvedValueOnce({
-			success: true, value: { metadata: { credential: { format: 'vcdm2+sd-jwt', type: ['Example'] }, issuer } },
-		});
-		const receive = start();
-		expect((await receive([...batch, {
+		expect(await receive([...batch, {
 			credential: 'diip', format: 'vc+sd-jwt', credentialConfigurationId: 'degree', notificationId: 'n2',
-		}])).success).toBe(true);
+		}])).toBeNull();
 		expect(addCredentials).toHaveBeenCalledOnce();
 		const [[copies]] = addCredentials.mock.calls;
 		expect(copies).toMatchObject([
@@ -249,7 +181,6 @@ describe('useOID4VCIFlow: resuming after a same-tab redirect', () => {
 	});
 
 	afterEach(() => {
-		account.mockReturnValue('alice');
 		vi.useRealTimers();
 	});
 
@@ -297,16 +228,6 @@ describe('useOID4VCIFlow: resuming after a same-tab redirect', () => {
 		expect(params.state).toBe('saved-state');
 		expect(params.codeVerifier).toBeUndefined();
 		expect(params.authorizationResponseIssuer).toBeUndefined();
-	});
-
-	it('discards the pending authorization before sending a code from a different wallet', async () => {
-		await saveAuthorizationResult(AUTHORIZATION_RESULT);
-		account.mockReturnValue('bob');
-		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper });
-		const outcome = await result.current.handleAuthorizationResponse('auth-code', 'saved-state');
-		expect(outcome.success).toBe(false);
-		expect(transport.startOID4VCIFlow).toHaveBeenCalledTimes(1);
-		expect(sessionStorage.length).toBe(0);
 	});
 
 	it('still resumes at exactly five minutes', async () => {

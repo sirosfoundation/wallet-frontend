@@ -1,107 +1,89 @@
 # Presentation network calls
 
-The [web wallet](../src/hooks/useOID4VPFlow.ts) uses the same Rust/WASM wallet
-for local and remote presentation. The [WMP adapter](../src/lib/wallet-core/wmp.ts)
-can delegate the two verifier calls. Credential matching, review, authentication,
-proofs, keys and response encryption stay in the wallet.
+The [wallet](../src/lib/wallet-core/WalletCore.ts) uses the same account session
+for local and remote presentations. The browser handles credential matching,
+selection, consent, authentication, signing, proof generation and encryption.
+The engine mode decides who retrieves the verifier's request and delivers the answer.
 
-```mermaid
-sequenceDiagram
-    participant W as Wallet · React and WASM
-    participant R as Rust WMP server
-    participant V as Verifier
-    participant T as Trust and status services
-    participant B as Go backend
-    alt Remote QR or link
-        W->>R: Negotiate session, open events, start link
-        R->>V: Retrieve referenced request once
-        R->>T: Evaluate verifier
-        R->>W: Permit, match, original signed request and transaction entries
-    else Local QR or link
-        W->>V: Retrieve referenced request once
-    else DC API
-        W->>W: Read request and verified origin
-    end
-    W->>T: Check verifier and relevant credential status
-    opt Remote
-        W->>R: Report satisfiability
-        R->>W: Await consent
-    end
-    W->>W: Review choices, disclosures and transaction terms
-    opt Remote
-        W->>R: Consent and query IDs
-        R->>W: Sign prompt
-        W->>W: Check against approved request and parent flow
-    end
-    W->>W: Authenticate, recheck, sign or prove and seal if required
-    alt Remote
-        W->>R: Approved VP or sealed JWE
-        R->>V: POST response once
-        R->>W: Completion and optional redirect
-    else Local QR or link
-        W->>V: POST response once
-    end
-    opt Online success
-        W->>B: Save encrypted history
-    end
-    W->>W: DC API return or validated redirect
-```
+## Choose a presentation engine
 
-**Legend** Arrows between participants include the reply. Self arrows are wallet operations. Branches show the successful paths. A request supplied in full skips retrieval.
+Set [`WALLET_ENGINE_MODE`](../.env.template) independently of `TRANSPORT_PREFERENCE`.
 
-## Remote routing
+| Mode | QR codes and links |
+| --- | --- |
+| `remote` (default) | Require a WMP session. Stop if the engine or required capabilities are unavailable. |
+| `local` | Run in the browser over the permitted HTTP routes, including the authenticated proxy when direct HTTP is disabled. |
+| `local-first` | Choose local when `direct` is enabled. Otherwise require WMP. Decide before sending a link. |
+
+Two cases always run locally.
+
+- [Digital Credentials API](../src/lib/openid-flow/platforms/dc-api/DCAPISession.ts) requests use the verified opener or native caller origin. The answer returns to the same caller.
+- Wallets requiring oblivious HTTP use their configured relay. Missing keys or a relay failure stop the operation.
+
+For binary `direct_post.cwt`, choose `local` and enable `direct`. WMP and the
+text proxy cannot relay this format. A referenced request can conceal the
+response format until retrieval. The wallet never fetches a single-use link
+again to switch engines.
+
+Issuance uses the existing WebSocket connection. Keep `websocket` in
+`ALLOWED_TRANSPORTS` and route `/api/v2/wallet` to the issuance service.
+
+## Deploy WMP
 
 Route authenticated `POST /wmp` and unbuffered `GET /wmp/events` under
-`WALLET_ENGINE_URL` (defaults to the backend URL) to the Rust server. Preserve
-the bearer token, tenant, session header and event stream. Allow the frontend
-origin and headers when deployed on another origin. Keep issuance on its
-existing transport, including `/api/v2/wallet` for WebSocket deployments.
-The Go backend continues to handle login, synchronization and storage.
+`WALLET_ENGINE_URL` (defaults to `WALLET_BACKEND_URL`) to the Rust server.
+Preserve the bearer token, tenant, session header and event stream. Allow the
+frontend origin and headers on cross-origin deployments. Keep request bodies
+and events out of logs.
 
-The wallet and server must negotiate `org.siros.wallet.presentation` v1
-and `transaction_data` v1 with SHA-256 before sending the link.
-This temporary [WMP #108](https://github.com/sirosfoundation/wmp/issues/108)
-workaround supplies the original signed request once, before review.
-Keep request bodies and event contents out of logs. The orchestrator sees
-the request and the approved VP for `direct_post`. For `direct_post.jwt`
-it forwards ciphertext sealed by the wallet. Neither verifier call uses
-`/proxy`. A changed request, expired session, disconnect or failed proof
-stops the flow. There is no replay or switch to another route after start.
+1. The SDK opens one session. Before sending the link it negotiates
+   `org.siros.wallet.presentation` v1 and `transaction_data` v1 with SHA-256.
+   The temporary [WMP extension](https://github.com/sirosfoundation/wmp/issues/108)
+   supplies the original signed request for local verification.
+2. The server retrieves any referenced request once and evaluates the verifier.
+   The wallet checks the session, parent flow and verifier decision before matching.
+3. The wallet reports satisfiability, then sends approved query IDs. It compares
+   the sign prompt with the approved request before authentication.
+4. The server receives the approved VP for `direct_post` or the wallet's sealed
+   ciphertext for `direct_post.jwt`. It submits once and returns the result and
+   any redirect. A disconnect or changed prompt ends the operation.
 
-## Calls by stage
+## Configure browser HTTP
 
-| Stage | Calls and conditions |
+The [network adapter](../src/lib/wallet-core/network.ts) supplies session and
+transport settings to the SDK. These routes cover local verifier calls, status
+checks and other HTTP resources needed by the wallet.
+
+| `ALLOWED_TRANSPORTS` | HTTP route |
 | --- | --- |
-| Session | Refresh the token with `POST /auth/token` when needed. One WMP session per presentation. A successful exchange uses a session create, an SSE stream, a flow start, match completion, consent action, sign completion and session close. |
-| Input | Read the wallet locally. Fetch a referenced request once by GET or form POST with `wallet_metadata`. Expect `application/oauth-authz-req+jwt` (2 MiB). By-value query parameters and DC API requests skip this. The local QR path does not accept a signed object in a `request` parameter. [DC API](../src/lib/openid-flow/platforms/dc-api/DCAPISession.ts) checks the opener via `WC_ORIGIN_CHECK` and `WC_ORIGIN_ACK`. |
-| Verifier | The tenant's trust service receives `POST /v1/resolve` for DID resolution when needed and `POST /v1/evaluate` per trust decision, including unsigned origins and redirect identifiers. |
-| [Status](../src/lib/wallet-core/inventory.ts) | Only SD-JWT copies in viable plans after request validation. A preselection narrows the options. Without one, several options may need checks before review. Per issuer, GET `/.well-known/jwt-vc-issuer{issuerPath}` and, for external keys, GET `jwks_uri` (1 MiB each). Verify credentials locally. POST `/v1/evaluate` per issuer signer, then GET each authenticated list URI once per signer (4 MiB). Look up indices locally. Unknown, revoked or suspended copies stay out of review. |
-| [Review and signing](../src/lib/wallet-core/present.ts) | GET required transaction images (2 MiB each) for preview and again if the profile requires revalidation. After authentication recheck only approved copies. Reuse verified status within this presentation until its signed expiry or refresh deadline. Repeat the relevant checks if stale or unbounded. Failure or withdrawal stops signing. |
-| [Optional proof](../src/lib/wallet-core/proofs.ts) | After approval and authentication, load same-origin `wallet-prover/{revision}/index.js`, worker, WASM and selected `circuits/` assets on demand. Matching and proving need no remote witness service. |
-| Delivery | QR or link sends at most one POST to the bound `response_uri` (form data or `application/cwt`, 64 KiB reply). A held error needs explicit release. Dismissal sends nothing. DC API returns `WC_WALLET_RESPONSE` by `postMessage` to the verified opener instead of posting to a verifier. |
-| [History](../src/lib/wallet-core/history.ts) | After success, store encrypted state in IndexedDB and, when online, POST `/user/session/private-data` before DC API return or redirect navigation. A version conflict may trigger a GET and merge. Never replay a presentation after a failed save or uncertain delivery. |
+| `websocket` (default) | Authenticated `POST /proxy` |
+| `direct` | Direct browser requests only. Issuance is unavailable. |
+| `websocket,direct` | Direct first, with the proxy available for compatible requests. |
 
-## Routing and CORS
+Direct requests expose the client IP and wallet origin. Configure the wallet's
+`connect-src` policy and the destination's CORS policy accordingly. The proxy
+requires `features.proxy_enabled` and a token with read permission. The backend
+can see the proxied payload. Wallet authorization and tenant headers stay on the
+outer request.
 
-The existing [transport configuration](../.env.template) applies to both presentation and issuance.
-The first permitted preference selects how to begin a QR or link. DC API always runs locally.
+With both routes enabled, the SDK probes before sending a form POST or fetching
+a single-use request. It uses HEAD for forms and OPTIONS for single-use URLs.
+An unreadable probe or ordinary public GET can select the proxy. The SDK never
+replays a dispatched POST or a single-use GET. A successful proxy response
+after a failed check creates a five-minute routing hint for the current account
+and tenant. The hint excludes query strings, headers and bodies.
 
-| Allowed and preferred | QR or link | Remaining wallet HTTP |
-| --- | --- | --- |
-| Both, `websocket` first | Try WMP over HTTP/SSE. A missing route (404, 405, 501) or unsupported capability permits local processing before the link is sent. Authentication and other errors stop. | CORS first, then the authenticated proxy when compatible. |
-| Both, `direct` first | Local | CORS first, then the authenticated proxy when compatible. |
-| Only `websocket` | WMP required | Authenticated proxy |
-| Only `direct` | Local | Direct only |
+## Trust, status and history
 
-Choose `direct` first for binary CWT. A reference can conceal the response mode until
-retrieval. The WMP server cannot relay CWT and the wallet will not fetch the link again.
-
-A wallet requiring oblivious transport runs locally and uses its configured relay exclusively. Missing keys or a relay failure stop the request.
-
-Direct requests expose the client IP and require both the wallet's `connect-src` policy and the destination's CORS policy to permit access. Binary CWT submissions require this route.
-
-Before a form POST, the wallet checks CORS with a bodyless HEAD. Single-use request and offer URLs use OPTIONS. A failed check can select the proxy before sending the payload. Ordinary GETs can switch if the browser cannot read the response. A dispatched POST or single-use request is never replayed.
-
-After a failed check or eligible GET and a successful proxy response, the wallet skips that check for five minutes. It remembers the origin, path, method and check in memory for the current account and tenant. Reloading, signing out or changing accounts clears this state.
-
-The backend's `POST /proxy` requires `features.proxy_enabled` and a token with read permission. The backend sees the request, including approved disclosures. Wallet authorization and tenant headers stay on the outer request. The proxy preserves signed JWTs and form data, re-encodes JSON and only returns raw binary images for recognized file extensions.
+- The tenant's trust service receives `POST /v1/resolve` for DID resolution and
+  `POST /v1/evaluate` for policy decisions. Wallet authorization stays on the
+  backend connection.
+- [Status checks](../src/lib/wallet-core/inventory.ts) can retrieve issuer metadata,
+  keys and authenticated status lists. The wallet checks list indices locally
+  and rechecks the approved copies before signing.
+- A transaction may require remote images. The optional [proof worker](../src/lib/wallet-core/proofs.ts)
+  and circuits load from the wallet origin after approval and authentication.
+- After delivery, [history](../src/lib/wallet-core/history.ts) records the used
+  copies under one transaction without storing disclosed claims. Encrypted
+  changes sync with the backend. A history write failure or uncertain delivery
+  must never trigger resubmission.

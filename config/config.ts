@@ -31,6 +31,7 @@ export const ClientEnvConfigSchema = z.object({
 	WS_URL: z.string().optional(),
 	WALLET_BACKEND_URL: z.string().optional(),
 	WALLET_ENGINE_URL: z.string().optional(),
+	WALLET_ENGINE_MODE: z.enum(['remote', 'local', 'local-first']).optional(),
 	ALLOWED_TRANSPORTS: z.string().optional(),
 	TRANSPORT_PREFERENCE: z.string().optional(),
 	DID_KEY_VERSION: z.string().optional(),
@@ -102,12 +103,9 @@ export function getMetaConfigFromEnvConfig(config: EnvConfigMap): ClientMetaConf
  * Transforms a Zod object schema's keys to lowercase.
  * Returns a properly typed Zod schema.
  */
-function transformSchemaKeysToLowercase<T extends z.ZodRawShape>(
-	schema: z.ZodObject<T>
-): z.ZodObject<{ [K in keyof TransformKeysToLowercase<T>]: z.ZodOptional<z.ZodString> }> {
-	const shape: Record<string, z.ZodTypeAny> = {};
-	for (const [key, value] of Object.entries(schema.shape)) {
-		shape[key.toLowerCase()] = value;
-	}
-	return z.object(shape) as any;
+function transformSchemaKeysToLowercase<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
+	const shape = Object.fromEntries(
+		Object.entries(schema.shape).map(([key, value]) => [key.toLowerCase(), value])
+	) as TransformKeysToLowercase<T>;
+	return z.object(shape);
 }

@@ -7,19 +7,6 @@ import type {
 	OpenidCredentialIssuerMetadata
 } from 'wallet-common';
 import type { TrustEvaluation } from './TrustTypes';
-import type { JsonValue, ProofKey } from '@sirosfoundation/siros-wallet-core';
-
-/** Only the local sign handler can supply these. JSON messages cannot set a symbol. */
-export const localProofs = Symbol('wallet issuance proofs');
-/** Only a locally decrypted response may populate this field. */
-export const protectedOpening = Symbol('wallet credential opening');
-export interface IssuanceProofs {
-	account: string;
-	issuer: string;
-	keys: ProofKey[];
-}
-export type ConfigurationProofs = Map<string, IssuanceProofs>;
-
 
 /**
  * Parameters for starting or continuing an OID4VCI flow
@@ -115,8 +102,6 @@ export interface OID4VCIFlowResult {
 	/** Whether this step succeeded */
 	success: boolean;
 
-	[localProofs]?: ConfigurationProofs;
-
 	// ===== Metadata (for consent UI) =====
 
 	/** Issuer metadata */
@@ -169,7 +154,6 @@ export interface OID4VCIFlowResult {
 
 	/** Multiple issued credentials (batch issuance) */
 	credentials?: Array<{
-		[protectedOpening]?: JsonValue[];
 		format?: string;
 		credential: string;
 		vct?: string;

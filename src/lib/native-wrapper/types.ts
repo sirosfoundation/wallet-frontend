@@ -1,7 +1,49 @@
-import { WscdManagerJs } from '@sirosfoundation/wscd-manager-wasm';
+import type { WscdManagerJs } from '@sirosfoundation/wscd-manager-wasm';
+
+export interface CredentialDisplayProperties {
+	title: string;
+	subtitle: string | null;
+}
+
+// Keep the Android bridge's required value keys without persisting user data
+// in the picker. This supports discovery by type and path, not exact value.
+export type SdJwtClaim = {
+	path: string;
+	value: null;
+	display: Record<string, string>;
+};
+
+export interface SdJwtRegistryEntry {
+	format: 'sd-jwt';
+	id: string;
+	verifiableCredentialType: string;
+	claims: SdJwtClaim[];
+	display: CredentialDisplayProperties;
+}
+
+export type MdocField = {
+	namespace: string;
+	identifier: string;
+	value: null;
+	display: Record<string, string>;
+};
+
+export interface MdocRegistryEntry {
+	format: 'mdoc';
+	id: string;
+	docType: string;
+	fields: MdocField[];
+	display: CredentialDisplayProperties;
+}
+
+export type CredentialRegistryEntry = SdJwtRegistryEntry | MdocRegistryEntry;
 
 export interface NativeWrapper {
-	updateAllCredentials?(empty: '[]', callbackUrl?: string): void;
+	updateAllCredentials?(credentials: string, callbackUrl?: string): void;
+	/** Legacy bridge detected to display an update prompt. Cannot bind a reply to a caller. */
+	sendDcApiResponse?(response: string, error?: string): void;
+	getDcApiRequest?(requestId: string): string | null;
+	sendDcApiResponseForRequest?(requestId: string, response: string, error?: string): boolean;
 	isKeystoreOpen(): Promise<boolean>;
 	startScanPhysicalId?(facetecApiUrl?: string): void;
 	callWscd(method: keyof WscdManagerJs, ...args: unknown[]): Promise<unknown>;

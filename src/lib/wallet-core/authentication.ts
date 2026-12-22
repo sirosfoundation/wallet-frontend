@@ -1,8 +1,9 @@
-import type { AuthenticationResult, AuthenticationStrength, WalletHost } from '@sirosfoundation/siros-wallet-core';
+import type { AuthenticationResult, AuthenticationStrength } from '@sirosfoundation/siros-wallet-core';
+import type { SessionOptions } from '@sirosfoundation/siros-wallet-core/session.js';
 import type { LocalStorageKeystore } from '@/services/LocalStorageKeystore';
 import { Declined } from './load';
 
-type Session = Pick<LocalStorageKeystore, 'isOpen' | 'getUserHandleB64u' | 'verifyPasskey'>;
+type Session = Pick<LocalStorageKeystore, 'getWalletSession' | 'getUserHandleB64u' | 'verifyPasskey'>;
 
 /** Report only the factors actually verified for this review. A null result declines it. */
 export type Authenticate = (request: {
@@ -11,21 +12,22 @@ export type Authenticate = (request: {
 	signal: AbortSignal;
 }) => Promise<AuthenticationResult | null>;
 
-/** Capture one unlocked account and the cancellation signal for this operation. */
+/** Bind authentication to one unlock and honor each operation’s cancellation signal. */
 export function walletAuthentication(
 	current: () => Session | null | undefined,
-	signal: AbortSignal,
 	authenticate?: Authenticate,
-): NonNullable<WalletHost['authentication']> {
+): NonNullable<SessionOptions['authenticate']> {
 	const owner = current();
-	const account = owner?.isOpen() && owner.getUserHandleB64u();
-	function inSession(store: Session | null | undefined): store is Session {
-		return !!account && !signal.aborted && !!store?.isOpen() && store.getUserHandleB64u() === account;
+	const account = owner?.getUserHandleB64u();
+	const epoch = owner?.getWalletSession();
+	function inSession(store: Session | null | undefined, signal: AbortSignal): store is Session {
+		return !!account && !signal.aborted && epoch != null &&
+			store?.getWalletSession() === epoch && store.getUserHandleB64u() === account;
 	}
 
-	return async ({ need }) => {
+	return async ({ need }, signal) => {
 		const store = current();
-		if (!account || !inSession(store)) throw new Declined();
+		if (!account || !inSession(store, signal)) throw new Declined();
 		let evidence: AuthenticationResult | null;
 		try {
 			if (authenticate) {
@@ -42,7 +44,7 @@ export function walletAuthentication(
 		} catch {
 			throw new Declined();
 		}
-		if (!evidence || !inSession(current())) throw new Declined();
+		if (!evidence || !inSession(current(), signal)) throw new Declined();
 		return evidence;
 	};
 }

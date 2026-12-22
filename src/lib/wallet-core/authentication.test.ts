@@ -23,34 +23,36 @@ it('requires a fresh verified passkey that unwraps this wallet and reports only 
 	vi.stubGlobal('navigator', { credentials: { get } });
 	const { signal } = new AbortController();
 	const authenticate = walletAuthentication(() => ({
-		isOpen: () => true,
+		getWalletSession: () => 1,
 		getUserHandleB64u: () => 'alice',
 		verifyPasskey: signal => verifyPasskey(privateData, signal),
-	}), signal);
-	await expect(authenticate({ ...presence, need: 'strong' })).rejects.toMatchObject({ declined: true });
+	}));
+	await expect(authenticate({ ...presence, need: 'strong' }, signal)).rejects.toMatchObject({ declined: true });
 	expect(get).not.toHaveBeenCalled();
-	await expect(authenticate(presence)).resolves.toMatchObject({
+	await expect(authenticate(presence, signal)).resolves.toMatchObject({
 		factors: [{ category: 'possession', holder: 'software' }],
 	});
 	expect(get).toHaveBeenCalledWith(expect.objectContaining({
 		signal, publicKey: expect.objectContaining({ userVerification: 'required' }),
 	}));
 	output = random();
-	await expect(authenticate(presence)).rejects.toMatchObject({ declined: true });
+	await expect(authenticate(presence, signal)).rejects.toMatchObject({ declined: true });
 });
 
-it.each(['account switch', 'lock', 'cancel'])('rejects late success after %s', async event => {
+it.each(['account switch', 'lock', 'cancel', 'unlock again'])('rejects late success after %s', async event => {
 	let user = 'alice';
+	let epoch = 1;
 	const abort = new AbortController();
 	const authenticate = walletAuthentication(() => ({
-		isOpen: () => !!user,
+		getWalletSession: () => user ? epoch : null,
 		getUserHandleB64u: () => user,
 		verifyPasskey: async () => {
 			if (event === 'cancel') abort.abort();
+			else if (event === 'unlock again') epoch++;
 			else user = event === 'lock' ? '' : 'bob';
 		},
-	}), abort.signal);
-	await expect(authenticate(presence)).rejects.toMatchObject({ declined: true });
+	}));
+	await expect(authenticate(presence, abort.signal)).rejects.toMatchObject({ declined: true });
 });
 
 it('uses fresh host evidence for strong authentication and never retries a refusal with a passkey', async () => {
@@ -64,12 +66,12 @@ it('uses fresh host evidence for strong authentication and never retries a refus
 	const host = vi.fn().mockResolvedValueOnce(evidence).mockResolvedValueOnce(null)
 		.mockImplementationOnce(async () => { account = 'bob'; return evidence; });
 	const authenticate = walletAuthentication(() => ({
-		isOpen: () => true, getUserHandleB64u: () => account, verifyPasskey,
-	}), signal, host);
+		getWalletSession: () => 1, getUserHandleB64u: () => account, verifyPasskey,
+	}), host);
 	const request = { ...presence, need: 'strong' } as const;
-	await expect(authenticate(request)).resolves.toEqual(evidence);
+	await expect(authenticate(request, signal)).resolves.toEqual(evidence);
 	expect(host).toHaveBeenCalledWith({ need: 'strong', account: 'alice', signal });
-	await expect(authenticate(presence)).rejects.toMatchObject({ declined: true });
-	await expect(authenticate(request)).rejects.toMatchObject({ declined: true });
+	await expect(authenticate(presence, signal)).rejects.toMatchObject({ declined: true });
+	await expect(authenticate(request, signal)).rejects.toMatchObject({ declined: true });
 	expect(verifyPasskey).not.toHaveBeenCalled();
 });

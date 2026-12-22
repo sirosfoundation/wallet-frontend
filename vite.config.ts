@@ -12,8 +12,15 @@ import { InjectConfigPlugin } from './vite-plugins';
 export default defineConfig(async ({ mode, command }) => {
 	const env = loadEnv(mode, process.cwd(), '');
 	// Only the circuit identifiers enter the base wallet. All proving code loads on approval.
-	const revision = readFileSync('.siros-wallet-core-rev', 'utf8').trim();
-	if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Invalid wallet-core revision');
+	const pin = readFileSync('.siros-wallet-core-rev', 'utf8').trim();
+	if (!/^[a-f0-9]{40}$/.test(pin)) throw new Error('Invalid wallet-core revision');
+	const pkg = 'vendor/siros-wallet-core/package.json';
+	const version = existsSync(pkg) && JSON.parse(readFileSync(pkg, 'utf8')).version;
+	const local = command === 'serve' && !process.env.CI && version === '0.0.0-local';
+	if (!local && version !== `0.0.0-${pin}`) {
+		throw new Error('Run pnpm wallet-core to stage the pinned wallet engine');
+	}
+	const revision = local ? 'local' : pin;
 	const manifest = resolve('public/wallet-prover', revision, 'systems.js');
 	const systems = existsSync(manifest) ? (await import(pathToFileURL(manifest).href)).proofSystems : [];
 
@@ -28,6 +35,7 @@ export default defineConfig(async ({ mode, command }) => {
 	return {
 		base: './',
 		define: {
+			'import.meta.env.SIROS_CORE_REVISION': JSON.stringify(revision),
 			'import.meta.env.SIROS_PROOF_SYSTEMS': JSON.stringify(systems),
 			'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.npm_package_version),
 			'import.meta.env.VITE_BUILD_ID': JSON.stringify(buildId)

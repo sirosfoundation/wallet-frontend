@@ -17,8 +17,9 @@ vi.mock('@/config', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/config')>()),
 	WS_URL: 'wss://wallet.example.org/api/v2/wallet',
 	WEBSOCKET_TRANSPORT_ALLOWED: true,
-	DIRECT_TRANSPORT_ALLOWED: false,
-	TRANSPORT_PREFERENCE: ['websocket'],
+	// Prefer direct presentation. Issuance must still use the WebSocket engine.
+	DIRECT_TRANSPORT_ALLOWED: true,
+	TRANSPORT_PREFERENCE: ['direct', 'websocket'],
 	BACKEND_URL: 'https://wallet.example.org',
 }));
 
@@ -80,6 +81,8 @@ describe('OIDFlowTransportProvider transportReady', () => {
 
 		await waitFor(() => expect(result.current.transportReady).toBe(true));
 		expect(connect).not.toHaveBeenCalled();
+		expect(result.current.transportType).toBe('none');
+		expect(result.current.isConnected).toBe(false);
 	});
 
 	it('does not request a backend token while logged out', async () => {

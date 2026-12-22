@@ -20,8 +20,6 @@ import { JWK } from 'jose';
  * in case of the native wrapper implementation.
  */
 export interface IWscdManagerClient extends IWscdOperations {
-	/** Run the wallet authorization check under the WSCD lock immediately before signing. */
-	signApproved(kid: string, data: Uint8Array, algorithm: string, check: () => void): Promise<Uint8Array>;
 	/**
 	 * Disposes of the WSCD Manager Client, releasing any held
 	 * resources and performing necessary cleanup.
@@ -142,9 +140,9 @@ export interface IWscdGenerateOperations {
 	 */
 	generateKeypairs(count: number): Promise<Keypair[]>;
 	/**
-	 * Returns each signed proof and its wallet-local holder binding.
+	 * Generates OpenID4VCI proofs for the given requests. Returns an array of proof strings.
 	 */
-	generateOpenid4vciProofs(requests: GenerateOpenid4vciProofsRequest[]): Promise<IssuanceKeyProof[]>;
+	generateOpenid4vciProofs(requests: GenerateOpenid4vciProofsRequest[]): Promise<string[]>;
 }
 
 /**
@@ -268,8 +266,6 @@ export type GenerateOpenid4vciProofsRequest = {
 /**
  * KID and public key pair.
  */
-export type IssuanceKeyProof = Keypair & { jwt: string };
-
 export type Keypair = {
 	kid: string;
 	publicKey: JWK;

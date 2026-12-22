@@ -3,7 +3,7 @@ import type { OIDFlowTransportType } from '@/lib/openid-flow/types/OIDFlowTypes'
 export type DidKeyVersion = "p256-pub" | "jwk_jcs-pub";
 export type LogLevel = "error" | "info" | "warn" | "debug";
 
-type Config = ClientMetaConfig & Record<string, string | undefined>;
+type Config = Partial<ClientMetaConfig> & Record<string, string | undefined>;
 
 const config: Config = {};
 
@@ -33,7 +33,7 @@ export const DID_KEY_VERSION: DidKeyVersion = config.did_key_version as DidKeyVe
 export const LOG_LEVEL: LogLevel = (config.log_level as LogLevel) || 'info';
 
 /**
- * Engine URL for WebSocket transport (wallet engine service).
+ * Engine URL for WMP and WebSocket (wallet engine service).
  * In split deployments, this points to the engine service.
  * Defaults to BACKEND_URL for monolithic deployments.
  */
@@ -162,6 +162,9 @@ export const POWERED_BY = config.powered_by;
  */
 export const WIA_ENABLED: boolean = config.wia_enabled === 'true';
 
+// QR and link engine selection is independent of the transport preference.
+export const WALLET_ENGINE_MODE = config.wallet_engine_mode ?? 'remote';
+
 // ===== Transport Configuration =====
 
 /**
@@ -178,7 +181,7 @@ export const ALLOWED_TRANSPORTS: OIDFlowTransportType[] =
 
 /**
  * Transport preference order (first available wins)
- * Default prefers WebSocket before direct issuance
+ * Default prefers WebSocket before direct
  */
 export const TRANSPORT_PREFERENCE: OIDFlowTransportType[] =
 	(config.transport_preference || 'websocket,direct')

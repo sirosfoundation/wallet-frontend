@@ -5,18 +5,17 @@ import { jsonParseTaggedBinary, last } from '@/lib/utils';
 
 
 describe("The current WalletStateSchema version", () => {
-	it("binds nonempty issuance metadata to the event history of each copy", async () => {
-		const metadata = [{ type: "org.siros.issuance.response", value: '{"display":[{"name":"Card"}]}' }];
-		const empty = CurrentSchema.WalletStateOperations.initialWalletStateContainer();
-		const first = await addNewCredentialEvent(empty, "cred1", "dc+sd-jwt", "key1", 1, "issuer", "id", 0, 7, metadata);
-		const both = await addNewCredentialEvent(first, "cred2", "dc+sd-jwt", "key2", 1, "issuer", "id", 1, 8, []);
-		const { credentials } = foldState(both);
-		expect(credentials[0]).toMatchObject({ data: "cred1", metadata });
-		expect(credentials[1]).toMatchObject({ data: "cred2" });
-		expect(both.events[1]).not.toHaveProperty("metadata");
-		expect(await CurrentSchema.WalletStateOperations.eventHistoryIsConsistent(both)).toBe(true);
-		Object.assign(both.events[0], { metadata: [] });
-		expect(await CurrentSchema.WalletStateOperations.eventHistoryIsConsistent(both)).toBe(false);
+	it("should successfully apply 'new_credential' events on empty baseState", async () => {
+		let container: CurrentSchema.WalletStateContainer = CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+		container = await addNewCredentialEvent(container, "cred1", "", "");
+		const s1 = CurrentSchema.WalletStateOperations.walletStateReducer(container.S, container.events[0]);
+
+		assert.strictEqual(s1.credentials[0].data, "cred1");
+		assert(await CurrentSchema.WalletStateOperations.eventHistoryIsConsistent(container))
+
+		container = await addNewCredentialEvent(container, "cred2", "", "");
+		container.S = CurrentSchema.WalletStateOperations.walletStateReducer(s1, container.events[1]);
+		assert.strictEqual(container.S.credentials[1].data, "cred2");
 	});
 
 	it("should successfully apply 'delete_credential' event on a baseState that includes credentials", async () => {

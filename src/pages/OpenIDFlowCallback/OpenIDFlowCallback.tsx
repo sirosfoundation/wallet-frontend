@@ -1,5 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import OpenID4VPContext from '@/context/OpenID4VPContext';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { jsonToLog, logger } from '@/logger';
@@ -16,11 +15,8 @@ import { useOIDFlowTransport } from '@/context/OIDFlowTransportContext';
 import { useTenant } from '@/context/TenantContext';
 import { parseOIDFlowCallbackUrl } from '@/lib/openid-flow/utils/oidFlowCallbackUrl';
 import IssuanceWarningPopup from '@/components/Popups/IssuanceWarningPopup';
-import OfferReview, { type OfferPrompt } from '@/components/Popups/OfferReview';
-import WalletReview from '@/components/Popups/WalletReview';
-import { ReviewPage } from '@/components/Popups/ReviewLayout';
-import { ExternalLink, TriangleAlert } from 'lucide-react';
 import { sanitizeRedirectUrl } from '@/lib/utils/sanitizeRedirectUrl';
+import { PresentCredentialsFlow } from '@/components/flows/PresentCredentialsFlow';
 import { useStatusContext } from '@/hooks/useStatusContext';
 
 type OpenIDFlowCallbackProps = {
@@ -29,6 +25,22 @@ type OpenIDFlowCallbackProps = {
 
 type OpenIDFlowCallbackHandler = React.FC<OpenIDFlowCallbackProps>;
 
+/**
+ * OpenIDFlowCallback - Transient page that processes OID4VCI/OID4VP callback URLs.
+ *
+ * Route: /cb/* (wrapped in <PrivateRoute>
+ *
+ * Only issuance requires the OID flow transport. Presentations use the
+ * unlocked wallet core, including for a local DC API handoff.
+ *
+ * Auth & sync:
+ * - Authentication is enforced by PrivateRoute (see App.jsx) — unauthenticated users
+ *   are redirected to login before this component mounts.
+ * - Session sync is handled by UriHandlerProvider (see AppProvider.tsx), which wraps
+ *   this component. The sync completes before transportReady settles in practice,
+ *   but there is no explicit sync gate here. If sync timing becomes an issue,
+ *   extract synced state from UriHandlerProvider into a shared context.
+ */
 const OpenIDFlowCallback: React.FC = () => {
 	const { transportReady } = useOIDFlowTransport();
 	/**
@@ -91,10 +103,8 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	} = useTxCodeInput();
 	const navigateHome = useNavigateHome();
 	const [warningState, setWarningState] = useState<{ isOpen: boolean; warnings: Array<{ code: string }> }>({ isOpen: false, warnings: [] });
-	const started = useRef(false);
 	const warningResolverRef = useRef<((proceed: boolean) => void) | null>(null);
-	const [review, setReview] = useState<OfferPrompt>();
-	const [authorization, setAuthorization] = useState<{ origin: string; close(accept: boolean): void }>();
+	const flowIsActive = useRef(false);
 
 	const handleError = useCallback(
 		(err: Error) => {
@@ -127,36 +137,18 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	);
 
 	const {
-		ready = true, transportType,
 		handleCredentialOffer,
 		requestWithPreAuthorization,
 		handleAuthorizationResponse,
 		handleReceivedCredentials,
 	} = useOID4VCIFlow({
-		authorize: (origin, open) => new Promise((resolve, reject) => setAuthorization({ origin, close: accept => {
-			setAuthorization(undefined);
-			if (accept) resolve(open());
-			else reject(new Error('Cancelled'));
-		} })),
-		review: offer => new Promise(resolve => setReview({ ...offer, close: ids => {
-			setReview(undefined);
-			resolve(ids);
-		} })),
-		txCode: prompt => requestTxCode({
-			description: prompt.description,
-			length: prompt.length,
-			inputMode: prompt.input_mode === 'text' ? 'text' : 'numeric',
-		}),
 		onError: handleError,
 		onProgress: handleProgress,
 		onIssuanceWarnings: handleIssuanceWarnings,
 	});
 
 	const processCredentialOffer = async (url: URL) => {
-		// Remove bearer grants before loading issuer resources or showing approval.
-		cleanupUrl();
 		const offer = await handleCredentialOffer(url);
-		if (transportType === 'direct') return !offer.error;
 		// Selected status fields only: the result can carry decrypted credential metadata
 		// (a delivered seed) and the credentials themselves, which must never be logged.
 		logger.debug('Received credential offer:', {
@@ -168,9 +160,15 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 			errorCode: offer.error?.code,
 		});
 
-		if (!offer.success) return false;
-		if (offer.credentials?.length) {
-			return (await handleReceivedCredentials(offer)).success;
+		cleanupUrl();
+
+		if (offer.success && offer.credentials?.length) {
+			await handleReceivedCredentials(
+				offer.credentials,
+				offer.credentialIssuerIdentifier,
+				offer.selectedCredentialConfigurationId,
+				offer.flowId,
+			);
 		}
 
 		if (offer.authorizationUrl) {
@@ -200,8 +198,14 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 			txCodeInput,
 		);
 
-		if (!preAuthResult.success) return false;
-		if (preAuthResult.credentials?.length) return (await handleReceivedCredentials(preAuthResult)).success;
+		if (preAuthResult.success && preAuthResult.credentials?.length) {
+			await handleReceivedCredentials(
+				preAuthResult.credentials,
+				preAuthResult.credentialIssuerIdentifier,
+				preAuthResult.selectedCredentialConfigurationId,
+				preAuthResult.flowId,
+			);
+		}
 	};
 
 	const processAuthorizationCode = async (url: URL) => {
@@ -221,8 +225,14 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 
 		const result = await handleAuthorizationResponse(code, state, issValues[0]);
 
-		if (!result.success) return false;
-		if (result.credentials?.length) return (await handleReceivedCredentials(result)).success;
+		if (result.success && result.credentials?.length) {
+			await handleReceivedCredentials(
+				result.credentials,
+				result.credentialIssuerIdentifier,
+				result.selectedCredentialConfigurationId,
+				result.flowId,
+			);
+		}
 	};
 
 	const handleWarningConfirm = useCallback(() => {
@@ -238,25 +248,21 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	}, []);
 
 	useEffect(() => {
+		if (flowIsActive.current) return;
+		flowIsActive.current = true;
+
 		if (callbackUrl.protocol !== 'oid4vci') return;
-		if (!ready) {
-			if (started.current) navigateHome();
-			return;
-		}
-		let disposed = false;
 
 		const release = blockUpdates('oid4vci-flow');
 
-		queueMicrotask(async () => {
-			if (disposed || started.current) return;
-			started.current = true;
+		(async () => {
 			try {
 				switch (callbackUrl.type) {
 					case 'credential_offer':
-						if (await processCredentialOffer(callbackUrl.url) === false) return;
+						await processCredentialOffer(callbackUrl.url);
 						break;
 					case 'authorization_code':
-						if (await processAuthorizationCode(callbackUrl.url) === false) return;
+						await processAuthorizationCode(callbackUrl.url);
 						break;
 					default:
 						throw new OIDFlowError({
@@ -265,9 +271,8 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 						});
 				}
 
-				if (!disposed) navigateHome();
+				navigateHome();
 			} catch (error) {
-				if (disposed) return;
 				logger.error('Error in OID4VCI flow:', error);
 				displayError({
 					...translateOIDFlowError(t, error, 'vciFlowError'),
@@ -276,25 +281,20 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 			} finally {
 				release();
 			}
-		});
+		})();
 
 		return () => {
-			disposed = true;
 			release();
 		};
-		// Start once after the key provider mounts. Renders during review must leave the flow intact.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [ready, callbackUrl]);
 
-	if (!ready) return <Spinner />;
+		// One-shot flow: runs once on mount, guarded by flowIsActive ref.
+		// All deps are stable at mount time. Re-running would restart the protocol flow.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
 	return (
 		<>
 			<Spinner />
-			{review && <OfferReview {...review} />}
-			{authorization && <ReviewPage title={t('issuance.authorize')} icon={ExternalLink} accept={t('common.continue')} decline={t('common.cancel')}
-				onDecline={() => authorization.close(false)} onAccept={() => authorization.close(true)}>
-				<bdi className="max-w-full rounded-xl bg-lm-gray-200 px-4 py-3 font-semibold dark:bg-dm-gray-800">{authorization.origin}</bdi>
-			</ReviewPage>}
 			<IssuanceWarningPopup
 				isOpen={warningState.isOpen}
 				warnings={warningState.warnings}
@@ -314,30 +314,13 @@ const OpenID4VCIFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
 	);
 };
 
+/**
+ * OpenID4VPFlow - Handles OID4VP presentation request callbacks.
+ */
 const OpenID4VPFlow: OpenIDFlowCallbackHandler = ({ callbackUrl }) => {
-	const { t } = useTranslation();
 	const navigateHome = useNavigateHome();
-	const capabilities = useContext(OpenID4VPContext);
-	const prompt = useOID4VPFlow(callbackUrl, navigateHome, capabilities);
-	const [sending, setSending] = useState(false);
-	if (!prompt) return sending ? <div className="grid min-h-dvh place-content-center justify-items-center gap-4" role="status">
-		<Spinner standalone />
-		<p className="font-semibold">{t('presentCredentialsFlow.sharing.sending')}</p>
-	</div> : <Spinner />;
-	if ('screen' in prompt) return <WalletReview screen={prompt.screen} onClose={choice => {
-		setSending(!!choice);
-		prompt.onClose(choice);
-	}} />;
-
-	const dismiss = () => prompt.onClose('dismiss');
-	return <ReviewPage title={t('openIdCallback.vpFlowError.title')} icon={TriangleAlert} decline={t('walletReview.cancel')} accept={t('walletReview.sendError')}
-		onDecline={dismiss} onAccept={() => prompt.onClose('return')}>
-		<p>{t('walletReview.releaseError')}</p>
-		<div className="w-full rounded-xl bg-lm-gray-200 p-4 dark:bg-dm-gray-800">
-			<bdi className="block font-semibold">{prompt.recipient}</bdi>
-			<bdi className="mt-1 block text-sm">{prompt.error}</bdi>
-		</div>
-	</ReviewPage>;
+	const view = useOID4VPFlow(callbackUrl, navigateHome);
+	return <PresentCredentialsFlow view={view} />;
 };
 
 /**

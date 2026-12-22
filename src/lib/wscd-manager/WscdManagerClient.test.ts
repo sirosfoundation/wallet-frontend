@@ -13,6 +13,8 @@ import {
 	prepareSdJwtPresentation,
 } from '../verifiable-credentials';
 import { WscdManagerClient } from './WscdManagerClient';
+import * as session from '@sirosfoundation/siros-wallet-core/session.js';
+import { signPresentation } from './presentation';
 import {
 	WscdHostStrength,
 	WscdManagerHosts,
@@ -90,6 +92,65 @@ beforeEach(() => {
 	vi.clearAllMocks();
 });
 
+describe('wallet-core presentation', () => {
+	const request = {
+		purpose: 'sd_jwt_key_binding', algorithm: 'ES256', kid: publicKeyKid, credentialId: '7',
+		consume: vi.fn(() => new Uint8Array([5])),
+	} as const;
+
+	it('rejects a caller-supplied lookalike even if it supplies a consume callback', async () => {
+		const host = fakeHost();
+		const { client } = makeClient([host]);
+		await expect(signPresentation(client, request)).rejects.toThrow();
+		expect(request.consume).not.toHaveBeenCalled();
+		expect(host.sign).not.toHaveBeenCalled();
+	});
+
+	it('does not consume an approval while another key operation owns the lock', async () => {
+		let release!: () => void;
+		const blocked = new Promise<void>(resolve => { release = resolve; });
+		const host = fakeHost({ generateKey: async () => { await blocked; return publicKeyKid; } });
+		const { client } = makeClient([host]);
+		const consume = vi.spyOn(session, 'consumePresentationSignature');
+		try {
+			const generation = client.generateKeypairs(1);
+			const pending = signPresentation(client, request);
+			await vi.waitFor(() => expect(host.importContainer).toHaveBeenCalledOnce());
+			expect(consume).not.toHaveBeenCalled();
+			release();
+			await generation;
+			await expect(pending).rejects.toThrow();
+			expect(consume).toHaveBeenCalledOnce();
+			expect(host.sign).not.toHaveBeenCalled();
+		} finally {
+			release();
+			consume.mockRestore();
+		}
+	});
+
+	it('checks the selected key and asks the SDK for the approved bytes immediately before signing', async () => {
+		const host = fakeHost();
+		const { client } = makeClient([host]);
+		const bytes = new Uint8Array([4, 5]);
+		const consume = vi.spyOn(session, 'consumePresentationSignature').mockImplementationOnce(() => {
+			expect(host.importContainer).toHaveBeenCalledOnce();
+			expect(host.keyAlgorithm).toHaveBeenCalledWith(publicKeyKid);
+			return bytes;
+		});
+		try {
+			await signPresentation(client, request);
+			expect(consume).toHaveBeenCalledWith(request);
+			expect(host.sign).toHaveBeenCalledWith(publicKeyKid, bytes);
+			vi.mocked(host.keyAlgorithm).mockResolvedValueOnce('ES384');
+			await expect(signPresentation(client, request)).rejects.toThrow('Key algorithm changed');
+			expect(consume).toHaveBeenCalledOnce();
+			expect(host.sign).toHaveBeenCalledOnce();
+		} finally {
+			consume.mockRestore();
+		}
+	});
+});
+
 describe('generateKeypairs', () => {
 	it('mints keys with thumbprint kids and seeds + persists the container', async () => {
 		const host = fakeHost();
@@ -115,14 +176,13 @@ describe('generateOpenid4vciProofs', () => {
 		const host = fakeHost({ sign: vi.fn().mockResolvedValue(signature) });
 		const { client, exporter } = makeClient([host]);
 
-		const [{ jwt: proof, kid, publicKey }] = await client.generateOpenid4vciProofs([
+		const [proof] = await client.generateOpenid4vciProofs([
 			{ nonce: 'the-nonce', audience: 'the-aud', issuer: 'the-iss' },
 		]);
 
 		const header = decodeProtectedHeader(proof);
 		expect(header).toMatchObject({ alg: 'ES256', typ: 'openid4vci-proof+jwt' });
-		expect(header.jwk).toMatchObject({ ...publicKey, kid });
-		expect(kid).toBe(publicKeyKid);
+		expect((header.jwk as JWK).kty).toBe('EC');
 
 		const payload = decodeJwt(proof);
 		expect(payload).toMatchObject({
@@ -141,7 +201,7 @@ describe('generateOpenid4vciProofs', () => {
 		const host = fakeHost({ keyAlgorithm: vi.fn().mockResolvedValue('ES384') });
 		const { client } = makeClient([host]);
 
-		const [{ jwt: proof }] = await client.generateOpenid4vciProofs([
+		const [proof] = await client.generateOpenid4vciProofs([
 			{ nonce: 'the-nonce', audience: 'the-aud', issuer: 'the-iss' },
 		]);
 

@@ -21,8 +21,6 @@ import {
 import {
 	WS_URL,
 	WEBSOCKET_TRANSPORT_ALLOWED,
-	DIRECT_TRANSPORT_ALLOWED,
-	TRANSPORT_PREFERENCE,
 	BACKEND_URL,
 } from '@/config';
 import type { OIDFlowActiveTransportType, OIDFlowTransportType } from '@/lib/openid-flow/types/OIDFlowTypes';
@@ -201,19 +199,10 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		};
 	}, []);
 
-	// Determine which transports are available based on config AND capabilities
-	const availableTransports = useMemo(() => {
-		const available: OIDFlowTransportType[] = [];
-
-		// Only add websocket if config allows AND engine has capability
-		if (WEBSOCKET_TRANSPORT_ALLOWED && WS_URL && wsCapabilityAvailable) {
-			available.push('websocket');
-		}
-
-		if (DIRECT_TRANSPORT_ALLOWED) available.push('direct');
-
-		return available;
-	}, [wsCapabilityAvailable]);
+	// Issuance still requires the WebSocket engine. Presentation chooses its own transport.
+	const availableTransports = useMemo<OIDFlowTransportType[]>(() =>
+		WEBSOCKET_TRANSPORT_ALLOWED && WS_URL && wsCapabilityAvailable ? ['websocket'] : [],
+	[wsCapabilityAvailable]);
 
 	// Create and manage WebSocket transport (only if capability is available)
 	useEffect(() => {
@@ -372,28 +361,8 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		};
 	}, [wsTransport, authToken, tenantId]);
 
-	// Select active transport based on preference order and availability
-	const { transport, transportType } = useMemo(() => {
-		// Follow TRANSPORT_PREFERENCE order
-		for (const pref of TRANSPORT_PREFERENCE) {
-			if (!availableTransports.includes(pref)) continue;
-
-			switch (pref) {
-				case 'websocket':
-					if (wsTransport && isConnected) {
-						return { transport: wsTransport, transportType: 'websocket' as const };
-					}
-					break;
-				case 'direct':
-					// Local Wallet.issue owns this flow. Its fetch and trust ports are
-					// account-scoped, so no remote flow transport is created here.
-					return { transport: nullOIDFlowTransport, transportType: 'direct' as const };
-			}
-		}
-
-		// No transport available
-		return { transport: nullOIDFlowTransport, transportType: 'none' as const };
-	}, [availableTransports, wsTransport, isConnected]);
+	const transport = isConnected && wsTransport ? wsTransport : nullOIDFlowTransport;
+	const transportType: OIDFlowActiveTransportType = isConnected && wsTransport ? 'websocket' : 'none';
 
 	// Reconnect function for WebSocket
 	const reconnect = useCallback(async () => {
@@ -434,7 +403,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 	const value = useMemo(() => ({
 		transport,
 		transportType,
-		isConnected: transportType === 'websocket' ? isConnected : transportType === 'direct',
+		isConnected: transportType === 'websocket',
 		reconnect,
 		availableTransports,
 		lastError,
@@ -445,7 +414,7 @@ export const OIDFlowTransportProvider: React.FC<OIDFlowTransportProviderProps> =
 		registerMatchHandler,
 		transportReady,
 		trustEvaluators,
-	}), [transport, transportType, isConnected, reconnect, availableTransports, lastError, clearError, capabilitiesLoaded, engineCapabilities, registerSignHandler, registerMatchHandler, transportReady, trustEvaluators]);
+	}), [transport, transportType, reconnect, availableTransports, lastError, clearError, capabilitiesLoaded, engineCapabilities, registerSignHandler, registerMatchHandler, transportReady, trustEvaluators]);
 
 	return (
 		<OIDFlowTransportContext.Provider value={value}>

@@ -81,13 +81,9 @@
 		"title": "An unexpected error happened"
 	},
 	"history": {
-		"proved": "What you proved",
-		"shared": "What you shared"
+		"detailsUnavailable": "Details of what you shared are unavailable for this presentation."
 	},
 	"issuance": {
-		"addToWallet": "Add to wallet?",
-		"authorize": "Continue in a new window?",
-		"issuedBy": "Issued by",
 		"credentialsHaveErrors": "Errors have been found while verifying the credential you are trying to receive.",
 		"error": "Issuance Error",
 		"proceed": "Do you want to receive this credential?",
@@ -303,6 +299,10 @@
 				"description": "Verifier did not provide valid data for verification.",
 				"title": "Verifier is not Trusted"
 			},
+			"NATIVE_UPDATE_REQUIRED": {
+				"description": "Update your Android wallet app, then start this request again.",
+				"title": "Wallet Update Required"
+			},
 			"NO_CREDENTIAL_SELECTION_POPUP": {
 				"description": "The wallet could not open the credential selection screen. Please try again.",
 				"title": "Credential Selection Unavailable"
@@ -411,6 +411,10 @@
 			"title": "Credential Issuance Error"
 		},
 		"vpFlowError": {
+			"dcApiFailed": "Your device could not return the response to the requesting app.",
+			"deliveryUnknown": "Delivery could not be confirmed. Check with the requester before trying again.",
+			"historyFailed": "Your wallet could not save this request to its history.",
+			"invalidAnswer": "Your response was sent, but the requester returned an invalid answer.",
 			"transportDisabled": "Your wallet provider has disabled sharing credentials via QR codes and links. Contact your provider to enable this feature.",
 			"description": "An error occurred during credential verification. Please try again.",
 			"title": "Verification Error"
@@ -635,17 +639,37 @@
 			"title": "Success!"
 		},
 		"error": {
-			"close": "Close"
+			"close": "Close",
+			"releaseError": "Send the following error to the requester?",
+			"sendError": "Send error"
 		},
 		"overview": {
+			"client": "Name provided by the requester",
+			"copy": "Wallet copy",
+			"credential": "Choose a credential",
 			"decline": "Decline",
+			"incomplete": "The request cannot be approved until all details can be shown together.",
+			"many": "Choose one or more credentials",
+			"multipleTransactions": "You can only approve one transaction at a time.",
+			"optional": "Optional",
+			"plan": "Choose how to respond",
+			"proof": "What you will prove",
 			"purpose": "Purpose",
+			"registration": {
+				"intended_use_mismatch": "The requested use differs from the registered purpose.",
+				"not_evaluated": "The requester’s registration was not checked.",
+				"over_request": "The requester is asking for more data than its registration permits.",
+				"unregistered": "The requester has no registration certificate."
+			},
 			"requestedInformation": "Requested Information",
 			"requester": "Requester",
+			"paymentAuthentication": "This wallet cannot provide the strong authentication required for this payment.",
+			"reviewPayment": "Review payment details",
 			"share": "Share",
 			"switchCredential": "Switch credential",
 			"switchCredentialAria": "Switch credential: {{name}}, {{count}} available",
-			"title": "Request to Share Data"
+			"title": "Request to Share Data",
+			"unavailable": "Image unavailable"
 		},
 		"sharing": {
 			"sending": "Sending..."
@@ -813,31 +837,6 @@
 			"verticalSlider": "Vertical Slider"
 		},
 		"view": "View"
-	},
-	"walletReview": {
-		"approve": "Approve",
-		"cancel": "Cancel",
-		"client": "Name provided by the requester",
-		"copy": "Wallet copy",
-		"credential": "Choose a credential",
-		"incomplete": "The request cannot be approved until all details can be shown together.",
-		"many": "Choose one or more credentials",
-		"omit": "Leave out",
-		"optional": "Optional",
-		"plan": "Choose how to respond",
-		"proof": "What you will prove",
-		"recipient": "Requested by",
-		"registration": {
-			"intended_use_mismatch": "The requested use differs from the registered purpose.",
-			"not_evaluated": "The requester’s registration was not checked.",
-			"over_request": "The requester is asking for more data than its registration permits.",
-			"unregistered": "The requester has no registration certificate."
-		},
-		"releaseError": "Send the following error to the requester?",
-		"sendError": "Send error",
-		"share": "What you will share",
-		"suggested": "Suggested",
-		"unavailable": "Image unavailable"
 	},
 	"welcomeModal": {
 		"description": "Discover the <strong> $t(common.walletName) </strong>, your ultimate tool for managing digital credentials. Effortlessly view, get, present and keep track of all your credentials!",

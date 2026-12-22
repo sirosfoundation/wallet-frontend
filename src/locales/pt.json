@@ -81,13 +81,9 @@
 		"title": "Ocorreu um erro inesperado"
 	},
 	"history": {
-		"proved": "O que comprovou",
-		"shared": "O que partilhou"
+		"detailsUnavailable": "Não estão disponíveis detalhes sobre o que partilhou nesta apresentação."
 	},
 	"issuance": {
-		"addToWallet": "Adicionar à carteira?",
-		"authorize": "Continuar numa nova janela?",
-		"issuedBy": "Emitido por",
 		"credentialsHaveErrors": "Foram encontrados erros ao verificar a credencial que está a tentar receber.",
 		"error": "Erro de Emissão",
 		"proceed": "Deseja receber esta credencial?",
@@ -303,6 +299,10 @@
 				"description": "O verifier não forneceu informação válida para verificação.",
 				"title": "Verifier Não Confiável"
 			},
+			"NATIVE_UPDATE_REQUIRED": {
+				"description": "Atualize a aplicação da carteira no Android e volte a iniciar este pedido.",
+				"title": "É necessário atualizar a carteira"
+			},
 			"NO_CREDENTIAL_SELECTION_POPUP": {
 				"description": "A carteira não conseguiu abrir o ecrã de seleção de credenciais. Tente novamente.",
 				"title": "Seleção de Credenciais Indisponível"
@@ -411,6 +411,10 @@
 			"title": "Erro de Emissão de Credencial"
 		},
 		"vpFlowError": {
+			"dcApiFailed": "O dispositivo não conseguiu devolver a resposta à aplicação que fez o pedido.",
+			"deliveryUnknown": "Não foi possível confirmar a entrega. Verifique com quem fez o pedido antes de tentar novamente.",
+			"historyFailed": "A carteira não conseguiu guardar este pedido no histórico.",
+			"invalidAnswer": "A sua resposta foi enviada, mas quem fez o pedido devolveu uma resposta inválida.",
 			"transportDisabled": "O fornecedor da sua carteira desativou a partilha de credenciais através de códigos QR e ligações. Contacte o fornecedor para ativar esta funcionalidade.",
 			"description": "Ocorreu um erro durante a verificação de credencial. Tente novamente.",
 			"title": "Erro de Verificação"
@@ -635,17 +639,37 @@
 			"title": "Sucesso!"
 		},
 		"error": {
-			"close": "Fechar"
+			"close": "Fechar",
+			"releaseError": "Enviar o seguinte erro ao requerente?",
+			"sendError": "Enviar erro"
 		},
 		"overview": {
+			"client": "Nome indicado pelo requerente",
+			"copy": "Cópia na carteira",
+			"credential": "Escolha uma credencial",
 			"decline": "Recusar",
+			"incomplete": "Só pode aprovar o pedido quando for possível apresentar todos os detalhes em conjunto.",
+			"many": "Selecione uma ou mais credenciais",
+			"multipleTransactions": "Só pode aprovar uma transação de cada vez.",
+			"optional": "Opcional",
+			"plan": "Escolha como responder",
+			"proof": "O que vai comprovar",
 			"purpose": "Objetivo",
+			"registration": {
+				"intended_use_mismatch": "A utilização solicitada difere da finalidade registada.",
+				"not_evaluated": "O registo da entidade requerente não foi verificado.",
+				"over_request": "A entidade requerente pede mais dados do que o seu registo permite.",
+				"unregistered": "A entidade requerente não tem certificado de registo."
+			},
 			"requestedInformation": "Informação solicitada",
 			"requester": "Solicitante",
+			"paymentAuthentication": "Esta carteira não suporta a autenticação forte necessária para este pagamento.",
+			"reviewPayment": "Rever detalhes do pagamento",
 			"share": "Partilhar",
 			"switchCredential": "Trocar credencial",
 			"switchCredentialAria": "Trocar credencial: {{name}}, {{count}} disponíveis",
-			"title": "Pedido para partilhar dados"
+			"title": "Pedido para partilhar dados",
+			"unavailable": "Imagem indisponível"
 		},
 		"sharing": {
 			"sending": "A enviar..."
@@ -813,31 +837,6 @@
 			"verticalSlider": "Slider Vertical"
 		},
 		"view": "Vista"
-	},
-	"walletReview": {
-		"approve": "Aprovar",
-		"cancel": "Cancelar",
-		"client": "Nome indicado pelo requerente",
-		"copy": "Cópia na carteira",
-		"credential": "Escolha uma credencial",
-		"incomplete": "Só pode aprovar o pedido quando for possível apresentar todos os detalhes em conjunto.",
-		"many": "Selecione uma ou mais credenciais",
-		"omit": "Omitir",
-		"optional": "Opcional",
-		"plan": "Escolha como responder",
-		"proof": "O que vai comprovar",
-		"recipient": "Pedido por",
-		"registration": {
-			"intended_use_mismatch": "A utilização solicitada difere da finalidade registada.",
-			"not_evaluated": "O registo da entidade requerente não foi verificado.",
-			"over_request": "A entidade requerente pede mais dados do que o seu registo permite.",
-			"unregistered": "A entidade requerente não tem certificado de registo."
-		},
-		"releaseError": "Enviar o seguinte erro ao requerente?",
-		"sendError": "Enviar erro",
-		"share": "O que vai partilhar",
-		"suggested": "Sugerido",
-		"unavailable": "Imagem indisponível"
 	},
 	"welcomeModal": {
 		"description": "Explore a <strong> $t(common.walletName) </strong>, a sua ferramenta para gerir credenciais digitais. Consulte, apresente e acompanhe todas as suas credenciais com facilidade!",

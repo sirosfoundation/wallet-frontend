@@ -2,4 +2,4 @@
 "wallet-frontend": minor
 ---
 
-Use the shared Rust wallet for local presentation and direct issuance. Review disclosures, proofs and payment details before approving a request. QR and link presentations require the direct transport.
+Use wallet-core for presentation with the existing credential chooser and confirmation screens. Review payment details and proofs before sharing. QR codes and links use the remote engine by default. Digital Credentials API requests run locally. Native Android presentation requires the updated request bridge. WebSocket issuance stays available.

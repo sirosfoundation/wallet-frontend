@@ -37,7 +37,7 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
 
 ## Prerequisites
 
-- Node.js 22.13+ and pnpm 11
+- Node.js 22.13+ and the pnpm version pinned in `package.json`
 - Git, Make, Python 3, Rust via rustup and wasm-pack 0.15.0
 
 ## Installation
@@ -97,8 +97,9 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
   - `OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE`: Configure the maximum accepted batch size during an OpenID4VCI flow.
   - `OPENID4VCI_TRANSACTION_ID_POLLING_INTERVAL_IN_SECONDS`: Polling interval in seconds for transaction ID.
   - `OPENID4VCI_TRANSACTION_ID_LIFETIME_IN_SECONDS`: Lifetime in seconds of transaction ID.
-  - [`ALLOWED_TRANSPORTS`](docs/presentation-network.md) controls presentation, wallet HTTP and issuance. With both allowed, the template prefers the Rust WMP server for QR and links. Route `/wmp` and `/wmp/events` to that server. Remaining wallet HTTP can use the backend `/proxy` when CORS is unavailable. Use `direct` first for binary CWT.
-  - `TRANSPORT_PREFERENCE` selects permitted transports in order. The template uses `websocket` for remote issuance. To use wallet-core issuance, set `direct` and enable it in the allowlist. WebSocket receipts require trusted issuer metadata from AuthZEN. The wallet asks which configurations to accept and passes each approved mdoc and SD-JWT VC batch to the same Rust verifier as direct issuance. The browser keeps proof key handles in memory for that flow. Verification failure or unsupported credential auxiliary data stops storage of the whole receipt. DIIP and other VCDM formats use their existing format providers.
+  - [`WALLET_ENGINE_MODE`](docs/presentation-network.md) selects the QR and link engine. The default `remote` requires WMP under `WALLET_ENGINE_URL`. Choose `local` for browser orchestration or `local-first` to run locally when direct HTTP is enabled. DC API always runs locally.
+  - `ALLOWED_TRANSPORTS` defaults to `websocket`. Keep it enabled for issuance and the authenticated HTTP proxy. Adding `direct` permits browser requests to verifiers and issuers, which exposes the user's IP and wallet origin.
+  - `TRANSPORT_PREFERENCE` does not select the presentation engine. This frontend uses WebSocket for issuance.
   - `OHTTP_KEY_CONFIG`: URL of OHTTP key config endpoint.
   - `OHTTP_RELAY`: URL of OHTTP relay endpoint.
   - `VCT_REGISTRY_URL`: URL of the Type Metadata registry for SD-JWT VC credentials.
@@ -121,9 +122,17 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
     pnpm wallet-core
     ```
 
-    The build uses a sibling `../siros-wallet-core` at the revision in `.siros-wallet-core-rev` or fetches that commit from GitHub over SSH. To test local core changes, run `SIROS_WALLET_CORE_DIR=/path/to/siros-wallet-core pnpm wallet-core`. Rerun after changing core and before a local Docker build. The generated package lives under the ignored `vendor/siros-wallet-core` directory. CI uses the same script.
+    `pnpm wallet-core` stages the revision in [`.siros-wallet-core-rev`](.siros-wallet-core-rev)
+    under the ignored `vendor/siros-wallet-core` directory. It uses a sibling
+    `../siros-wallet-core` checkout or fetches the commit over SSH. CI and
+    production builds use this revision. Stage the package before a Docker build.
 
-    Run `pnpm wallet-core --test` to exercise local issuance with the same signed mdoc and test key as the native SDKs. The wallet verifies the document type, issuer URI, signing chain and holder binding before saving. Local issuance accepts ordinary mdocs with a P-256 holder key and an HTTPS issuer URI in the signer certificate, plus SD-JWT VCs. Issuer-delivered nym_auth openings are checked and stored in encrypted wallet state. Local issuance declines renewal tokens.
+    For local SDK changes, use `pnpm wallet-core:dev ../siros-wallet-core`.
+    Add `--watch` to rebuild after edits or `--test` to run the
+    [integration tests](tests/integration/wallet-core) with shared SDK fixtures.
+    Subsequent `pnpm test` runs reuse these fixtures until the next engine build.
+    Run `pnpm wallet-core` again to return to the pinned release. Restart Vite
+    when switching builds.
 
 - Start the development server:
 
@@ -131,48 +140,33 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
     pnpm start
     ```
 
-## Search before presenting
+## Presentation integration
 
-`const inventory = await getInventory()` uses the function returned by
-`useWalletInventory()`. Call `inventory.match(query)` for ordinary DCQL or
-`inventory.matchDcApi(protocol, data, verifiedOrigin)` for an original DC API
-request. Signed proof requests need the verifier's metadata and the
-browser-confirmed origin. Search runs offline and omits credentials that require
-an issuer status check. During presentation the wallet authenticates the
-request and checks the status of matching copies before review. Search checks
-proof availability without opening a seed or starting the prover.
+[WalletCoreContextProvider](src/context/WalletCoreContextProvider.tsx) creates
+one [wallet](src/lib/wallet-core/WalletCore.ts) per unlocked account. Use
+`useWalletCore()` to present a link or a verified DC API request and to refresh
+credential status. The SDK handles matching, status checks, approval and signing.
+The frontend supplies the account, network policy and interaction callbacks.
 
-If the host maintains a metadata cache, provide `AppProvider` with
-`matching={{ documents: () => cache.documents() }}`. Return `types` and
-`transactions` as arrays of `{ key, text }` with the original document text.
-Use a VCT or display URL as the key. `matching.settings` supplies live payment
-and usage policy. The wallet checks for document changes before signing.
-
-## Presentation authentication
-
-The default passkey prompt confirms presence. For transactions requiring strong
-authentication, pass `authenticate` to `AppProvider`. It receives
-`{ account, need, signal }` for one approved review. Return `null` to cancel or
-`{ completed_at, factors }` with the actual completion time in Unix seconds
-and the factors your authenticator verified. Rust checks the evidence before signing.
-A refusal or an account change ends the operation.
+[AppProvider](src/AppProvider.tsx) accepts optional matching policy, authentication
+and proof providers. The default passkey prompt confirms presence only. Supply
+`authenticate` for stronger requirements and report the factors actually verified.
+See [presentation networking](docs/presentation-network.md) for deployment routes,
+privacy settings and failure handling.
 
 ## Optional experimental age and pseudonym proofs
 
-Follow the [core v2 build prerequisites](https://github.com/sirosfoundation/siros-wallet-core/tree/5a02a0a82d611d12bb46c6a436e7934d1f9f10cd/proving/v2)
-and run `pnpm wallet-prover` before `pnpm build`. This compiles the worker and stages the four
-bundled circuits from the pinned checkout. The PWA skips this directory during installation.
-The wallet discovers the staged proof systems at build time. It starts the worker only
-after review and authentication. Without the package the wallet still offers ordinary
-disclosure. Hosts with their own circuit loader can override `AppProvider.openProofs`.
+Install the prover toolchain as described in `docs/browser/how-to/build-from-source.md`
+in the matching wallet-core checkout. For a pinned build, run `pnpm wallet-prover`
+after `pnpm wallet-core` and before `pnpm build`. For local changes, use
+`pnpm wallet-core:dev ../siros-wallet-core --proofs`. Restart Vite to discover
+the staged proof systems. The worker starts after review and authentication.
+Ordinary disclosure works without the package.
 
-For supported mdocs the wallet checks the issuer-delivered opening against the
-credential before saving it in the encrypted V4 event log. WebSocket delivery
-requires a wallet-decrypted response, an advertised opening and a notification ID.
-The wallet rechecks the selected copy and its account before proving and clears
-the temporary seed buffer. Cancellation or an account change closes the worker.
-Holder-derived seeds and independent validation of these experimental circuits
-remain open.
+Experimental proofs require an existing credential with compatible auxiliary
+data. WebSocket issuance rejects responses containing auxiliary data. The wallet
+checks the selected copy and its account before proving. Cancellation or an
+account change closes the worker.
 
 ## Pre-commit Hook
 

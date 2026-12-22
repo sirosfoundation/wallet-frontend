@@ -13,50 +13,19 @@ import { compactDecrypt, exportJWK, generateKeyPair } from 'jose';
 import type { JWK, KeyLike } from 'jose';
 import { ClientHeldEncryptionError, LEGACY_SECRET_MEMBER } from '../errors';
 import { isSupportedAlg, isSupportedEnc } from './algorithms';
-import type { JsonValue } from '@sirosfoundation/siros-wallet-core';
-import { protectedOpening } from '../types/OID4VCITypes';
 import { carriesLegacySecretMember } from './legacy-secret-members';
 
-function hasAuxiliary(value: unknown): value is { auxiliary_data: unknown } {
-	return !!value && typeof value === 'object' && Object.hasOwn(value, 'auxiliary_data');
-}
-
-// Decrypted metadata and relay frames are JSON trees. A member anywhere outside
-// the two permitted locations must never make it to the display or event log.
-function auxiliarySources(body: Record<string, unknown>) {
+// This issuance path cannot store auxiliary data. Don't expose it as display
+// metadata or acknowledge credentials whose openings would be discarded.
+export function carriesAuxiliaryData(body: Record<string, unknown>): boolean {
 	const pending: unknown[] = [body];
-	const found = new Set<{ auxiliary_data: unknown }>();
 	while (pending.length) {
 		const value = pending.pop();
 		if (!value || typeof value !== 'object') continue;
-		if (hasAuxiliary(value)) found.add(value);
+		if (Object.hasOwn(value, 'auxiliary_data')) return true;
 		for (const child of Object.values(value)) pending.push(child);
 	}
-	return found;
-}
-
-export function carriesAuxiliaryData(body: Record<string, unknown>): boolean {
-	return auxiliarySources(body).size !== 0;
-}
-
-// A shared opening belongs to every copy. A per-instance opening belongs to its
-// exact position in the issuer's decrypted array, never the outer relay frame.
-function openings(body: Record<string, unknown>, count: number) {
-	const sources = auxiliarySources(body);
-	if (!sources.size) return;
-	const invalid = () => new ClientHeldEncryptionError('Unsupported credential auxiliary data');
-	if (!count || typeof body.notification_id !== 'string' || !body.notification_id.trim()) throw invalid();
-	const shared = body.credential_metadata;
-	const owners = hasAuxiliary(shared) ? [shared] : body.credentials;
-	if (!Array.isArray(owners) || owners.length !== sources.size ||
-		(!hasAuxiliary(shared) && owners.length !== count)) throw invalid();
-	const entries = owners.map(owner => {
-		if (!hasAuxiliary(owner) || !sources.has(owner)) throw invalid();
-		const data = owner.auxiliary_data;
-		if (!Array.isArray(data) || !data.length) throw invalid();
-		return data as JsonValue[];
-	});
-	return hasAuxiliary(shared) ? Array<JsonValue[]>(count).fill(entries[0]) : entries;
+	return false;
 }
 
 /** Credentials per response the engine accepts as a count (go-wallet-backend contract F.5). */
@@ -77,7 +46,6 @@ export interface GeneratedResponseKey {
 
 /** What the wallet keeps from ONE decrypted Credential Response (never merged across responses). */
 export interface DecryptedCredentialResponse {
-	[protectedOpening]?: JsonValue[][];
 	/** Credential values, in response order. */
 	credentials: string[];
 	/** This response's own response-level `credential_metadata`, as received. */
@@ -294,6 +262,10 @@ export class ClientHeldEncryptionKeys {
 			);
 		}
 
+		if (carriesAuxiliaryData(body)) {
+			throw new ClientHeldEncryptionError('Unsupported credential auxiliary data');
+		}
+
 		const credentials = ClientHeldEncryptionKeys.#credentialsOf(body);
 		const transactionId =
 			typeof body.transaction_id === 'string' && body.transaction_id !== '' ? body.transaction_id : undefined;
@@ -306,7 +278,6 @@ export class ClientHeldEncryptionKeys {
 			throw new ClientHeldEncryptionError('The decrypted response carries no usable number of credentials');
 		}
 
-		const protectedData = openings(body, credentials.length);
 		const metadata =
 			body.credential_metadata && typeof body.credential_metadata === 'object' && !Array.isArray(body.credential_metadata)
 				? (body.credential_metadata as Record<string, unknown>)
@@ -322,10 +293,7 @@ export class ClientHeldEncryptionKeys {
 		const responses = this.#responses.get(flowId) ?? new Map<string, DecryptedCredentialResponse>();
 		responses.set(credentialConfigurationId, {
 			credentials,
-			credentialMetadata: metadata && hasAuxiliary(metadata)
-				? Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== 'auxiliary_data'))
-				: metadata,
-			...(protectedData && { [protectedOpening]: protectedData }),
+			credentialMetadata: metadata,
 			notificationId:
 				typeof body.notification_id === 'string' && body.notification_id !== '' ? body.notification_id : undefined,
 		});

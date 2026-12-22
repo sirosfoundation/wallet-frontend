@@ -37,7 +37,6 @@ import type {
 import type { CredentialsMatchedResult } from '@/lib/services/credentialMatchResult';
 import type { ClaimPath } from '@/lib/verifiable-credentials/types';
 import { logger } from '@/logger';
-import { localProofs, protectedOpening, type IssuanceProofs, type ConfigurationProofs } from '../types/OID4VCITypes';
 import { TrustEvaluators, TrustStatus } from '../types';
 import { DcqlQuery } from 'dcql';
 import { ClientHeldEncryptionError, LEGACY_SECRET_MEMBER, OIDFlowError } from '../errors';
@@ -47,8 +46,6 @@ import { ZKP_REQ_REFUSED, requestsZkpReq, zkpReqRefusal } from '../utils/zkp-req
  * Pending request waiting for a response
  */
 interface PendingRequest<T = unknown> {
-	proofRounds?: Map<string, symbol>;
-	[localProofs]?: ConfigurationProofs;
 	resolve: (response: T) => void;
 	reject: (error: Error) => void;
 	flowId: string;
@@ -59,7 +56,6 @@ interface PendingRequest<T = unknown> {
  * WebSocket message from server
  */
 interface ServerMessage {
-	[localProofs]?: ConfigurationProofs;
 	flow_id?: string;  // snake_case from backend
 	flowId?: string;   // camelCase for backwards compat
 	type: string;
@@ -69,7 +65,7 @@ interface ServerMessage {
 /**
  * One result of a `flow_complete`, as the engine sent it.
  */
-type CompletionEntry = Record<string, unknown> & { [protectedOpening]?: IssuedCredential[typeof protectedOpening] };
+type CompletionEntry = Record<string, unknown>;
 
 type IssuedCredential = NonNullable<OID4VCIFlowResult['credentials']>[number];
 
@@ -161,7 +157,6 @@ export type ProofObject =
  * Sign response to send back to server
  */
 export interface SignResponse {
-	[localProofs]?: IssuanceProofs;
 	proofJwt?: string;       // single proof (legacy)
 	proofs?: ProofObject[];  // batch proofs
 	vpToken?: string;
@@ -668,10 +663,10 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			};
 		}
 
-		if (response.type === 'flow_complete' && carriesAuxiliaryData(response)) {
+		if (carriesAuxiliaryData(response)) {
 			return {
 				success: false,
-				error: { code: 'UNSUPPORTED_AUXILIARY_DATA', message: 'Credential auxiliary data requires wallet decryption' },
+				error: { code: 'UNSUPPORTED_AUXILIARY_DATA', message: 'Unsupported credential auxiliary data' },
 			};
 		}
 
@@ -749,7 +744,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 
 		if (Array.isArray(response.credentials)) {
 			result.credentials = this.#mapCredentials(response);
-			if (response[localProofs]) result[localProofs] = response[localProofs];
 		}
 		const credentialMetadata = legacyCredentialMetadataOf(response, result.credentials);
 		if (credentialMetadata) {
@@ -788,7 +782,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 				notificationId: entry.notification_id as string | undefined,
 				credentialConfigurationId: entry.credential_configuration_id as string | undefined,
 				...(metadata ? { credentialMetadata: metadata } : {}),
-				...(entry[protectedOpening] && { [protectedOpening]: entry[protectedOpening] }),
 			};
 		});
 	}
@@ -1155,7 +1148,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 
 			// Resolve all non-progress, non-sign_request messages (including error/flow_error)
 			// so higher-level callers can uniformly map them into success/error results.
-			if (type === 'flow_complete' && pending[localProofs]) resolved[localProofs] = pending[localProofs];
 			pending.resolve(resolved);
 		} else {
 			logger.warn('Received message for unknown flowId:', flowId);
@@ -1261,7 +1253,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 			const completed: CompletionEntry = {
 				...rest,
 				credential: decrypted.credentials[i],
-				...(decrypted[protectedOpening] && { [protectedOpening]: decrypted[protectedOpening][i] }),
 				...(decrypted.notificationId
 					? { notification_id: decrypted.notificationId }
 					: {}),
@@ -1423,7 +1414,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		};
 
 		const signal = this.#flowController(request.flowId).signal;
-		const pending = this.pending.get(request.flowId);
 
 		// A flow the wallet released locally gets no key, no signature and no decryption.
 		if (signal.aborted) {
@@ -1452,14 +1442,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 		if (request.action === 'decrypt_credential_response') {
 			await this.handleDecryptCredentialResponse(request, signal);
 			return;
-		}
-
-		// Track by request order. An earlier async key operation can finish after a retry.
-		const configuration = request.params.credentialConfigurationId ?? '';
-		const round = Symbol();
-		if (request.action === 'generate_proof' && pending) {
-			(pending.proofRounds ??= new Map()).set(configuration, round);
-			pending[localProofs]?.delete(configuration);
 		}
 
 		// A fresh response-encryption key per generate_proof request: a c_nonce
@@ -1581,17 +1563,6 @@ export class OIDFlowWebSocketTransport implements IOIDFlowTransport {
 					signal.aborted ? RELEASED_FLOW_ERROR : SUPERSEDED_KEY_ERROR,
 				);
 				return;
-			}
-			if (request.action === 'generate_proof' && response[localProofs]) {
-				if (signal.aborted || !pending || this.pending.get(request.flowId) !== pending) {
-					this.sendSignResponse(request.flowId, request.messageId, signal, {}, RELEASED_FLOW_ERROR);
-					return;
-				}
-				if (pending.proofRounds?.get(configuration) !== round) {
-					this.sendSignResponse(request.flowId, request.messageId, signal, {}, SUPERSEDED_KEY_ERROR);
-					return;
-				}
-				(pending[localProofs] ??= new Map()).set(configuration, response[localProofs]);
 			}
 			this.sendSignResponse(request.flowId, request.messageId, signal, response);
 		} catch (err) {

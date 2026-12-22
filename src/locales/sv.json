@@ -81,13 +81,9 @@
 		"title": "Ett oväntat fel inträffade"
 	},
 	"history": {
-		"proved": "Det du bevisade",
-		"shared": "Det du delade"
+		"detailsUnavailable": "Det går inte att visa vad du delade vid den här presentationen."
 	},
 	"issuance": {
-		"addToWallet": "Lägg till i plånboken?",
-		"authorize": "Fortsätt i ett nytt fönster?",
-		"issuedBy": "Utfärdat av",
 		"credentialsHaveErrors": "Fel har hittats vid verifiering av intyget du försöker ta emot.",
 		"error": "Utfärdningsfel",
 		"proceed": "Vill du ta emot detta intyg?",
@@ -303,6 +299,10 @@
 				"description": "Verifieraren tillhandahöll inte giltiga data för verifiering.",
 				"title": "Verifieraren är inte betrodd"
 			},
+			"NATIVE_UPDATE_REQUIRED": {
+				"description": "Uppdatera plånboksappen för Android och starta sedan begäran igen.",
+				"title": "Plånboken behöver uppdateras"
+			},
 			"NO_CREDENTIAL_SELECTION_POPUP": {
 				"description": "Plånboken kunde inte öppna skärmen för val av intyg. Försök igen.",
 				"title": "Val av intyg inte tillgängligt"
@@ -411,6 +411,10 @@
 			"title": "Fel vid utfärdning av intyg"
 		},
 		"vpFlowError": {
+			"dcApiFailed": "Enheten kunde inte skicka tillbaka svaret till appen som skickade begäran.",
+			"deliveryUnknown": "Det gick inte att bekräfta leveransen. Kontrollera med mottagaren innan du försöker igen.",
+			"historyFailed": "Plånboken kunde inte spara den här begäran i historiken.",
+			"invalidAnswer": "Ditt svar skickades, men mottagaren returnerade ett ogiltigt svar.",
 			"transportDisabled": "Din plånboksleverantör har inaktiverat delning av intyg via QR-koder och länkar. Kontakta leverantören för att aktivera funktionen.",
 			"description": "Ett fel inträffade under intygsverifieringen. Försök igen.",
 			"title": "Verifieringsfel"
@@ -635,17 +639,37 @@
 			"title": "Lyckades!"
 		},
 		"error": {
-			"close": "Stäng"
+			"close": "Stäng",
+			"releaseError": "Skicka följande fel till den som skickade begäran?",
+			"sendError": "Skicka fel"
 		},
 		"overview": {
+			"client": "Namn som den begärande parten har angett",
+			"copy": "Kopia i plånboken",
+			"credential": "Välj ett intyg",
 			"decline": "Avvisa",
+			"incomplete": "Du kan godkänna begäran först när alla uppgifter kan visas tillsammans.",
+			"many": "Välj ett eller flera intyg",
+			"multipleTransactions": "Du kan bara godkänna en transaktion i taget.",
+			"optional": "Valfritt",
+			"plan": "Välj hur du vill svara",
+			"proof": "Det här kommer du att bevisa",
 			"purpose": "Syfte",
+			"registration": {
+				"intended_use_mismatch": "Den begärda användningen skiljer sig från det registrerade ändamålet.",
+				"not_evaluated": "Begärarens registrering har inte kontrollerats.",
+				"over_request": "Begäraren ber om fler uppgifter än registreringen tillåter.",
+				"unregistered": "Begäraren saknar registreringscertifikat."
+			},
 			"requestedInformation": "Begärd information",
 			"requester": "Begärande part",
+			"paymentAuthentication": "Den här plånboken stöder inte den starka autentisering som krävs för betalningen.",
+			"reviewPayment": "Granska betalningsuppgifter",
 			"share": "Dela",
 			"switchCredential": "Byt intyg",
 			"switchCredentialAria": "Byt intyg: {{name}}, {{count}} tillgängliga",
-			"title": "Begäran om att dela data"
+			"title": "Begäran om att dela data",
+			"unavailable": "Bilden är inte tillgänglig"
 		},
 		"sharing": {
 			"sending": "Skickar..."
@@ -813,31 +837,6 @@
 			"verticalSlider": "Vertikalt reglage"
 		},
 		"view": "Vy"
-	},
-	"walletReview": {
-		"approve": "Godkänn",
-		"cancel": "Avbryt",
-		"client": "Namn som den begärande parten har angett",
-		"copy": "Kopia i plånboken",
-		"credential": "Välj ett intyg",
-		"incomplete": "Du kan godkänna begäran först när alla uppgifter kan visas tillsammans.",
-		"many": "Välj ett eller flera intyg",
-		"omit": "Utelämna",
-		"optional": "Valfritt",
-		"plan": "Välj hur du vill svara",
-		"proof": "Det här kommer du att bevisa",
-		"recipient": "Begäran från",
-		"registration": {
-			"intended_use_mismatch": "Den begärda användningen skiljer sig från det registrerade ändamålet.",
-			"not_evaluated": "Begärarens registrering har inte kontrollerats.",
-			"over_request": "Begäraren ber om fler uppgifter än registreringen tillåter.",
-			"unregistered": "Begäraren saknar registreringscertifikat."
-		},
-		"releaseError": "Skicka följande fel till den som skickade begäran?",
-		"sendError": "Skicka fel",
-		"share": "Det här kommer du att dela",
-		"suggested": "Föreslaget",
-		"unavailable": "Bilden är inte tillgänglig"
 	},
 	"welcomeModal": {
 		"description": "Upptäck <strong> $t(common.walletName) </strong>, ditt ultimata verktyg för att hantera digitala intyg. Visa, hämta, presentera och håll koll på alla dina intyg enkelt!",

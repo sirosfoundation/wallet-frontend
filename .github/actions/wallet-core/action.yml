@@ -2,7 +2,7 @@ name: Build wallet-core
 description: Compile the browser engine from the pinned Rust source
 inputs:
   test:
-    description: Exercise the compiled wallet with the shared issuance fixture
+    description: Run wallet integration tests with the shared SDK fixtures
     default: 'false'
 runs:
   using: composite

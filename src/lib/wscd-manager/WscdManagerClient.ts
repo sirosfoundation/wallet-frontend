@@ -1,3 +1,5 @@
+import type { PresentationSigningRequest } from '@sirosfoundation/siros-wallet-core/session.js';
+import { presentationOperation } from './presentation';
 import { WscdManagerInPageHost } from './hosts/WscdManagerInPageHost';
 import { WscdManagerWorkerHost } from './hosts/WscdManagerWorkerHost';
 import {
@@ -5,7 +7,7 @@ import {
 	hostNeedsContainerImportExport,
 	requirementsForCredential,
 } from './utils';
-import { WscdContainer, WscdPlugin } from './resources';
+import { ExportedWscdContainer, WscdContainer, WscdPlugin } from './resources';
 import {
 	AuthFactor,
 	GenerateDeviceResponseForDCAPIRequest,
@@ -15,7 +17,6 @@ import {
 	IWscdManagerClient,
 	IWscdManagerHost,
 	Keypair,
-	IssuanceKeyProof,
 	SignSdJwtPresentationRequest,
 	SignVcdm2PresentationRequest,
 	WscdEligibilityRequirements,
@@ -42,7 +43,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 	#availableHosts: IWscdManagerHost[] = [];
 	#lock: Mutex = new Mutex();
 	#containerImportCallback: () => Promise<WscdContainer>;
-	#containerExportCallback: (container: WscdContainer) => Promise<void>;
+	#containerExportCallback: (container: ExportedWscdContainer) => Promise<void>;
 
 	constructor(
 		hosts: IWscdManagerHost[] = [
@@ -62,7 +63,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 	}
 
 	public setContainerExporter(
-		callback: (container: WscdContainer) => Promise<void>,
+		callback: (container: ExportedWscdContainer) => Promise<void>,
 	): void {
 		this.#containerExportCallback = callback;
 	}
@@ -183,7 +184,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 
 	public async generateOpenid4vciProofs(
 		requests: GenerateOpenid4vciProofsRequest[],
-	): Promise<IssuanceKeyProof[]> {
+	): Promise<string[]> {
 		await this.#ready;
 
 		return this.#lock.runExclusive(async () => {
@@ -191,7 +192,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 			const host = await this.#selectHost(requirements);
 			await this.#seedHostContainer(host);
 
-			const proofs: IssuanceKeyProof[] = [];
+			const proofs: string[] = [];
 			for (const { nonce, audience, issuer } of requests) {
 				const kid = await host.generateKey(HOLDER_KEY_ALGORITHM);
 				const publicKey = await host.exportPublicKey(kid);
@@ -213,7 +214,7 @@ export class WscdManagerClient implements IWscdManagerClient {
 					},
 				);
 
-				proofs.push({ jwt: proof, kid, publicKey });
+				proofs.push(proof);
 			}
 
 			await this.#persistHostContainer(host);
@@ -227,14 +228,13 @@ export class WscdManagerClient implements IWscdManagerClient {
 		await Promise.all(this.#availableHosts.map((h) => h.dispose?.()));
 	}
 
-	public signApproved(kid: string, data: Uint8Array, algorithm: string, check: () => void) {
-		return this.#dispatchSignRequest(kid, data, { algorithm, check });
+	[presentationOperation](request: PresentationSigningRequest) {
+		return this.#dispatchSignRequest(request.kid, { request });
 	}
 
 	async #dispatchSignRequest(
 		kid: string,
-		data: Uint8Array,
-		approval?: { algorithm: string; check: () => void },
+		input: Uint8Array | { request: PresentationSigningRequest },
 	): Promise<Uint8Array> {
 		await this.#ready;
 
@@ -243,9 +243,15 @@ export class WscdManagerClient implements IWscdManagerClient {
 			const host = await this.#selectHost(requirements);
 			await this.#seedHostContainer(host);
 
-			if (approval) {
-				if (await host.keyAlgorithm(kid) !== approval.algorithm) throw new Error('Key algorithm changed');
-				approval.check();
+			let data: Uint8Array;
+			if ('request' in input) {
+				const { request } = input;
+				const { consumePresentationSignature } = await import('@sirosfoundation/siros-wallet-core/session.js');
+				if (await host.keyAlgorithm(kid) !== request.algorithm) throw new Error('Key algorithm changed');
+				// Check the SDK's one-shot approval after all waits, still inside the key lock.
+				data = consumePresentationSignature(request);
+			} else {
+				data = input;
 			}
 			const result = await host.sign(kid, data);
 

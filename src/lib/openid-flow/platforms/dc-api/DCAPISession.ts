@@ -1,11 +1,12 @@
 import type { JsonValue, PresentationRequest } from '@sirosfoundation/siros-wallet-core';
+import { OIDFlowError } from '../../errors';
 import { requireWebOrigin } from '@/lib/wallet-core/origin';
 
-type CompanionRequest = Exclude<PresentationRequest, string>;
+type DcApiRequest = Exclude<PresentationRequest, string>;
 
 // The companion transports JSON members separately in the popup URL. Keep their
 // original text, including transaction bytes and any duplicate members Rust must reject.
-function requestData(params: URLSearchParams): Pick<CompanionRequest, 'protocol' | 'data'> {
+function requestData(params: URLSearchParams): Pick<DcApiRequest, 'protocol' | 'data'> {
 	const signed = params.has('request');
 	const members: string[] = [];
 	const seen = new Set<string>();
@@ -58,25 +59,34 @@ async function handshake(opener: Window, requestId: string, signal: AbortSignal)
 	}
 }
 
-/** A single request and its reply to the browser-verified companion window. */
+/** A single request and its reply, bound to the same opener or native request. */
 export class DCAPISession {
 	readonly #params: URLSearchParams;
 	#started = false;
-	#reply?: (payload: JsonValue) => void;
+	#reply?: (payload: Record<string, JsonValue>) => void;
+	#close?: () => void;
 
 	constructor(url: URL) {
 		this.#params = new URLSearchParams(url.search);
 	}
 
-	async initialize(signal: AbortSignal): Promise<CompanionRequest> {
-		if (this.#started) throw new Error('Companion session already started');
+	async initialize(signal: AbortSignal): Promise<DcApiRequest> {
+		if (this.#started) throw new Error('DC API session already started');
 		this.#started = true;
+		signal.throwIfAborted();
 		const opener: Window | null = window.opener;
-		const requestId = this.#params.get('request_id');
-		if (!opener || opener.closed || !requestId) throw new Error('Missing companion window or request ID');
+		const ids = this.#params.getAll('request_id');
+		const requestId = ids[0];
+		if (ids.length !== 1 || !requestId) throw new Error('Invalid DC API request ID');
+		if (!opener) return this.#nativeRequest(requestId, signal);
+		if (opener.closed) throw new Error('Missing companion window');
+		this.#close = () => {
+			if (!signal.aborted && window.opener === opener) window.close();
+		};
 		const request = requestData(this.#params);
 		const verifiedOrigin = await handshake(opener, requestId, signal);
 		signal.throwIfAborted();
+		if (!this.#close) throw new Error('DC API session closed');
 		requireWebOrigin(verifiedOrigin);
 		const reportedOrigin = this.#params.get('client_id');
 		if (reportedOrigin !== null && reportedOrigin !== verifiedOrigin) throw new Error('Companion origin mismatch');
@@ -88,18 +98,62 @@ export class DCAPISession {
 		this.#reply = payload => {
 			signal.throwIfAborted();
 			checkOpener();
-			if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Missing wallet response');
 			const result = typeof payload.error === 'string' ? payload : { response: payload };
 			opener.postMessage({ ...result, type: 'WC_WALLET_RESPONSE', requestId }, verifiedOrigin);
-			window.close();
 		};
 		return { ...request, verifiedOrigin };
 	}
 
+	#nativeRequest(requestId: string, signal: AbortSignal): DcApiRequest {
+		// Deep links can reach this same WebView. Only the bridge can associate a
+		// request ID with the OS caller, original request and pending reply.
+		const bridge = window.nativeWrapper;
+		if (window.top !== window || !bridge) throw new Error('Native DC API unavailable');
+		if (typeof bridge.getDcApiRequest !== 'function' || typeof bridge.sendDcApiResponseForRequest !== 'function') {
+			if (typeof bridge.sendDcApiResponse === 'function') {
+				throw new OIDFlowError({ code: 'NATIVE_UPDATE_REQUIRED', message: 'Android wallet update required' });
+			}
+			throw new Error('Native DC API unavailable');
+		}
+		const request = bridge.getDcApiRequest(requestId);
+		if (!request) throw new Error('No pending native DC API request');
+
+		const active = () => !window.opener && window.nativeWrapper === bridge;
+		this.#close = () => {
+			if (active()) bridge.sendDcApiResponseForRequest(requestId, '', 'cancelled');
+		};
+		signal.addEventListener('abort', () => this.close(), { once: true });
+		const { protocol, data, verifiedOrigin } = JSON.parse(request);
+		if (typeof protocol !== 'string' || !protocol || typeof data !== 'string' || !data ||
+			typeof verifiedOrigin !== 'string') throw new Error('Invalid native DC API request');
+		if (!/^android:apk-key-hash:[A-Za-z0-9+/_-]{43}$/.test(verifiedOrigin)) requireWebOrigin(verifiedOrigin);
+		this.#reply = payload => {
+			signal.throwIfAborted();
+			// A native reply consumes this ID, even when the OS reports it as expired.
+			this.#close = undefined;
+			if (!active()) throw new Error('Native DC API session changed');
+			const response = JSON.stringify({ protocol, data: payload });
+			if (!bridge.sendDcApiResponseForRequest(requestId, response, undefined)) {
+				throw new Error('Native DC API request expired');
+			}
+		};
+		// The old Android picker supplies batch IDs, without query or copy IDs.
+		// Omit selection so the user chooses the credentials inside the wallet.
+		return { protocol, data, verifiedOrigin };
+	}
+
 	respond(payload: JsonValue): void {
 		const reply = this.#reply;
-		if (!reply) throw new Error('No verified companion session');
+		if (!reply) throw new Error('No verified DC API session');
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Missing wallet response');
 		this.#reply = undefined;
 		reply(payload);
+	}
+
+	close(): void {
+		const close = this.#close;
+		this.#reply = undefined;
+		this.#close = undefined;
+		close?.();
 	}
 }

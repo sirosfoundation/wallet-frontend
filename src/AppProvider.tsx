@@ -9,7 +9,8 @@ import i18n from './i18n';
 import { StatusContextProvider } from './context/StatusContextProvider';
 import { SessionContextProvider } from './context/SessionContextProvider';
 import { CredentialsContextProvider } from './context/CredentialsContextProvider';
-import OpenID4VPContext, { type PresentationCapabilities } from './context/OpenID4VPContext';
+import { WalletCoreContextProvider } from './context/WalletCoreContextProvider';
+import type { PresentationCapabilities } from './lib/wallet-core/WalletCore';
 import { AppSettingsProvider } from './context/AppSettingsProvider';
 import { NotificationProvider } from './context/NotificationProvider';
 import { OIDFlowTransportProvider } from './context/OIDFlowTransportContext';
@@ -35,7 +36,7 @@ const AppProvider: React.FC<RootProviderProps> = ({ children, ...capabilities })
 									<WscdManagerClientContextProvider>
 										<OIDFlowTransportProvider>
 											<WebSocketSignHandlerProvider>
-												<OpenID4VPContext.Provider value={capabilities}>
+												<WalletCoreContextProvider {...capabilities}>
 													<TxCodeInputProvider>
 														<NotificationProvider>
 															<WalletCompanionProvider>
@@ -43,7 +44,7 @@ const AppProvider: React.FC<RootProviderProps> = ({ children, ...capabilities })
 															</WalletCompanionProvider>
 														</NotificationProvider>
 													</TxCodeInputProvider>
-												</OpenID4VPContext.Provider>
+												</WalletCoreContextProvider>
 											</WebSocketSignHandlerProvider>
 										</OIDFlowTransportProvider>
 									</WscdManagerClientContextProvider>
