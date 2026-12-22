@@ -857,6 +857,11 @@ describe("addDeleteBatchEvents", () => {
 
 		expect(after.events).toHaveLength(container.events.length);
 	});
+
+	it("refuses to replace a batch that no longer exists", async () => {
+		await expect(addDeleteBatchEvents(await seed(), 999, { replacedBy: 7 }))
+			.rejects.toThrow('Batch 999 no longer exists');
+	});
 });
 
 function empty(): CurrentSchema.WalletStateContainer {

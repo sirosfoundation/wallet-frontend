@@ -318,6 +318,9 @@ export async function addSetExtensionEvent(
  * refresh entry, its notifications (moved to the replacement instead, if
  * any), and its presentations unless the batch is being replaced or history
  * is preserved.
+ *
+ * Throws when replacing a batch that no longer exists, e.g. deleted while it
+ * was being renewed: storing the replacement would bring it back.
  */
 export async function addDeleteBatchEvents(
 	container: WalletStateContainer,
@@ -328,6 +331,9 @@ export async function addDeleteBatchEvents(
 	const state = foldState(container);
 
 	const deletedCredentials = state.credentials.filter((credential) => credential.batchId === batchId);
+	if (options?.replacedBy !== undefined && deletedCredentials.length === 0) {
+		throw new Error(`Batch ${batchId} no longer exists, so it can't be replaced`);
+	}
 	const deletedCredentialIds = new Set(deletedCredentials.map((credential) => credential.credentialId));
 	for (const credential of deletedCredentials) {
 		container = await addDeleteCredentialEvent(container, credential.credentialId);
