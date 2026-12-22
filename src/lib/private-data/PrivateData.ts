@@ -132,7 +132,7 @@ export class PrivateData {
 		passkey: PasskeyPrf,
 		trustedPasskey: PasskeyPrf,
 	): Promise<void> {
-		await this.#enqueue(async () => {
+		await this.#enqueueChange(async () => {
 			const session = this.#requireSession();
 
 			await this.#manager.authorize(
@@ -160,7 +160,7 @@ export class PrivateData {
 		credentialId: Uint8Array,
 		trustedPasskey: PasskeyPrf,
 	): Promise<void> {
-		await this.#enqueue(async () => {
+		await this.#enqueueChange(async () => {
 			const session = this.#requireSession();
 
 			await this.#manager.authorize(
@@ -444,8 +444,12 @@ export class PrivateData {
 	 * the user can sign in and try again.
 	 */
 	async #apply(action: PrivateDataAction): Promise<void> {
+		await this.#enqueueChange(() => this.#save(action));
+	}
+
+	async #enqueueChange(task: () => Promise<void>): Promise<void> {
 		try {
-			await this.#enqueue(() => this.#save(action));
+			await this.#enqueue(task);
 		} catch (error) {
 			if (isPermitExpired(error)) this.#setNeedsPasskey(true);
 			throw error;
