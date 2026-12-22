@@ -44,6 +44,7 @@ beforeEach(() => {
 	hoisted.instance = null;
 
 	value = {
+		isOpen: true,
 		privateData: {
 			exportToWscdContainer: vi.fn(() => ({ container: true })),
 			importFromWscdContainer: vi.fn(async () => {}),

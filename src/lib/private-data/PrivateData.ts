@@ -178,7 +178,7 @@ export class PrivateData {
 	}
 
 	public exportToWscdContainer(): WscdContainer {
-		return exportToWscdContainer(this.#session?.state.keypairs ?? []);
+		return exportToWscdContainer(this.#requireSession().state.keypairs);
 	}
 
 	public async importFromWscdContainer(
