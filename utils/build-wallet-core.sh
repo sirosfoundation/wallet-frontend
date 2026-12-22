@@ -32,8 +32,12 @@ done
 if [[ ${1:-} == --proofs ]]; then
 	python3 "$core/proving/v2/stage.py"
 	bash "$core/proving/v2/package.sh"
-	mkdir -p "public/wallet-prover/$pin"
-	cp -R "$core/target/zkp-v2/bundled/." "public/wallet-prover/$pin/"
+	out="public/wallet-prover/$pin"
+	mkdir -p "$out"
+	cp -R "$core/target/zkp-v2/bundled/." "$out/"
+	for file in "$out"/*.js "$out"/*.wasm; do
+		gzip -9nc "$file" > "$file.gz"
+	done
 	exit 0
 fi
 
