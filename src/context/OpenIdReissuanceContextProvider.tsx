@@ -5,6 +5,7 @@ import {
 	useState,
 	useEffect,
 	useRef,
+	useLayoutEffect,
 } from 'react';
 import SessionContext from '@/context/SessionContext';
 import CredentialsContext from '@/context/CredentialsContext';
@@ -29,50 +30,52 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 	const [reissuer, setReissuer] = useState<OpenIdReissuer | null>(null);
 
 	const getRefreshEntryRef = useRef<OpenIdGetRefreshEntry | null>(null);
-	getRefreshEntryRef.current = (batchId) => {
-		const refreshEntries = keystore.getCalculatedWalletState()
-			?.extensions
-			?.[WalletStateExtension.OID4VCI_REFRESH];
+	const reissueRef = useRef<OpenIdReissue | null>(null);
 
-		return parseOID4VCIRefreshEntry(refreshEntries?.[String(batchId)]);
-	};
+	useLayoutEffect(() => {
+		getRefreshEntryRef.current = (batchId) => {
+			const refreshEntries = keystore.getCalculatedWalletState()
+				?.extensions
+				?.[WalletStateExtension.OID4VCI_REFRESH];
 
-	const reissueRef = useRef<OpenIdReissue>(null);
-	reissueRef.current = async (batchId, signal) => {
-		const unblockUpdates = blockUpdates('oid4vci-reissue');
+			return parseOID4VCIRefreshEntry(refreshEntries?.[String(batchId)]);
+		};
+		reissueRef.current = async (batchId, signal) => {
+			const unblockUpdates = blockUpdates('oid4vci-reissue');
 
-		try {
-			const refreshResult = await refreshCredential(batchId);
-			if (signal.aborted) return false;
-			if (!refreshResult.success || !refreshResult?.credentials?.length) {
-				logger.warn('Failed to refresh credentials');
-				return false;
+			try {
+				const refreshResult = await refreshCredential(batchId);
+				if (signal.aborted) return false;
+				if (!refreshResult.success || !refreshResult?.credentials?.length) {
+					logger.warn('Failed to refresh credentials');
+					return false;
+				}
+
+				const handleResult = await handleReceivedCredentials(
+					refreshResult.credentials,
+					refreshResult.credentialIssuerIdentifier,
+					refreshResult.selectedCredentialConfigurationId,
+					refreshResult.flowId,
+					{
+						dpopJwk: refreshResult.dpopJwk,
+						dpopKeyId: refreshResult.dpopKeyId,
+						refreshToken: refreshResult.refreshToken,
+					},
+					batchId,
+					signal,
+				);
+
+				if (!handleResult.success) {
+					logger.warn('Failed to handle received credentials');
+					return false;
+				}
+
+				return true;
+			} finally {
+				unblockUpdates();
 			}
-
-			const handleResult = await handleReceivedCredentials(
-				refreshResult.credentials,
-				refreshResult.credentialIssuerIdentifier,
-				refreshResult.selectedCredentialConfigurationId,
-				refreshResult.flowId,
-				{
-					dpopJwk: refreshResult.dpopJwk,
-					dpopKeyId: refreshResult.dpopKeyId,
-					refreshToken: refreshResult.refreshToken,
-				},
-				batchId,
-				signal,
-			);
-
-			if (!handleResult.success) {
-				logger.warn('Failed to handle received credentials');
-				return false;
-			}
-
-			return true;
-		} finally {
-			unblockUpdates();
-		}
-	};
+		};
+	});
 
 	useEffect(() => {
 		if (!isLoggedIn) return;
