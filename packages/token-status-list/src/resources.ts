@@ -83,7 +83,7 @@ const notModifiedSchema = z.object({
 	state: z.literal('not_modified'),
 	etag: z.string(),
 	expires_at: z.number(),
-	signer_trust: z.string(),
+	signer_trust: z.string().optional(),
 });
 
 const undeterminedSchema = z.object({
