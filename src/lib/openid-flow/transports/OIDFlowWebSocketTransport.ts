@@ -94,7 +94,7 @@ interface ProofTypesSupported {
  */
 const MAX_TRACKED_FLOWS = 64;
 
-const RELEASED_FLOW_ERROR = 'The flow was released locally';
+export const RELEASED_FLOW_ERROR = 'The flow was released locally';
 
 const SUPERSEDED_KEY_ERROR = 'The response encryption key was superseded by a newer request';
 
@@ -117,8 +117,12 @@ export interface SignRequest {
 			credentialQueryId?: string;
 			disclosedClaims?: ClaimPath[];
 			credentialRaw?: string;
+			/** The raw transaction data entries this credential's presentation binds. */
+			transactionData?: string[];
 		}>;
 		responseUri?: string;
+		/** The Digital Credentials API caller's origin (instead of responseUri). */
+		origin?: string;
 		verifierJwkThumbprint?: string;
 		htm?: string;
 		htu?: string;
@@ -126,6 +130,14 @@ export interface SignRequest {
 		ath?: string;
 		keyId?: string;
 		attestationChallenge?: string;
+		/**
+		 * sign_client_auth: the JWS algorithms the DPoP proof or attestation PoP
+		 * may use, most preferred first, as the engine negotiated them with the AS
+		 * (RFC 9449 §5.1 / the attestation draft §5.1). Absent or empty is
+		 * unconstrained. The sign handler should answer an empty proof for a key
+		 * that signs none of them, so the engine falls back to its own key.
+		 */
+		algorithms?: string[];
 		/** generate_proof: the issuer's response encryption, when the wallet should hold the key. */
 		credentialResponseEncryption?: CredentialResponseEncryptionRequest;
 		/** decrypt_credential_response: the issuer's compact JWE. Never logged. */
@@ -2001,7 +2013,7 @@ const PLAIN_RESPONSE_METADATA_MEMBERS = ['display', 'claims'] as const;
  * names). Anything else, notably an extension such as `org.siros.secret_seed`, is dropped
  * without being read, stored, merged or logged; a value that is not an object is ignored.
  */
-function displayMetadataOnly(raw: unknown): Record<string, unknown> | undefined {
+export function displayMetadataOnly(raw: unknown): Record<string, unknown> | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
 		return undefined;
 	}
@@ -2184,7 +2196,7 @@ function parseLogo(logo: unknown): string | undefined {
  * representation. Handles the backend's snake_case `trusted_status` field
  * as well as the legacy `trusted` boolean.
  */
-function mapVerifierInfo(raw: Record<string, unknown>): OID4VPVerifierInfo {
+export function mapVerifierInfo(raw: Record<string, unknown>): OID4VPVerifierInfo {
 	return {
 		name: raw.name as string | undefined,
 		purpose: raw.purpose as string | undefined,
