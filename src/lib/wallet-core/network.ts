@@ -152,7 +152,9 @@ export function walletNetwork(session: Session, signal: AbortSignal): Presentati
 		// Check reachability without the payload. Avoid HEAD on single-use GET
 		// routes, where servers may dispatch it to the GET handler.
 		const singleUse = request.purpose === 'RequestObject' || request.purpose === 'Offer';
-		const probe = singleUse ? 'OPTIONS' : method === 'POST' ? 'HEAD' : undefined;
+		let probe: 'OPTIONS' | 'HEAD' | undefined;
+		if (singleUse) probe = 'OPTIONS';
+		else if (method === 'POST') probe = 'HEAD';
 		const route = cors.endpoint(url, method, probe);
 		if (route.skip) return proxy();
 

@@ -7,6 +7,7 @@ type Fields = Record<string, JsonValue>;
 type Tokens = Pick<AuthTokens, 'ensureBackendToken' | 'registerBackendTokenRejection'>;
 type Stage = 'idle' | 'match' | 'consent' | 'sign' | 'busy' | 'closed';
 type Expect = 'match' | 'consent' | 'sign' | 'complete' | 'refused';
+const stepTimeout = { match: 30_000, consent: 300_000, sign: 180_000 };
 const version = '0.1';
 const capability = 'org.siros.wallet.presentation';
 const unavailable = Symbol();
@@ -75,7 +76,7 @@ export async function createWmpPresentation(
 	const url = new URL(engineUrl);
 	requireFrame(!url.username && !url.password && !url.search && !url.hash &&
 		(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))));
-	url.pathname = url.pathname.replace(/\/+$/, '') + '/wmp';
+	url.pathname += url.pathname.endsWith('/') ? 'wmp' : '/wmp';
 	const endpoint = url.href;
 	const flowId = crypto.randomUUID();
 	const stop = new AbortController();
@@ -87,9 +88,9 @@ export async function createWmpPresentation(
 	let stage: Stage = 'idle';
 	let child: string;
 	let trust: Fields;
-	let waiting: { expect: Expect; resolve(payload: Fields): void };
+	let waiting: { expect: Expect; resolve(payload: Fields): void } | undefined;
 	let timer: ReturnType<typeof setTimeout>;
-	let cleanup: Promise<void>;
+	let cleanup: Promise<void> | undefined;
 	let started = false;
 	let terminal = false;
 
@@ -97,18 +98,19 @@ export async function createWmpPresentation(
 		return JSON.stringify({ jsonrpc: '2.0', method, id, params: { wmp: { version, session_id: sessionId }, ...params } });
 	}
 
+	// Best effort, using only the original session's credentials. Never issue another token here.
+	async function finish(body: string) {
+		try {
+			const response = await fetch(endpoint, { ...common, headers, method: 'POST', body, signal: AbortSignal.timeout(3000) });
+			await response.body?.cancel();
+		} catch { /* The engine also expires abandoned sessions. */ }
+	}
+
 	function dispose(reason?: unknown) {
-		if (cleanup) return cleanup;
+		if (cleanup !== undefined) return cleanup;
 		stage = 'closed';
 		clearTimeout(timer);
 		signal.removeEventListener('abort', abort);
-		// Best effort, using only the original session's credentials. Never issue another token here.
-		async function finish(body: string) {
-			try {
-				const response = await fetch(endpoint, { ...common, headers, method: 'POST', body, signal: AbortSignal.timeout(3000) });
-				await response.body?.cancel();
-			} catch { /* The engine also expires abandoned sessions. */ }
-		}
 		// Aborting the wallet may call cancel() synchronously.
 		cleanup = Promise.resolve().then(async () => {
 			if (!sessionId) return;
@@ -169,6 +171,17 @@ export async function createWmpPresentation(
 		return result;
 	}
 
+	function awaitingConsent(progress: Fields, expected: Expect) {
+		if (progress.step === 'trust_evaluated') {
+			requireFrame(expected === 'match' && !trust);
+			trust = object(progress.payload);
+			requireFrame(trust.verifier_trust === 'permit');
+		}
+		if (progress.step !== 'awaiting_consent') return false;
+		requireFrame(expected === 'consent' && object(progress.payload).verifier_trust === 'permit');
+		return true;
+	}
+
 	function receive(event: Fields) {
 		check();
 		requireFrame(waiting && event.jsonrpc === '2.0' && !('id' in event));
@@ -185,13 +198,7 @@ export async function createWmpPresentation(
 		} else {
 			correlated(p);
 			if (event.method === 'wmp.flow.progress') {
-				if (p.step === 'trust_evaluated') {
-					requireFrame(expect === 'match' && !trust);
-					trust = object(p.payload);
-					requireFrame(trust.verifier_trust === 'permit');
-				}
-				if (p.step !== 'awaiting_consent') return;
-				requireFrame(expect === 'consent' && object(p.payload).verifier_trust === 'permit');
+				if (!awaitingConsent(p, expect)) return;
 				resolve({});
 			} else if (expect === 'refused') {
 				requireFrame(event.method === 'wmp.flow.error' && p.code === -31006);
@@ -221,7 +228,7 @@ export async function createWmpPresentation(
 			if (expect === 'complete' || expect === 'refused') await dispose();
 			else {
 				stage = expect;
-				timeout(expect === 'consent' ? 300_000 : expect === 'sign' ? 180_000 : 30_000);
+				timeout(stepTimeout[expect]);
 			}
 			return params;
 		} catch (error) {
