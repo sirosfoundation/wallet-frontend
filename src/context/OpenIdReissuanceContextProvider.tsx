@@ -88,7 +88,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 		setReissuer(instance);
 
 		return () => {
-			instance?.dispose();
+			instance.dispose();
 			setReissuer(null);
 		};
 	}, [isLoggedIn]);
