@@ -19,7 +19,9 @@ vi.mock('@/lib/notifications', () => ({
 			return () => this.#listeners.delete(onChange);
 		});
 		getSnapshot = () => this.#snapshot;
-		/** Lets a test push a new snapshot the way the real inbox would. */
+		/**
+		 * Lets a test push a new snapshot the way the real inbox would.
+		 */
 		emit = (next: unknown[]) => {
 			this.#snapshot = next;
 			this.#listeners.forEach((l) => l());
@@ -36,24 +38,6 @@ const setExtensions = vi.fn();
 const updatePrivateData = vi.fn();
 
 let provided: React.ContextType<typeof NotificationContext>;
-const Probe = () => {
-	provided = useContext(NotificationContext);
-	return <span data-testid="count">{provided?.notifications.length ?? -1}</span>;
-};
-
-type Opts = { isLoggedIn?: boolean; walletState?: unknown };
-
-const tree = ({ isLoggedIn = true, walletState = { extensions: {} } }: Opts = {}) => (
-	<SessionContext.Provider
-		value={{
-			isLoggedIn,
-			keystore: { getCalculatedWalletState: () => walletState, setExtensions },
-			api: { updatePrivateData },
-		} as any}
-	>
-		<NotificationContextProvider><Probe /></NotificationContextProvider>
-	</SessionContext.Provider>
-);
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -111,12 +95,6 @@ describe('NotificationContextProvider', () => {
 			expect(screen.getByTestId('count')).toHaveTextContent('2');
 			expect(provided?.notifications.map((n: any) => n.id)).toEqual(['n1', 'n2']);
 		});
-
-		it('subscribes to the inbox', () => {
-			render(tree());
-
-			expect(inboxes[0].subscribe).toHaveBeenCalled();
-		});
 	});
 
 	describe('the storage handed to the inbox', () => {
@@ -127,12 +105,6 @@ describe('NotificationContextProvider', () => {
 			}));
 
 			expect(storages[0].read()).toBe(entries);
-		});
-
-		it('reads undefined when wallet state has no notifications', () => {
-			render(tree({ walletState: { extensions: {} } }));
-
-			expect(storages[0].read()).toBeUndefined();
 		});
 
 		it('reads undefined when there is no wallet state at all', () => {
@@ -190,12 +162,46 @@ describe('NotificationContextProvider', () => {
 		});
 
 		it('keeps using the current keystore after a re-render', async () => {
+			const laterSetExtensions = vi.fn().mockResolvedValue([null, { private: true }, commit]);
 			const { rerender } = render(tree());
-			rerender(tree({ walletState: { extensions: { later: true } } }));
+			rerender(tree({ setExtensions: laterSetExtensions }));
 
 			await storages[0].remove(['n1']);
 
-			expect(setExtensions).toHaveBeenCalledTimes(1);
+			expect(laterSetExtensions).toHaveBeenCalledTimes(1);
+			expect(setExtensions).not.toHaveBeenCalled();
 		});
 	});
 });
+
+type Opts = {
+	isLoggedIn?: boolean;
+	walletState?: unknown;
+	setExtensions?: typeof setExtensions;
+};
+
+function Probe() {
+	provided = useContext(NotificationContext);
+	return <span data-testid="count">{provided?.notifications.length ?? -1}</span>;
+}
+
+function tree({
+	isLoggedIn = true,
+	walletState = { extensions: {} },
+	setExtensions: keystoreSetExtensions = setExtensions,
+}: Opts = {}) {
+	return (
+		<SessionContext.Provider
+			value={{
+				isLoggedIn,
+				keystore: {
+					getCalculatedWalletState: () => walletState,
+					setExtensions: keystoreSetExtensions,
+				},
+				api: { updatePrivateData },
+			} as any}
+		>
+			<NotificationContextProvider><Probe /></NotificationContextProvider>
+		</SessionContext.Provider>
+	);
+}

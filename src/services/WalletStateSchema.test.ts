@@ -1,7 +1,14 @@
-import { assert, describe, expect, it } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { CredentialKeyPair } from "./keystore";
 import { addAlterSettingsEvent, addDeleteBatchEvents, addDeleteCredentialEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, addSetExtensionEvent, CurrentSchema, findMergeBase, foldNextEvent, foldOldEventsIntoBaseState, foldState, mergeEventHistories, SchemaV1, WalletStateExtension } from "./WalletStateSchema";
 import { jsonParseTaggedBinary, last } from '@/lib/utils';
+
+const config = vi.hoisted(() => ({ PRESERVE_PRESENTATION_HISTORY: false }));
+vi.mock('@/config', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	// A getter, so each test can pick the deployment setting.
+	get PRESERVE_PRESENTATION_HISTORY() { return config.PRESERVE_PRESENTATION_HISTORY; },
+}));
 
 
 describe("The current WalletStateSchema version", () => {
@@ -748,61 +755,10 @@ describe("addSetExtensionEvent", () => {
 	});
 });
 
-function empty(): CurrentSchema.WalletStateContainer {
-	return CurrentSchema.WalletStateOperations.initialWalletStateContainer();
-}
-
-let nextSetExtensionEventId = 1;
-function setExtension(fields: object, schemaVersion: number) {
-	const eventId = nextSetExtensionEventId++;
-	return { type: "set_extension", schemaVersion, eventId, parentHash: "", timestampSeconds: 100 + eventId, namespace: "ns", ...fields };
-}
-
-// A container that branches off the empty initial container, with a valid event chain.
-async function branch(events: object[]): Promise<CurrentSchema.WalletStateContainer> {
-	const container = CurrentSchema.WalletStateOperations.initialWalletStateContainer();
-	let parentHash = container.lastEventHash;
-	for (const e of events) {
-		const linked = { ...e, parentHash } as CurrentSchema.WalletSessionEvent;
-		container.events.push(linked);
-		parentHash = await CurrentSchema.WalletStateOperations.calculateEventHash(linked);
-	}
-	return container;
-}
-
 describe("addDeleteBatchEvents", () => {
-	const KEYPAIR = {} as CredentialKeyPair;
-
-	const notification = (batchId: number) => JSON.stringify({
-		id: `n-${batchId}`,
-		type: 'credential-changed',
-		subject: { kind: 'credential', id: String(batchId) },
+	afterEach(() => {
+		config.PRESERVE_PRESENTATION_HISTORY = false;
 	});
-
-	/**
-	 * Two batches: 1 is the one being deleted, 2 survives. Each has its own
-	 * keypair, refresh entry, notification and presentation.
-	 */
-	async function seed() {
-		let container: CurrentSchema.WalletStateContainer =
-			CurrentSchema.WalletStateOperations.initialWalletStateContainer();
-
-		container = await addNewKeypairEvent(container, 'kid-1', KEYPAIR);
-		container = await addNewKeypairEvent(container, 'kid-2', KEYPAIR);
-		container = await addNewCredentialEvent(container, 'c1a', 'mso_mdoc', 'kid-1', 1, '', '', 0, 101);
-		container = await addNewCredentialEvent(container, 'c1b', 'mso_mdoc', 'kid-1', 1, '', '', 1, 102);
-		container = await addNewCredentialEvent(container, 'c2', 'mso_mdoc', 'kid-2', 2, '', '', 0, 201);
-
-		container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '1', 'refresh-1');
-		container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '2', 'refresh-2');
-		container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-1', notification(1));
-		container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-2', notification(2));
-
-		container = await addNewPresentationEvent(container, 1, 'p1', [101], 1000, 'verifier');
-		container = await addNewPresentationEvent(container, 2, 'p2', [201], 1000, 'verifier');
-
-		return container;
-	}
 
 	it("deletes every credential in the batch and leaves the others", async () => {
 		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
@@ -839,9 +795,11 @@ describe("addDeleteBatchEvents", () => {
 			CurrentSchema.WalletStateOperations.initialWalletStateContainer();
 		container = await addNewCredentialEvent(container, 'c9', 'mso_mdoc', 'kid-9', 9, '', '', 0, 901);
 
-		const state = foldState(await addDeleteBatchEvents(container, 9));
+		const deleted = await addDeleteBatchEvents(container, 9);
 
-		expect(state.credentials).toEqual([]);
+		expect(foldState(deleted).credentials).toEqual([]);
+		expect(deleted.events.slice(container.events.length).map((e) => e.type))
+			.toEqual(['delete_credential', 'delete_keypair']);
 	});
 
 	it("deletes the batch's notifications when nothing replaces it", async () => {
@@ -872,10 +830,18 @@ describe("addDeleteBatchEvents", () => {
 		expect(state.extensions?.[WalletStateExtension.NOTIFICATIONS]?.['broken']).toBe('not json');
 	});
 
-	it("deletes presentations that used the batch", async () => {
+	it("deletes presentations that used the batch when history is not preserved", async () => {
 		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
 
 		expect(state.presentations.map((p) => p.data)).toEqual(['p2']);
+	});
+
+	it("keeps presentations on a plain delete when history is preserved", async () => {
+		config.PRESERVE_PRESENTATION_HISTORY = true;
+
+		const state = foldState(await addDeleteBatchEvents(await seed(), 1));
+
+		expect(state.presentations.map((p) => p.data).sort()).toEqual(['p1', 'p2']);
 	});
 
 	it("keeps presentation history when the batch is being replaced", async () => {
@@ -885,11 +851,66 @@ describe("addDeleteBatchEvents", () => {
 	});
 
 	it("is a no-op for a batch that does not exist", async () => {
-		const before = foldState(await seed());
-		const after = foldState(await addDeleteBatchEvents(await seed(), 999));
+		const container = await seed();
 
-		expect(after.credentials.map((c) => c.credentialId))
-			.toEqual(before.credentials.map((c) => c.credentialId));
-		expect(after.presentations).toHaveLength(before.presentations.length);
+		const after = await addDeleteBatchEvents(container, 999);
+
+		expect(after.events).toHaveLength(container.events.length);
 	});
 });
+
+function empty(): CurrentSchema.WalletStateContainer {
+	return CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+}
+
+let nextSetExtensionEventId = 1;
+function setExtension(fields: object, schemaVersion: number) {
+	const eventId = nextSetExtensionEventId++;
+	return { type: "set_extension", schemaVersion, eventId, parentHash: "", timestampSeconds: 100 + eventId, namespace: "ns", ...fields };
+}
+
+// A container that branches off the empty initial container, with a valid event chain.
+async function branch(events: object[]): Promise<CurrentSchema.WalletStateContainer> {
+	const container = CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+	let parentHash = container.lastEventHash;
+	for (const e of events) {
+		const linked = { ...e, parentHash } as CurrentSchema.WalletSessionEvent;
+		container.events.push(linked);
+		parentHash = await CurrentSchema.WalletStateOperations.calculateEventHash(linked);
+	}
+	return container;
+}
+
+function notification(batchId: number): string {
+	return JSON.stringify({
+		id: `n-${batchId}`,
+		type: 'credential-changed',
+		subject: { kind: 'credential', id: String(batchId) },
+	});
+}
+
+/**
+ * Two batches: 1 is the one being deleted, 2 survives. Each has its own
+ * keypair, refresh entry, notification and presentation.
+ */
+async function seed(): Promise<CurrentSchema.WalletStateContainer> {
+	const keypair = {} as CredentialKeyPair;
+	let container: CurrentSchema.WalletStateContainer =
+		CurrentSchema.WalletStateOperations.initialWalletStateContainer();
+
+	container = await addNewKeypairEvent(container, 'kid-1', keypair);
+	container = await addNewKeypairEvent(container, 'kid-2', keypair);
+	container = await addNewCredentialEvent(container, 'c1a', 'mso_mdoc', 'kid-1', 1, '', '', 0, 101);
+	container = await addNewCredentialEvent(container, 'c1b', 'mso_mdoc', 'kid-1', 1, '', '', 1, 102);
+	container = await addNewCredentialEvent(container, 'c2', 'mso_mdoc', 'kid-2', 2, '', '', 0, 201);
+
+	container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '1', 'refresh-1');
+	container = await addSetExtensionEvent(container, WalletStateExtension.OID4VCI_REFRESH, '2', 'refresh-2');
+	container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-1', notification(1));
+	container = await addSetExtensionEvent(container, WalletStateExtension.NOTIFICATIONS, 'n-2', notification(2));
+
+	container = await addNewPresentationEvent(container, 1, 'p1', [101], 1000, 'verifier');
+	container = await addNewPresentationEvent(container, 2, 'p2', [201], 1000, 'verifier');
+
+	return container;
+}

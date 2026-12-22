@@ -11,8 +11,6 @@ const BASE = {
 	credentialConfigurationId: 'pid_mdoc',
 };
 
-const value = (entry: Record<string, unknown>) => JSON.stringify(entry);
-
 describe('parseOID4VCIRefreshEntry', () => {
 	it('returns undefined for a missing value', () => {
 		expect(parseOID4VCIRefreshEntry(undefined)).toBeUndefined();
@@ -106,3 +104,7 @@ describe('serializeOID4VCIRefreshEntry', () => {
 			.toMatchObject(entry);
 	});
 });
+
+function value(entry: Record<string, unknown>): string {
+	return JSON.stringify(entry);
+}

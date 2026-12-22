@@ -1,5 +1,5 @@
 import React, { useContext } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import SessionContext from '@/context/SessionContext';
 import CredentialsContext from '@/context/CredentialsContext';
@@ -50,50 +50,16 @@ vi.mock('@/logger', () => ({ logger: { warn: vi.fn(), debug: vi.fn(), error: vi.
 const unblockUpdates = vi.fn();
 const blockUpdates = vi.fn(() => unblockUpdates);
 
-type Opts = {
-	isLoggedIn?: boolean;
-	isOnline?: boolean | null;
-	isSafeToUpdate?: boolean;
-	vcEntityList?: unknown;
-	walletState?: unknown;
-};
-
-/** Surfaces whatever the provider puts on the context. */
-const Probe = () => {
-	const reissuer = useContext(OpenIdReissuanceContext);
-	return <span data-testid="probe">{reissuer ? 'present' : 'absent'}</span>;
-};
-
-const tree = ({
-	isLoggedIn = true,
-	isOnline = true,
-	isSafeToUpdate = true,
-	vcEntityList = [{ batchId: 1 }] as unknown,
-	walletState = { extensions: {} } as unknown,
-}: Opts = {}) => (
-	<StatusContext.Provider value={{ isOnline, isSafeToUpdate, blockUpdates } as any}>
-		<SessionContext.Provider
-			value={{
-				isLoggedIn,
-				keystore: { getCalculatedWalletState: () => walletState },
-			} as any}
-		>
-			<CredentialsContext.Provider value={{ vcEntityList } as any}>
-				<OpenIdReissuanceContextProvider>
-					<Probe />
-				</OpenIdReissuanceContextProvider>
-			</CredentialsContext.Provider>
-		</SessionContext.Provider>
-	</StatusContext.Provider>
-);
-
-const renderProvider = (opts: Opts = {}) => render(tree(opts));
-
 beforeEach(() => {
 	vi.clearAllMocks();
 	instances.length = 0;
 	calls.length = 0;
 	reissueOptions.length = 0;
+});
+
+afterEach(() => {
+	// Tests shadow the prototype getter with an own property.
+	Reflect.deleteProperty(document, 'visibilityState');
 });
 
 describe('OpenIdReissuanceContextProvider', () => {
@@ -137,24 +103,11 @@ describe('OpenIdReissuanceContextProvider', () => {
 	});
 
 	describe('state pushed into the reissuer', () => {
-		it('passes the credential list', () => {
-			const vcEntityList = [{ batchId: 7 }];
-			renderProvider({ vcEntityList });
-
-			expect(instances[0].setCredentials).toHaveBeenCalledWith(vcEntityList);
-		});
-
-		it('does not push a missing credential list', () => {
+		it('pushes an empty list while credentials are still loading', () => {
 			// null, not undefined: a default parameter would fill undefined back in.
 			renderProvider({ vcEntityList: null });
 
-			expect(instances[0].setCredentials).not.toHaveBeenCalled();
-		});
-
-		it.each([true, false])('passes isSafeToUpdate=%s as canRun', (isSafeToUpdate) => {
-			renderProvider({ isSafeToUpdate });
-
-			expect(instances[0].setCanRun).toHaveBeenCalledWith(isSafeToUpdate);
+			expect(instances[0].setCredentials).toHaveBeenCalledWith([]);
 		});
 
 		it.each([true, false])('passes isOnline=%s', (isOnline) => {
@@ -163,14 +116,10 @@ describe('OpenIdReissuanceContextProvider', () => {
 			expect(instances[0].setOnline).toHaveBeenCalledWith(isOnline);
 		});
 
-		// Documents the ordering flagged in review: canRun arrives before the
-		// real online state, and `null` is forwarded verbatim while the first
-		// connectivity probe is still outstanding. Change this expectation
-		// deliberately when that is fixed; see OpenIdReissuer's #online default.
-		it('pushes credentials, then canRun, then online', () => {
+		it('pushes online and credentials before canRun, treating an unknown online state as online', () => {
 			renderProvider({ isOnline: null });
 
-			expect(calls).toEqual(['setCredentials', 'setCanRun:true', 'setOnline:null']);
+			expect(calls).toEqual(['setOnline:true', 'setCredentials', 'setCanRun:true']);
 		});
 	});
 
@@ -327,3 +276,48 @@ describe('OpenIdReissuanceContextProvider', () => {
 		});
 	});
 });
+
+type Opts = {
+	isLoggedIn?: boolean;
+	isOnline?: boolean | null;
+	isSafeToUpdate?: boolean;
+	vcEntityList?: unknown;
+	walletState?: unknown;
+};
+
+/**
+ * Surfaces whatever the provider puts on the context.
+ */
+function Probe() {
+	const reissuer = useContext(OpenIdReissuanceContext);
+	return <span data-testid="probe">{reissuer ? 'present' : 'absent'}</span>;
+}
+
+function tree({
+	isLoggedIn = true,
+	isOnline = true,
+	isSafeToUpdate = true,
+	vcEntityList = [{ batchId: 1 }] as unknown,
+	walletState = { extensions: {} } as unknown,
+}: Opts = {}) {
+	return (
+		<StatusContext.Provider value={{ isOnline, isSafeToUpdate, blockUpdates } as any}>
+			<SessionContext.Provider
+				value={{
+					isLoggedIn,
+					keystore: { getCalculatedWalletState: () => walletState },
+				} as any}
+			>
+				<CredentialsContext.Provider value={{ vcEntityList } as any}>
+					<OpenIdReissuanceContextProvider>
+						<Probe />
+					</OpenIdReissuanceContextProvider>
+				</CredentialsContext.Provider>
+			</SessionContext.Provider>
+		</StatusContext.Provider>
+	);
+}
+
+function renderProvider(opts: Opts = {}) {
+	return render(tree(opts));
+}

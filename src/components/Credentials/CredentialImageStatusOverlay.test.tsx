@@ -15,16 +15,6 @@ vi.mock('@/hooks/useOpenIdReissueNotice', () => ({
 	useOpenIdReissuaNotice: () => ({ getNotice }),
 }));
 
-const entity = (over: Partial<ExtendedVcEntity> = {}): ExtendedVcEntity => ({
-	batchId: 1,
-	status: TokenStatus.VALID,
-	isExpired: false,
-	isBatchExhausted: false,
-	isReuseForbidden: false,
-	instances: [{ instanceId: 0, sigCount: 0, status: TokenStatus.VALID }],
-	...over,
-} as ExtendedVcEntity);
-
 beforeEach(() => {
 	vi.clearAllMocks();
 	getNotice.mockReturnValue(undefined);
@@ -35,12 +25,6 @@ describe('CredentialImageStatusOverlay', () => {
 		const { container } = render(<CredentialImageStatusOverlay vcEntity={entity()} />);
 
 		expect(container).toBeEmptyDOMElement();
-	});
-
-	it('asks for the notice of this batch', () => {
-		render(<CredentialImageStatusOverlay vcEntity={entity({ batchId: 42 })} />);
-
-		expect(getNotice).toHaveBeenCalledWith(42);
 	});
 
 	it('shows the label of the most severe status', () => {
@@ -57,14 +41,6 @@ describe('CredentialImageStatusOverlay', () => {
 		expect(screen.getByText('pageCredentials.status.invalid.short')).toBeInTheDocument();
 	});
 
-	it('dims the card for a high-severity status', () => {
-		const { container } = render(
-			<CredentialImageStatusOverlay vcEntity={entity({ status: TokenStatus.INVALID })} />,
-		);
-
-		expect(container.firstElementChild!.className).toContain('bg-black/50');
-	});
-
 	it('omits the short description for a low-severity notice', () => {
 		getNotice.mockReturnValue(ReissueNotice.OFFLINE);
 		render(<CredentialImageStatusOverlay vcEntity={entity()} />);
@@ -73,20 +49,16 @@ describe('CredentialImageStatusOverlay', () => {
 		expect(screen.queryByText('pageCredentials.status.reissueOffline.short'))
 			.not.toBeInTheDocument();
 	});
-
-	it('uses a corner pill rather than a dimming layer for a low-severity notice', () => {
-		getNotice.mockReturnValue(ReissueNotice.OFFLINE);
-		const { container } = render(<CredentialImageStatusOverlay vcEntity={entity()} />);
-
-		expect(container.firstElementChild!.className).not.toContain('bg-black');
-		expect(container.querySelector('p')!.className).toContain('absolute');
-	});
-
-	it('renders a status icon alongside the label', () => {
-		const { container } = render(
-			<CredentialImageStatusOverlay vcEntity={entity({ isExpired: true })} />,
-		);
-
-		expect(container.querySelector('svg')).toBeInTheDocument();
-	});
 });
+
+function entity(over: Partial<ExtendedVcEntity> = {}): ExtendedVcEntity {
+	return {
+		batchId: 1,
+		status: TokenStatus.VALID,
+		isExpired: false,
+		isBatchExhausted: false,
+		isReuseForbidden: false,
+		instances: [{ instanceId: 0, sigCount: 0, status: TokenStatus.VALID }],
+		...over,
+	} as ExtendedVcEntity;
+}

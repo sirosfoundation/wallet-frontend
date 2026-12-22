@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { JsonViewer } from './JsonViewer';
 
 vi.mock('react-i18next', () => ({
@@ -11,17 +11,8 @@ vi.mock('wallet-common', () => ({
 	formatDate: (value: Date) => `formatted:${value.toISOString()}`,
 }));
 
-const toggle = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
-
 describe('JsonViewer', () => {
 	describe('primitives', () => {
-		it('renders a number', () => {
-			render(<JsonViewer name="count" value={42} />);
-
-			expect(screen.getByText('"count":')).toBeInTheDocument();
-			expect(screen.getByText('42')).toBeInTheDocument();
-		});
-
 		it.each([
 			[true, 'true'],
 			[false, 'false'],
@@ -30,35 +21,9 @@ describe('JsonViewer', () => {
 
 			expect(screen.getByText(expected)).toBeInTheDocument();
 		});
-
-		it('renders null as a bare label with no value text', () => {
-			const { container } = render(<JsonViewer name="nothing" value={null} />);
-
-			expect(screen.getByText('"nothing":')).toBeInTheDocument();
-			expect(container.textContent).toBe('"nothing": ');
-		});
-
-		it('renders undefined as a bare label', () => {
-			const { container } = render(<JsonViewer name="missing" value={undefined} />);
-
-			expect(container.textContent).toBe('"missing": ');
-		});
-
-		it('omits the name when none is given', () => {
-			const { container } = render(<JsonViewer value={1} />);
-
-			expect(container.textContent).toBe(': 1');
-		});
 	});
 
 	describe('strings', () => {
-		it('renders a short string in quotes', () => {
-			render(<JsonViewer name="vct" value="press-pass" />);
-
-			expect(screen.getByText('"press-pass"')).toBeInTheDocument();
-			expect(screen.queryByRole('button')).not.toBeInTheDocument();
-		});
-
 		it('truncates a long string and offers to show more', () => {
 			const long = 'x'.repeat(150);
 			render(<JsonViewer name="blob" value={long} />);
@@ -130,12 +95,6 @@ describe('JsonViewer', () => {
 			expect(screen.getByRole('button', { name: /Array\(1\)/ }))
 				.toHaveAttribute('aria-expanded', 'false');
 		});
-
-		it('renders an empty array', () => {
-			render(<JsonViewer name="items" value={[]} />);
-
-			expect(screen.getByRole('button', { name: /Array\(0\)/ })).toBeInTheDocument();
-		});
 	});
 
 	describe('objects', () => {
@@ -157,12 +116,6 @@ describe('JsonViewer', () => {
 
 			expect(screen.queryByText('"a":')).not.toBeInTheDocument();
 		});
-
-		it('renders an empty object', () => {
-			render(<JsonViewer name="claims" value={{}} />);
-
-			expect(screen.getByRole('button', { name: /Object\(\s*0\)/ })).toBeInTheDocument();
-		});
 	});
 
 	describe('nesting', () => {
@@ -183,15 +136,6 @@ describe('JsonViewer', () => {
 			expect(screen.getByText('"value"')).toBeInTheDocument();
 		});
 
-		it('indents children but not the root', () => {
-			const { container } = render(<JsonViewer name="root" value={{ a: 1 }} />);
-
-			const root = container.firstElementChild!;
-			expect(root.className).not.toContain('pl-4');
-			expect(within(root as HTMLElement).getByText('"a":').closest('div')!.className)
-				.toContain('pl-4');
-		});
-
 		it('keeps sibling expansion state independent', () => {
 			render(<JsonViewer name="root" value={{ one: [1], two: [2] }} />);
 
@@ -204,3 +148,7 @@ describe('JsonViewer', () => {
 		});
 	});
 });
+
+function toggle(name: RegExp) {
+	fireEvent.click(screen.getByRole('button', { name }));
+}

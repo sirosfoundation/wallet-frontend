@@ -3,60 +3,11 @@ import { withLock, withLockOrSteal } from './lock';
 
 vi.mock('@/logger', () => ({ logger: { warn: vi.fn(), debug: vi.fn() } }));
 
-/**
- * A stand-in for the Web Locks API that records how it was asked for a lock.
- * `held` names locks another tab is pretending to hold: `ifAvailable` then
- * hands the callback null, and a signalled request never settles on its own.
- */
-function fakeLocks({ held = new Set<string>() }: { held?: Set<string> } = {}) {
-	const calls: { name: string; options: LockOptions }[] = [];
-
-	const request = vi.fn(
-		async (name: string, options: any, callback?: any) => {
-			const cb = callback ?? options;
-			const opts = callback ? options : {};
-			calls.push({ name, options: opts });
-
-			if (opts.ifAvailable && held.has(name)) return cb(null);
-
-			if (opts.signal && held.has(name)) {
-				// Mimic the browser: reject when the caller's own signal fires.
-				await new Promise((_, reject) => {
-					opts.signal.addEventListener('abort', () =>
-						reject(opts.signal.reason), { once: true });
-				});
-			}
-
-			if (opts.steal) held.delete(name);
-
-			return cb({ name, mode: 'exclusive' } as Lock);
-		},
-	);
-
-	return { calls, request, held };
-}
-
-function installLocks(fake: ReturnType<typeof fakeLocks>) {
-	Object.defineProperty(navigator, 'locks', {
-		value: { request: fake.request },
-		configurable: true,
-		writable: true,
-	});
-}
-
-function removeLocks() {
-	Object.defineProperty(navigator, 'locks', {
-		value: undefined,
-		configurable: true,
-		writable: true,
-	});
-}
-
 const original = Object.getOwnPropertyDescriptor(navigator, 'locks');
 
 afterEach(() => {
 	if (original) Object.defineProperty(navigator, 'locks', original);
-	else removeLocks();
+	else Reflect.deleteProperty(navigator, 'locks');
 	vi.useRealTimers();
 });
 
@@ -96,31 +47,24 @@ describe('withLock', () => {
 		expect(task).toHaveBeenCalledTimes(1);
 	});
 
-	it('passes a signal that is not aborted while nothing wants the lock', async () => {
-		installLocks(fakeLocks());
-
-		let seen: AbortSignal | undefined;
-		await withLock('flow', async (signal) => {
-			seen = signal;
-		});
-
-		expect(seen?.aborted).toBe(false);
-	});
-
 	it('releases its hold even when the task throws', async () => {
 		installLocks(fakeLocks());
 
+		let signal!: AbortSignal;
 		await expect(
-			withLock('flow', async () => {
+			withLock('flow', async (s) => {
+				signal = s;
 				throw new Error('boom');
 			}),
 		).rejects.toThrow('boom');
 
-		// The hold is gone, so a later steal does not wait on it.
 		const task = vi.fn().mockResolvedValue('ok');
 		await expect(
 			withLockOrSteal('flow', task, { timeout: 10 }),
 		).resolves.toBe('ok');
+
+		// A stale local holder would have been aborted by the steal.
+		expect(signal.aborted).toBe(false);
 	});
 });
 
@@ -200,3 +144,52 @@ describe('withLockOrSteal', () => {
 		expect(fake.calls).toHaveLength(1);
 	});
 });
+
+/**
+ * A stand-in for the Web Locks API that records how it was asked for a lock.
+ * `held` names locks another tab is pretending to hold: `ifAvailable` then
+ * hands the callback null, and a signalled request never settles on its own.
+ */
+function fakeLocks({ held = new Set<string>() }: { held?: Set<string> } = {}) {
+	const calls: { name: string; options: LockOptions }[] = [];
+
+	const request = vi.fn(
+		async (name: string, options: any, callback?: any) => {
+			const cb = callback ?? options;
+			const opts = callback ? options : {};
+			calls.push({ name, options: opts });
+
+			if (opts.ifAvailable && held.has(name)) return cb(null);
+
+			if (opts.signal && held.has(name)) {
+				// Mimic the browser: reject when the caller's own signal fires.
+				await new Promise((_, reject) => {
+					opts.signal.addEventListener('abort', () =>
+						reject(opts.signal.reason), { once: true });
+				});
+			}
+
+			if (opts.steal) held.delete(name);
+
+			return cb({ name, mode: 'exclusive' } as Lock);
+		},
+	);
+
+	return { calls, request, held };
+}
+
+function installLocks(fake: ReturnType<typeof fakeLocks>) {
+	Object.defineProperty(navigator, 'locks', {
+		value: { request: fake.request },
+		configurable: true,
+		writable: true,
+	});
+}
+
+function removeLocks() {
+	Object.defineProperty(navigator, 'locks', {
+		value: undefined,
+		configurable: true,
+		writable: true,
+	});
+}

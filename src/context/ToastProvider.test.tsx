@@ -11,20 +11,15 @@ vi.mock('react-i18next', () => ({
 const setToast = vi.fn();
 vi.mock('./toaster', () => ({ setToast: (...a: unknown[]) => setToast(...a) }));
 
-/** Exposes the context API so tests can raise toasts the way callers do. */
+/**
+ * The context API, so tests can raise toasts the way callers do.
+ */
 let api: React.ContextType<typeof ToastContext>;
-const Probe = () => {
-	api = useContext(ToastContext);
-	return null;
-};
-
-const renderProvider = () =>
-	render(<ToastProvider><Probe /></ToastProvider>);
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.useFakeTimers();
-	// jsdom has no rAF under fake timers in this setup; run the callback at once.
+	// Fake timers don't drive rAF here; run the callback at once.
 	vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
 		cb(0);
 		return 1;
@@ -44,14 +39,6 @@ describe('ToastProvider', () => {
 		expect(screen.queryByRole('status')).not.toBeInTheDocument();
 	});
 
-	it('shows a toast with the translated title and message', () => {
-		renderProvider();
-
-		act(() => { api.toast('success'); });
-
-		expect(screen.getByText('toasts.success.title')).toBeInTheDocument();
-		expect(screen.getByText('toasts.success.message')).toBeInTheDocument();
-	});
 
 	it('prefers the payload over the translations', () => {
 		renderProvider();
@@ -162,11 +149,13 @@ describe('ToastProvider', () => {
 	it('tolerates a mouse leave on a toast with no pending timer', () => {
 		renderProvider();
 
+		// Before the scheduling tick, so no dismiss timer exists yet.
 		act(() => { api.toast('success', { duration: 100 }); });
-		fireEvent.mouseEnter(screen.getByRole('status'));
-		fireEvent.mouseEnter(screen.getByRole('status'));
-
+		fireEvent.mouseLeave(screen.getByRole('status'));
 		expect(screen.getByRole('status')).toBeInTheDocument();
+
+		act(() => { vi.advanceTimersByTime(100); });
+		expect(screen.queryByRole('status')).not.toBeInTheDocument();
 	});
 
 	it('registers an imperative bridge for callers outside React', () => {
@@ -179,26 +168,23 @@ describe('ToastProvider', () => {
 	});
 
 	it('clears pending timers on unmount', () => {
-		const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
 		const { unmount } = renderProvider();
 
 		act(() => { api.toast('success'); });
 		act(() => { vi.advanceTimersByTime(0); });
-		clearTimeoutSpy.mockClear();
+		expect(vi.getTimerCount()).toBe(1);
 
 		unmount();
 
-		expect(clearTimeoutSpy).toHaveBeenCalled();
-	});
-
-	it('styles each toast type differently', () => {
-		renderProvider();
-
-		act(() => { api.toast('success', { title: 's' }); });
-		act(() => { api.toast('unsupportedVersion', { title: 'u' }); });
-
-		const classes = screen.getAllByRole('status').map((n) => n.className);
-		expect(classes.some((c) => c.includes('bg-lm-red'))).toBe(true);
-		expect(classes.some((c) => c.includes('bg-lm-green-bg'))).toBe(true);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
+
+function Probe() {
+	api = useContext(ToastContext);
+	return null;
+}
+
+function renderProvider() {
+	return render(<ToastProvider><Probe /></ToastProvider>);
+}

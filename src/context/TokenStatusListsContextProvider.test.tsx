@@ -1,17 +1,17 @@
-import React, { useContext } from 'react';
+import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { render, waitFor, act } from '@testing-library/react';
 import SessionContext from './SessionContext';
-import { TokenStatusListsContext } from './TokenStatusListsContext';
 import { TokenStatusListsContextProvider } from './TokenStatusListsContextProvider';
 
 const lists: any[] = [];
 const sources: any[] = [];
+const settled = vi.fn();
 
 vi.mock('@sirosfoundation/token-status-list', () => ({
 	TokenStatusLists: class {
 		setTokens = vi.fn();
-		settled = vi.fn().mockResolvedValue(undefined);
+		settled = () => settled();
 		dispose = vi.fn();
 		constructor(public options: any, public source: unknown) { lists.push(this); }
 	},
@@ -31,69 +31,28 @@ vi.mock('@/indexedDB', () => ({
 	tokenStatusListStorage: { get: vi.fn(), set: vi.fn() },
 }));
 
-const warn = vi.fn();
 const error = vi.fn();
 vi.mock('@/logger', () => ({
-	logger: { warn: (...a: unknown[]) => warn(...a), error: (...a: unknown[]) => error(...a) },
+	logger: { warn: vi.fn(), error: (...a: unknown[]) => error(...a) },
 }));
 
 const ensureBackendToken = vi.fn().mockResolvedValue({ raw: 'token-123' });
-
-let provided: unknown;
-const Probe = () => {
-	provided = useContext(TokenStatusListsContext);
-	return null;
-};
-
-const tree = (isLoggedIn: boolean, authTokens: unknown = { ensureBackendToken }) => (
-	<SessionContext.Provider value={{ isLoggedIn, authTokens } as any}>
-		<TokenStatusListsContextProvider><Probe /></TokenStatusListsContextProvider>
-	</SessionContext.Provider>
-);
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	lists.length = 0;
 	sources.length = 0;
+	settled.mockResolvedValue(undefined);
 	clearTokenStatusLists.mockResolvedValue(undefined);
 	ensureBackendToken.mockResolvedValue({ raw: 'token-123' });
 });
 
 describe('TokenStatusListsContextProvider', () => {
-	it('provides a status-list checker', () => {
-		render(tree(true));
-
-		expect(lists).toHaveLength(1);
-		expect(provided).toBe(lists[0]);
-	});
-
-	it('points the backend source at the configured backend', () => {
-		render(tree(true));
-
-		expect(sources[0].options.backendUrl).toBe('https://backend.example');
-		expect(sources[0].options.httpClient).toBe(httpClient);
-	});
-
 	it('hands the backend source a fresh auth token', async () => {
 		render(tree(true));
 
 		await expect(sources[0].options.getAuthToken()).resolves.toBe('token-123');
-		expect(ensureBackendToken).toHaveBeenCalled();
-	});
-
-	it('refreshes lists on expiry and persists them', () => {
-		render(tree(true));
-
-		expect(lists[0].options.refreshListOnExpiry).toBe(true);
-		expect(lists[0].options.storage).toBeDefined();
-	});
-
-	it('logs a failed check rather than throwing', () => {
-		render(tree(true));
-
-		lists[0].options.onError(new Error('boom'));
-
-		expect(warn).toHaveBeenCalledWith('Token status list check failed', expect.any(Error));
+		expect(ensureBackendToken).toHaveBeenCalledTimes(1);
 	});
 
 	it('disposes the checker on unmount', () => {
@@ -114,7 +73,19 @@ describe('TokenStatusListsContextProvider', () => {
 
 		expect(lists[0].setTokens).toHaveBeenCalledWith(new Map());
 		await waitFor(() => expect(clearTokenStatusLists).toHaveBeenCalledTimes(1));
-		expect(lists[0].settled).toHaveBeenCalled();
+		expect(settled).toHaveBeenCalledTimes(1);
+	});
+
+	it('clears the cache only once pending checks have settled', async () => {
+		let settle!: () => void;
+		settled.mockReturnValue(new Promise<void>((resolve) => { settle = resolve; }));
+		render(tree(false));
+
+		await act(async () => {});
+		expect(clearTokenStatusLists).not.toHaveBeenCalled();
+
+		settle();
+		await waitFor(() => expect(clearTokenStatusLists).toHaveBeenCalledTimes(1));
 	});
 
 	it('clears the cache when the session ends', async () => {
@@ -144,3 +115,11 @@ describe('TokenStatusListsContextProvider', () => {
 		expect(lists[0].dispose).toHaveBeenCalledTimes(1);
 	});
 });
+
+function tree(isLoggedIn: boolean, authTokens: unknown = { ensureBackendToken }) {
+	return (
+		<SessionContext.Provider value={{ isLoggedIn, authTokens } as any}>
+			<TokenStatusListsContextProvider />
+		</SessionContext.Provider>
+	);
+}

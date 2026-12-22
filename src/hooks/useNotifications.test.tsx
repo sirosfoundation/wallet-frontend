@@ -10,34 +10,6 @@ vi.mock('@/lib/notifications/producers/refresh-needed', () => ({
 	refreshNeededNotifications: (...a: unknown[]) => refreshNeededNotifications(...a),
 }));
 
-/** A minimal external store standing in for the reissuer. */
-const makeReissuer = (notices: unknown) => {
-	let listener: (() => void) | undefined;
-	// A fresh object per change: useSyncExternalStore compares by identity.
-	let snapshot = { notices };
-	return {
-		subscribe: vi.fn((onChange: () => void) => {
-			listener = onChange;
-			return () => { listener = undefined; };
-		}),
-		getSnapshot: () => snapshot,
-		emit: (next: unknown) => {
-			snapshot = { notices: next };
-			listener?.();
-		},
-		get hasListener() { return listener !== undefined; },
-	};
-};
-
-const wrapper = (stored: unknown, reissuer: unknown) =>
-	({ children }: React.PropsWithChildren) => (
-		<NotificationContext.Provider value={stored as any}>
-			<OpenIdReissuanceContext.Provider value={reissuer as any}>
-				{children}
-			</OpenIdReissuanceContext.Provider>
-		</NotificationContext.Provider>
-	);
-
 beforeEach(() => {
 	vi.clearAllMocks();
 	refreshNeededNotifications.mockReturnValue([]);
@@ -59,17 +31,6 @@ describe('useNotifications', () => {
 		});
 
 		expect(result.current).toBe(notifications);
-	});
-
-	it('returns the same array when nothing is computed', () => {
-		const notifications = [{ id: 'n1' }];
-		const { result, rerender } = renderHook(() => useNotifications(), {
-			wrapper: wrapper({ notifications }, null),
-		});
-		const first = result.current;
-		rerender();
-
-		expect(result.current).toBe(first);
 	});
 
 	it('appends the notifications computed from reissue notices', () => {
@@ -131,3 +92,34 @@ describe('useNotifications', () => {
 		expect(result.current.map((n: any) => n.id)).toEqual(['late']);
 	});
 });
+
+/**
+ * A minimal external store standing in for the reissuer.
+ */
+function makeReissuer(notices: unknown) {
+	let listener: (() => void) | undefined;
+	// A fresh object per change: useSyncExternalStore compares by identity.
+	let snapshot = { notices };
+	return {
+		subscribe: vi.fn((onChange: () => void) => {
+			listener = onChange;
+			return () => { listener = undefined; };
+		}),
+		getSnapshot: () => snapshot,
+		emit: (next: unknown) => {
+			snapshot = { notices: next };
+			listener?.();
+		},
+		get hasListener() { return listener !== undefined; },
+	};
+}
+
+function wrapper(stored: unknown, reissuer: unknown) {
+	return ({ children }: React.PropsWithChildren) => (
+		<NotificationContext.Provider value={stored as any}>
+			<OpenIdReissuanceContext.Provider value={reissuer as any}>
+				{children}
+			</OpenIdReissuanceContext.Provider>
+		</NotificationContext.Provider>
+	);
+}

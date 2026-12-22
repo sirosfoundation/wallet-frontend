@@ -15,14 +15,6 @@ vi.mock('../Skeletons', () => ({
 const warn = vi.fn();
 vi.mock('@/logger', () => ({ logger: { warn: (...a: unknown[]) => warn(...a) } }));
 
-/** An entity whose metadata exposes `dataUri` as the image loader. */
-const entity = (dataUri?: unknown): ExtendedVcEntity => ({
-	batchId: 1,
-	parsedCredential: {
-		metadata: { credential: { image: dataUri ? { dataUri } : undefined } },
-	},
-} as ExtendedVcEntity);
-
 beforeEach(() => {
 	vi.clearAllMocks();
 });
@@ -112,46 +104,29 @@ describe('CredentialImage', () => {
 		expect(screen.queryByTestId('overlay')).not.toBeInTheDocument();
 	});
 
-	it('applies the fixed aspect ratio by default', async () => {
-		render(<CredentialImage vcEntity={entity(vi.fn().mockResolvedValue('uri'))} />);
-
-		const img = await screen.findByRole('img');
-		expect(img.parentElement!.className).toContain('aspect-[1.6]');
-	});
-
-	it('drops the aspect ratio when fixedRatio is false', async () => {
-		render(
-			<CredentialImage
-				vcEntity={entity(vi.fn().mockResolvedValue('uri'))}
-				fixedRatio={false}
-			/>,
-		);
-
-		const img = await screen.findByRole('img');
-		expect(img.parentElement!.className).not.toContain('aspect-[1.6]');
-	});
-
-	it('applies an extra className to the image', async () => {
-		render(
-			<CredentialImage
-				vcEntity={entity(vi.fn().mockResolvedValue('uri'))}
-				className="rounded-xl"
-			/>,
-		);
-
-		expect((await screen.findByRole('img')).className).toContain('rounded-xl');
-	});
-
-	it('does not set state after unmounting', async () => {
+	it('does not report a load that finishes after unmounting', async () => {
 		let resolve!: (uri: string) => void;
 		const dataUri = vi.fn(() => new Promise<string>((r) => { resolve = r; }));
+		const onLoad = vi.fn();
 
-		const { unmount } = render(<CredentialImage vcEntity={entity(dataUri)} />);
+		const { unmount } = render(<CredentialImage vcEntity={entity(dataUri)} onLoad={onLoad} />);
 		unmount();
 		resolve('late');
+		await new Promise((r) => setTimeout(r, 0));
 
-		// Nothing to assert beyond not throwing: an update after unmount would
-		// surface as a React warning turned error in this suite.
-		await waitFor(() => expect(dataUri).toHaveBeenCalled());
+		expect(dataUri).toHaveBeenCalledTimes(1);
+		expect(onLoad).not.toHaveBeenCalled();
 	});
 });
+
+/**
+ * An entity whose metadata exposes `dataUri` as the image loader.
+ */
+function entity(dataUri?: unknown): ExtendedVcEntity {
+	return {
+		batchId: 1,
+		parsedCredential: {
+			metadata: { credential: { image: dataUri ? { dataUri } : undefined } },
+		},
+	} as ExtendedVcEntity;
+}

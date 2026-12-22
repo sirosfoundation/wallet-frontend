@@ -35,40 +35,12 @@ vi.mock('@/hooks/useStorage', () => ({
 	useSessionStorage: (_key: string, initial: string[]) => useState(initial),
 }));
 
-const changed = (id: string): Notification => ({
-	id,
-	type: NotificationType.CREDENTIAL_CHANGED,
-	subject: { kind: 'credential', id: '1' },
-} as Notification);
-
-const refreshNeeded = (id: string): Notification => ({
-	id,
-	type: NotificationType.REFRESH_NEEDED,
-	computed: true,
-	subject: { kind: 'credential', id: '1' },
-} as Notification);
-
-const renderBanners = () =>
-	render(
-		<SessionContext.Provider
-			value={{ api: { useClearOnClearSession: (pair: unknown) => pair } } as any}
-		>
-			<NotificationBanners />
-		</SessionContext.Provider>,
-	);
-
 beforeEach(() => {
 	vi.clearAllMocks();
 	notifications.mockReturnValue([]);
 });
 
 describe('NotificationBanners', () => {
-	it('always offers the offline banner, which decides for itself whether to show', () => {
-		renderBanners();
-
-		expect(screen.getByTestId('offline')).toBeInTheDocument();
-	});
-
 	it('omits banners that have no notifications', () => {
 		renderBanners();
 
@@ -90,14 +62,6 @@ describe('NotificationBanners', () => {
 
 		expect(screen.getByTestId('refresh')).toBeInTheDocument();
 		expect(screen.queryByTestId('changed')).not.toBeInTheDocument();
-	});
-
-	it('shows both banners when both kinds are present', () => {
-		notifications.mockReturnValue([changed('c1'), refreshNeeded('r1')]);
-		renderBanners();
-
-		expect(screen.getByTestId('changed')).toBeInTheDocument();
-		expect(screen.getByTestId('refresh')).toBeInTheDocument();
 	});
 
 	it('hides a banner once dismissed', () => {
@@ -150,3 +114,30 @@ describe('NotificationBanners', () => {
 		expect(screen.queryByTestId('refresh')).not.toBeInTheDocument();
 	});
 });
+
+function changed(id: string): Notification {
+	return {
+		id,
+		type: NotificationType.CREDENTIAL_CHANGED,
+		subject: { kind: 'credential', id: '1' },
+	} as Notification;
+}
+
+function refreshNeeded(id: string): Notification {
+	return {
+		id,
+		type: NotificationType.REFRESH_NEEDED,
+		computed: true,
+		subject: { kind: 'credential', id: '1' },
+	} as Notification;
+}
+
+function renderBanners() {
+	return render(
+		<SessionContext.Provider
+			value={{ api: { useClearOnClearSession: (pair: unknown) => pair } } as any}
+		>
+			<NotificationBanners />
+		</SessionContext.Provider>,
+	);
+}

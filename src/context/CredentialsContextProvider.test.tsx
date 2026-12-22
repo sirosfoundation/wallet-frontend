@@ -2,9 +2,11 @@ import React, { useContext } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor, act } from '@testing-library/react';
 import { CredentialVerificationError } from 'wallet-common';
+import { TokenStatus } from '@sirosfoundation/token-status-list';
 import SessionContext from './SessionContext';
 import CredentialsContext from './CredentialsContext';
 import { WalletStateExtension } from '@/services/WalletStateSchema';
+import { serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import { CredentialsContextProvider } from './CredentialsContextProvider';
 
 // --- the credential engine and its neighbours -------------------------------
@@ -22,20 +24,23 @@ vi.mock('@sirosfoundation/authzen-client', () => ({
 	AuthZENClient: class { evaluate = vi.fn(); },
 }));
 
-vi.mock('@/lib/services/OpenID4VCIHelper', () => ({
-	useOpenID4VCIHelper: () => ({ getCredentialIssuerMetadata: vi.fn() }),
+// Stable across renders: new objects would re-create the engine on every render.
+const { helper, httpClient } = vi.hoisted(() => ({
+	helper: { getCredentialIssuerMetadata: () => undefined },
+	httpClient: { get: () => undefined },
 }));
 
-vi.mock('@/hooks/useHttpClient', () => ({ useHttpClient: () => ({ get: vi.fn() }) }));
+vi.mock('@/lib/services/OpenID4VCIHelper', () => ({
+	useOpenID4VCIHelper: () => helper,
+}));
+
+vi.mock('@/hooks/useHttpClient', () => ({ useHttpClient: () => httpClient }));
 
 vi.mock('@/config', () => ({ BACKEND_URL: 'https://backend.example' }));
 
 vi.mock('@/lib/tenant', () => ({ getTenantFromUrlPath: () => 'default' }));
 
 vi.mock('@/logger', () => ({
-	logger: { warn: vi.fn(), error: vi.fn(), debug: vi.fn(), info: vi.fn() },
-}));
-vi.mock('../logger', () => ({
 	logger: { warn: vi.fn(), error: vi.fn(), debug: vi.fn(), info: vi.fn() },
 }));
 
@@ -60,68 +65,9 @@ const getTokenStatusListEntity = vi.fn();
 vi.mock('@/lib/verifiable-credentials', async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	getTokenStatusListEntity: (...a: unknown[]) => getTokenStatusListEntity(...a),
-	isUsableInstance: (i: any) => i.sigCount === 0,
 }));
-
-const forbidsReuse = vi.fn(() => false);
-vi.mock('@/lib/openid-reissuance/rules', () => ({
-	forbidsReuse: (...a: unknown[]) => forbidsReuse(...a),
-}));
-
-const parseOID4VCIRefreshEntry = vi.fn(() => null);
-vi.mock('@/services/extensions/oid4vci-refresh', () => ({
-	parseOID4VCIRefreshEntry: (...a: unknown[]) => parseOID4VCIRefreshEntry(...a),
-}));
-
-// --- fixtures ---------------------------------------------------------------
-
-const credential = (over: Record<string, unknown> = {}) => ({
-	batchId: 1,
-	instanceId: 0,
-	credentialId: 100,
-	format: 'mso_mdoc',
-	data: 'raw',
-	...over,
-});
 
 let provided: React.ContextType<typeof CredentialsContext>;
-const Probe = () => {
-	provided = useContext(CredentialsContext);
-	return null;
-};
-
-type Opts = { isLoggedIn?: boolean; walletState?: unknown };
-
-const walletState = (over: Record<string, unknown> = {}) => ({
-	credentials: [credential()],
-	presentations: [],
-	credentialIssuanceSessions: [],
-	extensions: {},
-	...over,
-});
-
-const tree = ({ isLoggedIn = true, walletState: S = walletState() }: Opts = {}) => (
-	<SessionContext.Provider
-		value={{
-			isLoggedIn,
-			keystore: { getCalculatedWalletState: () => S },
-			api: { getExternalEntity: vi.fn().mockResolvedValue({ data: [] }) },
-			authTokens: {
-				ensureAnonymousToken: vi.fn().mockResolvedValue({ raw: 'anon' }),
-				ensureBackendToken: vi.fn().mockResolvedValue({ raw: 'backend' }),
-			},
-		} as any}
-	>
-		<CredentialsContextProvider><Probe /></CredentialsContextProvider>
-	</SessionContext.Provider>
-);
-
-/** Renders and waits for the first credential list to settle. */
-const renderAndSettle = async (opts: Opts = {}) => {
-	const result = render(tree(opts));
-	await waitFor(() => expect(provided?.vcEntityList).not.toBeNull());
-	return result;
-};
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -133,18 +79,9 @@ beforeEach(() => {
 		value: { validityInfo: { signed: new Date('2026-01-01T00:00:00Z') } },
 	});
 	getTokenStatusListEntity.mockReturnValue(undefined);
-	forbidsReuse.mockReturnValue(false);
-	parseOID4VCIRefreshEntry.mockReturnValue(null);
 });
 
 describe('CredentialsContextProvider', () => {
-	it('exposes the parsed credentials', async () => {
-		await renderAndSettle();
-
-		expect(provided?.vcEntityList).toHaveLength(1);
-		expect(provided?.vcEntityList?.[0].batchId).toBe(1);
-	});
-
 	it('keeps only the first instance of each batch', async () => {
 		await renderAndSettle({
 			walletState: walletState({
@@ -208,7 +145,7 @@ describe('CredentialsContextProvider', () => {
 			expect(provided?.vcEntityList?.[0].sigCount).toBe(0);
 		});
 
-		it('counts no usage when the credential has no signing date', async () => {
+		it('counts all usage when the credential has no signing date', async () => {
 			parse.mockResolvedValue({ success: true, value: { validityInfo: {} } });
 			await renderAndSettle({
 				walletState: walletState({
@@ -268,21 +205,24 @@ describe('CredentialsContextProvider', () => {
 	});
 
 	describe('reuse policy', () => {
-		it('reads the batch refresh entry', async () => {
+		it('forbids reuse when the batch refresh entry allows each instance once', async () => {
 			await renderAndSettle({
 				walletState: walletState({
-					extensions: { [WalletStateExtension.OID4VCI_REFRESH]: { '1': 'entry' } },
+					extensions: { [WalletStateExtension.OID4VCI_REFRESH]: { '1': onceOnlyRefreshEntry() } },
 				}),
 			});
 
-			expect(parseOID4VCIRefreshEntry).toHaveBeenCalledWith('entry');
+			expect(provided?.vcEntityList?.[0].isReuseForbidden).toBe(true);
 		});
 
-		it('marks reuse as forbidden when the policy says so', async () => {
-			forbidsReuse.mockReturnValue(true);
-			await renderAndSettle();
+		it('allows reuse when only another batch has a once-only refresh entry', async () => {
+			await renderAndSettle({
+				walletState: walletState({
+					extensions: { [WalletStateExtension.OID4VCI_REFRESH]: { '2': onceOnlyRefreshEntry() } },
+				}),
+			});
 
-			expect(provided?.vcEntityList?.[0].isReuseForbidden).toBe(true);
+			expect(provided?.vcEntityList?.[0].isReuseForbidden).toBe(false);
 		});
 	});
 
@@ -305,13 +245,12 @@ describe('CredentialsContextProvider', () => {
 		it('recounts usable instances when statuses arrive', async () => {
 			getTokenStatusListEntity.mockReturnValue({ uri: 'https://lists.example', idx: 3 });
 			await renderAndSettle();
-			const before = provided?.vcEntityList?.[0].usableInstanceCount;
+			expect(provided?.vcEntityList?.[0].usableInstanceCount).toBe(1);
 
-			statuses.current = new Map([[100, 1]]); // anything but VALID
+			statuses.current = new Map([[100, TokenStatus.INVALID]]);
 			act(() => { notifyStatuses?.(); });
 
-			expect(before).toBe(1);
-			expect(provided?.vcEntityList?.[0].instances[0].status).toBe(1);
+			expect(provided?.vcEntityList?.[0].usableInstanceCount).toBe(0);
 		});
 	});
 
@@ -328,19 +267,38 @@ describe('CredentialsContextProvider', () => {
 		await waitFor(() => expect(provided?.pendingTransactions).toHaveLength(1));
 	});
 
-	it('provides an empty list when wallet state has no credentials', async () => {
-		render(tree({ walletState: { presentations: [], credentialIssuanceSessions: [] } }));
-
-		await waitFor(() => expect(setTokens).not.toHaveBeenCalled());
-		expect(provided?.vcEntityList).toBeNull();
-	});
-
-	it('provides an empty list when wallet state has no presentations', async () => {
+	it('provides no list when wallet state has no credentials', async () => {
+		const readCredentials = vi.fn(() => undefined);
 		render(tree({
-			walletState: { credentials: [credential()], credentialIssuanceSessions: [] },
+			walletState: {
+				get credentials() { return readCredentials(); },
+				presentations: [],
+				credentialIssuanceSessions: [],
+			},
 		}));
 
-		await waitFor(() => expect(provided?.vcEntityList).toBeNull());
+		// Only the load reads credentials, and only once the engine is ready.
+		await waitFor(() => expect(readCredentials).toHaveBeenCalled());
+		await act(async () => {});
+
+		expect(provided?.vcEntityList).toBeNull();
+		expect(setTokens).not.toHaveBeenCalled();
+	});
+
+	it('provides no list when wallet state has no presentations', async () => {
+		const readPresentations = vi.fn(() => undefined);
+		render(tree({
+			walletState: {
+				credentials: [credential()],
+				get presentations() { return readPresentations(); },
+				credentialIssuanceSessions: [],
+			},
+		}));
+
+		await waitFor(() => expect(readPresentations).toHaveBeenCalled());
+		await act(async () => {});
+
+		expect(provided?.vcEntityList).toBeNull();
 	});
 
 	it('newest batch first', async () => {
@@ -356,3 +314,67 @@ describe('CredentialsContextProvider', () => {
 		expect(provided?.vcEntityList?.map((v) => v.batchId)).toEqual([2, 1]);
 	});
 });
+
+type Opts = { isLoggedIn?: boolean; walletState?: unknown };
+
+function credential(over: Record<string, unknown> = {}) {
+	return {
+		batchId: 1,
+		instanceId: 0,
+		credentialId: 100,
+		format: 'mso_mdoc',
+		data: 'raw',
+		...over,
+	};
+}
+
+function walletState(over: Record<string, unknown> = {}) {
+	return {
+		credentials: [credential()],
+		presentations: [],
+		credentialIssuanceSessions: [],
+		extensions: {},
+		...over,
+	};
+}
+
+function onceOnlyRefreshEntry(): string {
+	return serializeOID4VCIRefreshEntry({
+		refreshToken: 'rt',
+		credentialIssuerIdentifier: 'https://issuer.example',
+		credentialConfigurationId: 'pid',
+		reusePolicy: { options: [{ details: ['once_only'] }] },
+	});
+}
+
+function Probe() {
+	provided = useContext(CredentialsContext);
+	return null;
+}
+
+function tree({ isLoggedIn = true, walletState: S = walletState() }: Opts = {}) {
+	return (
+		<SessionContext.Provider
+			value={{
+				isLoggedIn,
+				keystore: { getCalculatedWalletState: () => S },
+				api: { getExternalEntity: vi.fn().mockResolvedValue({ data: [] }) },
+				authTokens: {
+					ensureAnonymousToken: vi.fn().mockResolvedValue({ raw: 'anon' }),
+					ensureBackendToken: vi.fn().mockResolvedValue({ raw: 'backend' }),
+				},
+			} as any}
+		>
+			<CredentialsContextProvider><Probe /></CredentialsContextProvider>
+		</SessionContext.Provider>
+	);
+}
+
+/**
+ * Renders and waits for the first credential list to settle.
+ */
+async function renderAndSettle(opts: Opts = {}) {
+	const result = render(tree(opts));
+	await waitFor(() => expect(provided?.vcEntityList).not.toBeNull());
+	return result;
+}

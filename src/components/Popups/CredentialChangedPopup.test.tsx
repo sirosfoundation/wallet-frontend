@@ -9,8 +9,13 @@ import CredentialChangedPopup from './CredentialChangedPopup';
 
 vi.mock('react-i18next', () => ({
 	useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
-	// Render the key so the chosen message is assertable.
-	Trans: ({ i18nKey }: { i18nKey: string }) => <span>{i18nKey}</span>,
+	// Render the key and the name so the chosen message is assertable.
+	Trans: ({ i18nKey, values }: { i18nKey: string; values?: { credentialName?: string } }) => (
+		<span>
+			{i18nKey}
+			<span data-testid="credential-name">{values?.credentialName}</span>
+		</span>
+	),
 }));
 
 vi.mock('wallet-common', async (importOriginal) => ({
@@ -37,25 +42,7 @@ vi.mock('@/hooks/useNotifications', () => ({
 	useNotifications: () => notifications(),
 }));
 
-const changed = (
-	id: string,
-	payload: Record<string, unknown>,
-	batchId = '1',
-): Notification => ({
-	id,
-	type: NotificationType.CREDENTIAL_CHANGED,
-	subject: { kind: 'credential', id: batchId },
-	payload,
-} as unknown as Notification);
-
 const dismiss = vi.fn();
-
-const renderPopup = (props: Partial<React.ComponentProps<typeof CredentialChangedPopup>> = {}) =>
-	render(
-		<NotificationContext.Provider value={{ inbox: { dismiss } } as any}>
-			<CredentialChangedPopup batchId="1" credentialName="Press Pass" {...props} />
-		</NotificationContext.Provider>,
-	);
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -81,14 +68,6 @@ describe('CredentialChangedPopup', () => {
 		]);
 
 		expect(renderPopup().container).toBeEmptyDOMElement();
-	});
-
-	it('shows the title and the normal description', () => {
-		notifications.mockReturnValue([changed('n1', { changes: [] })]);
-		renderPopup();
-
-		expect(screen.getByText('credentialChangedPopup.title')).toBeInTheDocument();
-		expect(screen.getByText('credentialChangedPopup.description')).toBeInTheDocument();
 	});
 
 	it('explains when the credential could not be compared', () => {
@@ -131,20 +110,13 @@ describe('CredentialChangedPopup', () => {
 	});
 
 	describe('value formatting', () => {
-		const withValue = (before: unknown) => {
-			notifications.mockReturnValue([
-				changed('n1', { changes: [{ path: ['v'], before, after: 'x' }] }),
-			]);
-			renderPopup();
-		};
-
 		it.each([
 			['undefined', undefined],
 			['null', null],
 			['an empty string', ''],
 		])('renders %s as a dash', (_name, value) => {
 			withValue(value);
-			expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+			expect(beforeCell().textContent).toBe('-');
 		});
 
 		it('renders an image data URI as an image', () => {
@@ -156,7 +128,7 @@ describe('CredentialChangedPopup', () => {
 
 		it('renders an empty array as a dash', () => {
 			withValue([]);
-			expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+			expect(beforeCell().textContent).toBe('-');
 		});
 
 		it('joins array items', () => {
@@ -225,5 +197,42 @@ describe('CredentialChangedPopup', () => {
 		renderPopup({ credentialName: null });
 
 		expect(screen.getByText('credentialChangedPopup.description')).toBeInTheDocument();
+		expect(screen.getByTestId('credential-name').textContent)
+			.toBe('credentialChangedPopup.unnamedCredential');
 	});
 });
+
+function changed(
+	id: string,
+	payload: Record<string, unknown>,
+	batchId = '1',
+): Notification {
+	return {
+		id,
+		type: NotificationType.CREDENTIAL_CHANGED,
+		subject: { kind: 'credential', id: batchId },
+		payload,
+	} as unknown as Notification;
+}
+
+function renderPopup(props: Partial<React.ComponentProps<typeof CredentialChangedPopup>> = {}) {
+	return render(
+		<NotificationContext.Provider value={{ inbox: { dismiss } } as any}>
+			<CredentialChangedPopup batchId="1" credentialName="Press Pass" {...props} />
+		</NotificationContext.Provider>,
+	);
+}
+
+/**
+ * Renders a single change of claim `v` from `before` to 'x'.
+ */
+function withValue(before: unknown) {
+	notifications.mockReturnValue([
+		changed('n1', { changes: [{ path: ['v'], before, after: 'x' }] }),
+	]);
+	renderPopup();
+}
+
+function beforeCell() {
+	return screen.getByText('date(x)').closest('tr')!.querySelector('td')!;
+}

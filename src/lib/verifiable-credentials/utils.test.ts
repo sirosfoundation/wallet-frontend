@@ -4,7 +4,12 @@ import { COSEKeyToJWK } from 'cose-kit';
 import { cborEncode, DataItem } from '@auth0/mdl/lib/cbor';
 import { VerifiableCredentialFormat } from 'wallet-common';
 import { fromBase64Url, toBase64Url } from '@/lib/utils';
-import { deriveHolderKidFromCredential, getTokenStatusListEntity, getUserClaims, inferFormatFromCredential } from './utils';
+import {
+	deriveHolderKidFromCredential,
+	getTokenStatusListEntity,
+	getUserClaims,
+	inferFormatFromCredential,
+} from './utils';
 
 describe('deriveHolderKidFromCredential', () => {
 	describe('JWT-based formats', () => {
@@ -185,18 +190,7 @@ describe('getUserClaims', () => {
 	});
 });
 
-function buildJwtCredential(payloadObj: Record<string, unknown>, typ = 'JWT'): string {
-	const enc = (obj: unknown) =>
-		toBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
-	return `${enc({ alg: 'ES256', typ })}.${enc(payloadObj)}.signature`;
-}
-
-
 describe('inferFormatFromCredential', () => {
-	/** A JWS whose header carries `typ`; only the header is ever read. */
-	const jwtWithTyp = (typ: string, suffix = '') =>
-		`${toBase64Url(new TextEncoder().encode(JSON.stringify({ typ, alg: 'ES256' })))}.eyJhIjoxfQ.sig${suffix}`;
-
 	it.each([
 		['dc+sd-jwt', VerifiableCredentialFormat.DC_SDJWT],
 		['vc+sd-jwt', VerifiableCredentialFormat.VC_SDJWT],
@@ -212,8 +206,8 @@ describe('inferFormatFromCredential', () => {
 	});
 
 	it('decodes base64url containing both - and _ substitutions', () => {
-		// 0xa2 0x6a is the mdoc CBOR prefix; the trailing bytes are chosen so the
-		// base64url encoding contains both '-' and '_', exercising each replaceAll.
+		// 0xa2 0x6a: a map with 2 entries, then a 10-char text string (the mdoc
+		// prefix). The other bytes make the encoding contain both '-' and '_'.
 		const encoded = toBase64Url(new Uint8Array([0xa2, 0x6a, 0x00, 0xfb, 0xf0]));
 
 		expect(encoded).toContain('-');
@@ -222,8 +216,8 @@ describe('inferFormatFromCredential', () => {
 	});
 
 	it.each([
-		['a map of 10 entries (0xa2 0x6a)', [0xa2, 0x6a]],
-		['an indefinite-length map (0xb9 0x00)', [0xb9, 0x00]],
+		['a 2-entry map, then a 10-char text string (0xa2 0x6a)', [0xa2, 0x6a]],
+		['a map with a 2-byte length (0xb9 0x00)', [0xb9, 0x00]],
 	])('infers mso_mdoc from CBOR starting with %s', (_name, prefix) => {
 		const bytes = new Uint8Array([...prefix, 1, 2, 3, 4]);
 
@@ -251,6 +245,19 @@ describe('inferFormatFromCredential', () => {
 			.toThrow('Unable to infer credential format');
 	});
 });
+
+function buildJwtCredential(payloadObj: Record<string, unknown>, typ = 'JWT'): string {
+	const enc = (obj: unknown) =>
+		toBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
+	return `${enc({ alg: 'ES256', typ })}.${enc(payloadObj)}.signature`;
+}
+
+/**
+ * A JWS whose header carries `typ`; only the header is ever read.
+ */
+function jwtWithTyp(typ: string, suffix = ''): string {
+	return `${toBase64Url(new TextEncoder().encode(JSON.stringify({ typ, alg: 'ES256' })))}.eyJhIjoxfQ.sig${suffix}`;
+}
 
 async function generateEcKeyMaterial(): Promise<{
 	jwk: jose.JWK;

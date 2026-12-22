@@ -4,19 +4,6 @@ import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { ReissueNotice } from '@/lib/openid-reissuance/resources';
 import { CREDENTIAL_STATUSES, getCredentialStatuses } from './credential-status';
 
-/**
- * Only the fields getCredentialStatuses reads. `instances` drives isUsedUp,
- * which treats an instance as usable when it is unused and not blocked.
- */
-const entity = (over: Partial<ExtendedVcEntity> = {}): ExtendedVcEntity => ({
-	status: TokenStatus.VALID,
-	isExpired: false,
-	isBatchExhausted: false,
-	isReuseForbidden: false,
-	instances: [{ instanceId: 0, sigCount: 0, status: TokenStatus.VALID }],
-	...over,
-} as ExtendedVcEntity);
-
 describe('getCredentialStatuses', () => {
 	it('returns nothing for a healthy credential', () => {
 		expect(getCredentialStatuses(entity())).toEqual([]);
@@ -56,7 +43,7 @@ describe('getCredentialStatuses', () => {
 		expect(getCredentialStatuses(vcEntity)).toEqual([CREDENTIAL_STATUSES.usedUp]);
 	});
 
-	it('reports batch exhaustion only when the batch is not already used up', () => {
+	it('reports an exhausted batch', () => {
 		expect(getCredentialStatuses(entity({ isBatchExhausted: true }))).toEqual([
 			CREDENTIAL_STATUSES.batchExhausted,
 		]);
@@ -96,15 +83,15 @@ describe('getCredentialStatuses', () => {
 	});
 
 	it.each([
-		['expired', { isExpired: true }],
-		['batch exhausted', { isBatchExhausted: true }],
-	])('suppresses notices for a credential that is %s', (_name, over) => {
+		['expired', { isExpired: true }, [CREDENTIAL_STATUSES.expired]],
+		['batch exhausted', { isBatchExhausted: true }, [CREDENTIAL_STATUSES.batchExhausted]],
+	])('suppresses notices for a credential that is %s', (_name, over, expected) => {
 		const statuses = getCredentialStatuses(
 			entity(over),
 			ReissueNotice.REISSUE_FAILED,
 		);
 
-		expect(statuses).not.toContain(CREDENTIAL_STATUSES.reissueFailed);
+		expect(statuses).toEqual(expected);
 	});
 
 	it('suppresses notices for a used-up batch', () => {
@@ -122,3 +109,18 @@ describe('getCredentialStatuses', () => {
 		expect(getCredentialStatuses(entity(), 'something-else' as ReissueNotice)).toEqual([]);
 	});
 });
+
+/**
+ * Only the fields getCredentialStatuses reads. `instances` drives isUsedUp,
+ * which treats an instance as usable when it is unused and not blocked.
+ */
+function entity(over: Partial<ExtendedVcEntity> = {}): ExtendedVcEntity {
+	return {
+		status: TokenStatus.VALID,
+		isExpired: false,
+		isBatchExhausted: false,
+		isReuseForbidden: false,
+		instances: [{ instanceId: 0, sigCount: 0, status: TokenStatus.VALID }],
+		...over,
+	} as ExtendedVcEntity;
+}
