@@ -37,11 +37,11 @@ describe('openContainers', () => {
 		vi.useRealTimers();
 	});
 
-	it('uploads a local-only event that sorts before the newest server event', async () => {
+	it('uploads an unsynced event that sorts before the newest server event', async () => {
 		const base = initialEvents();
 
 		vi.setSystemTime(100_000);
-		const localEvents = await addNewPresentationEvent(
+		const unsyncedEvents = await addNewPresentationEvent(
 			base, 1, 'vp', [1], 100, 'https://verifier.example',
 		);
 
@@ -50,7 +50,11 @@ describe('openContainers', () => {
 			openidRefreshTokenMaxAgeInSeconds: '5',
 		});
 
-		const opened = await open(serverEvents, localData(localEvents, false));
+		const local = await localData(serverEvents, false);
+		local.unsynced = [
+			await encryptContainer(USER_ID, unsyncedEvents, identity),
+		];
+		const opened = await open(serverEvents, Promise.resolve(local));
 
 		expect(opened.pendingUpload).toBe(true);
 	});

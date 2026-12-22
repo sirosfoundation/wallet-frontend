@@ -137,7 +137,10 @@ export async function openContainers({
 	const server = serverCopy
 		? await decryptContainer(serverCopy, decrypt)
 		: null;
-	const { decrypted, unsynced } = await decryptLocal(local, decrypt);
+	const { decrypted, unsynced } = await decryptLocal(
+		localCopiesToMerge(local, server !== null),
+		decrypt,
+	);
 
 	const containers = server ? [server, ...decrypted] : decrypted;
 	if (containers.length === 0) {
@@ -156,18 +159,27 @@ export async function openContainers({
 }
 
 /**
+ * A local copy without pending changes holds nothing that the server copy
+ * lacks, and may be too old to share any history with it.
+ */
+function localCopiesToMerge(
+	local: LocalData | null,
+	hasServerCopy: boolean,
+): Uint8Array[] {
+	if (!local) return [];
+	if (hasServerCopy && !local.pendingUpload) return local.unsynced;
+
+	return [local.container, ...local.unsynced];
+}
+
+/**
  * Keeps copies that this passkey cannot decrypt, so that a later login can
  * still merge them.
  */
 async function decryptLocal(
-	local: LocalData | null,
+	containers: Uint8Array[],
 	decrypt: OnDecrypt,
 ): Promise<DecryptedLocalData> {
-	const containers = [
-		local?.container ?? null,
-		...(local?.unsynced ?? []),
-	].filter((container) => container !== null);
-
 	const decrypted: CurrentSchema.WalletStateContainer[] = [];
 	const unsynced: Uint8Array[] = [];
 
