@@ -14,6 +14,7 @@ import { logger } from '@/logger';
 
 const RETRY_MIN_DELAY_MS = 60 * 1000;
 const RETRY_MAX_DELAY_MS = 60 * 60 * 1000;
+const LOCK_BUSY_RETRY_MS = 60 * 1000;
 
 export class OpenIdReissuer {
 	readonly #reissue: OpenIdReissue;
@@ -233,16 +234,23 @@ export class OpenIdReissuer {
 			this.#running = false;
 		}
 
-		if (!ran) {
-			logger.debug(
-				'[OpenId reissue] lock busy, waiting for the next update',
-				batchId,
-			);
+		if (ran) {
+			this.#update();
+			return;
 		}
 
-		// Lock busy: a page flow is running,
-		// its end flips canRun and triggers an update.
-		if (ran) this.#update();
+		logger.debug(
+			'[OpenId reissue] lock busy, retrying batch',
+			batchId,
+			'in',
+			LOCK_BUSY_RETRY_MS / 1000,
+			's',
+		);
+		if (this.#disposed) return;
+
+		// Held by a page flow; one in this tab flips canRun when it ends, one in another tab doesn't.
+		clearTimeout(this.#timer);
+		this.#timer = setTimeout(() => this.#update(), LOCK_BUSY_RETRY_MS);
 	}
 
 	/**

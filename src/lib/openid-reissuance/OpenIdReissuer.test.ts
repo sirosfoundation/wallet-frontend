@@ -287,6 +287,25 @@ describe('OpenIdReissuer', () => {
 			expect(reissue.mock.calls.map(([batchId]) => batchId)).toEqual([1, 2]);
 		});
 
+		it('retries a minute after finding the lock busy in another tab', async () => {
+			const reissue = vi.fn<OpenIdReissue>().mockResolvedValue(true);
+			let busy = true;
+			reissuer = createReissuer(reissue, async (task) => {
+				if (!busy) await task(new AbortController().signal);
+			});
+
+			reissuer.setCanRun(true);
+			reissuer.setCredentials([credential(1)]);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(reissue).not.toHaveBeenCalled();
+
+			busy = false;
+			await vi.advanceTimersByTimeAsync(MINUTE - 1);
+			expect(reissue).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(reissue).toHaveBeenCalledTimes(1);
+		});
+
 		it('does not retry after dispose', async () => {
 			const reissue = vi.fn<OpenIdReissue>().mockResolvedValue(false);
 			reissuer = createReissuer(reissue);
