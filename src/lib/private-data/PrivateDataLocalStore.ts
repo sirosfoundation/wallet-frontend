@@ -1,8 +1,9 @@
 import type z from 'zod';
 import {
-	ChainStepsSchema,
+	ChainDataSchema,
 	LocalDataSchema,
 	PrivateDataStoreError,
+	type ChainData,
 	type LocalData,
 } from './resources';
 
@@ -40,19 +41,16 @@ export class PrivateDataLocalStore {
 		});
 	}
 
-	public async readChain(userId: string): Promise<Uint8Array[] | null> {
+	public async readChain(userId: string): Promise<ChainData | null> {
 		const record = await this.#read(CHAINS_STORE, userId);
 		if (record === undefined) return null;
 
-		return this.#parseRecord(ChainStepsSchema, record);
+		return this.#parseRecord(ChainDataSchema, record);
 	}
 
-	public async writeChain(
-		userId: string,
-		steps: Uint8Array[],
-	): Promise<void> {
+	public async writeChain(userId: string, chain: ChainData): Promise<void> {
 		await this.#write([CHAINS_STORE], (transaction) => {
-			transaction.objectStore(CHAINS_STORE).put(steps, userId);
+			transaction.objectStore(CHAINS_STORE).put(chain, userId);
 		});
 	}
 

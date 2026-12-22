@@ -7,13 +7,15 @@ import type {
 } from '@sirosfoundation/http-client';
 import { joinUrl } from '@/lib/utils/url';
 import { err, ok, type Result } from '@sirosfoundation/result';
-import { fromBase64, fromBase64Url } from '../utils';
+import { fromBase64, fromBase64Url, toBase64 } from '../utils';
 import {
 	PrivateDataError,
 	PrivateDataNetworkError,
+	ServerChainSchema,
 	ServerPrivateDataSchema,
+	type ChainData,
 } from './resources';
-import type { GetAuthToken, ServerPrivateData } from './types';
+import type { GetAuthToken, NewChainStep, ServerPrivateData } from './types';
 
 export type PrivateDataApiClientOptions = {
 	httpClient: HttpClient;
@@ -37,15 +39,29 @@ export class PrivateDataApiClient {
 		await this.#getAuthToken({ recoverSession: true });
 	}
 
-	public async getChainSteps(): Promise<Uint8Array[]> {
+	public async getChain(): Promise<ChainData> {
 		const { data } = await this.#request('GET', '/chain');
-		if (!data || !Array.isArray(data)) throw new Error('Invalid chain steps');
+		const parsed = ServerChainSchema.safeParse(data);
+		if (!parsed.success) throw new Error('Invalid chain');
 
-		return data.map(fromBase64);
+		return {
+			steps: parsed.data.steps.map(fromBase64),
+			passkeyRecords: parsed.data.passkey_records.map(fromBase64),
+		};
 	}
 
-	public async uploadChainStep(step: Uint8Array): Promise<void> {
-		await this.#request('PUT', '/chain', step);
+	public async uploadChainStep({
+		step,
+		passkeyRecords,
+	}: NewChainStep): Promise<void> {
+		const body = {
+			step: toBase64(step),
+			passkey_records: passkeyRecords.map(toBase64),
+		};
+
+		await this.#request('PUT', '/chain', body, {
+			'Content-Type': 'application/json',
+		});
 	}
 
 	public async getPermits(): Promise<Uint8Array[]> {
@@ -135,10 +151,10 @@ export class PrivateDataApiClient {
 			throw error;
 		}
 		const headers = {
-			...extraHeaders,
 			Authorization: `Bearer ${token}`,
 			// Accept: 'application/cbor',
 			'Content-Type': 'application/cbor',
+			...extraHeaders,
 		};
 		const options: HttpClientRequestOptions = {};
 

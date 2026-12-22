@@ -14,7 +14,7 @@ import {
 	WorkerResultOf,
 } from './types';
 import { byteArrayEquals } from '../utils';
-import { WorkerError } from './resources';
+import { WorkerError, type ChainData } from './resources';
 import { PrivateDataLocalStore } from './PrivateDataLocalStore';
 
 // =============================================================================
@@ -117,18 +117,25 @@ async function chainCreateHandler({
 	chain = await TrustedPasskeyChain.create(credentialId, prfInput, prfOutput);
 	currentCredentialId = credentialId;
 
-	return chainInfo(chain);
+	const [step] = chain.steps();
+
+	return {
+		...chainInfo(chain),
+		firstStep: { step, passkeyRecords: chain.passkeyRecords() },
+	};
 }
 
 async function chainLoadHandler({
-	steps,
+	chain: chainData,
 	userId,
 	credentialId,
 	prfOutput,
 	remembered,
 }: WorkerMessageOf<'chain.load'>): Promise<WorkerResultOf<'chain.load'>> {
+	const { steps, passkeyRecords } = chainData ?? await readChain(userId);
 	const loaded = await TrustedPasskeyChain.load(
-		steps ?? await readSteps(userId),
+		steps,
+		passkeyRecords,
 		credentialId,
 		prfOutput,
 		remembered,
@@ -138,19 +145,21 @@ async function chainLoadHandler({
 
 	currentCredentialId = credentialId;
 	currentUserId = userId;
-	await writeSteps(userId, chain);
+	await writeChain(userId, chain);
 
 	return chainInfo(chain);
 }
 
 async function chainReloadHandler({
-	steps,
+	chain: chainData,
 	userId,
 	credentialId,
 	remembered,
 }: WorkerMessageOf<'chain.reload'>): Promise<WorkerResultOf<'chain.reload'>> {
+	const { steps, passkeyRecords } = chainData ?? await readChain(userId);
 	const loaded = await TrustedPasskeyChain.reload(
-		steps ?? await readSteps(userId),
+		steps,
+		passkeyRecords,
 		credentialId,
 		remembered,
 	);
@@ -158,7 +167,7 @@ async function chainReloadHandler({
 	chain = loaded;
 	currentCredentialId = null;
 	currentUserId = userId;
-	await writeSteps(userId, chain);
+	await writeChain(userId, chain);
 
 	return chainInfo(chain);
 }
@@ -172,6 +181,7 @@ async function chainDeauthorizeHandler({
 
 	const reloaded = await TrustedPasskeyChain.reload(
 		chain.steps(),
+		chain.passkeyRecords(),
 		credentialId,
 		chain.headHash(),
 	);
@@ -183,13 +193,18 @@ async function chainDeauthorizeHandler({
 }
 
 async function chainUnverifiedPasskeysHandler({
-	steps,
+	chain: chainData,
 	userId,
 }: WorkerMessageOf<'chain.unverified_passkeys'>): Promise<
 	WorkerResultOf<'chain.unverified_passkeys'>
 > {
-	const source = steps ?? await readSteps(userId);
-	return TrustedPasskeyChain.unverifiedPasskeys(source).map((up) => {
+	const { steps, passkeyRecords } = chainData ?? await readChain(userId);
+	const unverified = TrustedPasskeyChain.unverifiedPasskeys(
+		steps,
+		passkeyRecords,
+	);
+
+	return unverified.map((up) => {
 		const plain = { credentialId: up.credentialId, prfInput: up.prfInput };
 		up.free();
 		return plain;
@@ -205,13 +220,18 @@ async function chainNextStepAddHandler({
 > {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
 
-	const step = await chain.createNextStepAddingPasskey(
+	const newStep = await chain.createNextStepAddingPasskey(
 		credentialId,
 		prfInput,
 		prfOutput,
 	);
+	const plain = {
+		step: newStep.step,
+		passkeyRecords: [newStep.passkeyRecord],
+	};
+	newStep.free();
 
-	return step;
+	return plain;
 }
 
 async function chainNextStepRemoveHandler({
@@ -223,16 +243,17 @@ async function chainNextStepRemoveHandler({
 
 	const step = await chain.createNextStepRemovingPasskey(credentialId);
 
-	return step;
+	return { step, passkeyRecords: [] };
 }
 
 async function chainAppendHandler({
 	step,
+	passkeyRecords,
 }: WorkerMessageOf<'chain.append'>): Promise<WorkerResultOf<'chain.append'>> {
 	if (!chain) throw new WorkerError('no_chain', 'No chain');
 
-	await chain.append(step);
-	if (currentUserId) await writeSteps(currentUserId, chain);
+	await chain.append(step, passkeyRecords);
+	if (currentUserId) await writeChain(currentUserId, chain);
 
 	return chainInfo(chain);
 }
@@ -260,7 +281,7 @@ async function sessionCreateHandler({
 
 	// A chain made at signup gets its userId, and is first cached, here.
 	currentUserId = userId;
-	await writeSteps(userId, chain);
+	await writeChain(userId, chain);
 
 	sessionKeys?.free();
 	sessionKeys = null;
@@ -445,8 +466,6 @@ async function permitExpiresAt(
 }
 
 function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
-	const [firstStep] = chain.steps();
-
 	return {
 		headHash: chain.headHash(),
 		trustedPasskeys: chain.trustedPasskeys().map((tp) => {
@@ -458,7 +477,6 @@ function chainInfo(chain: TrustedPasskeyChain): ChainInfo {
 			tp.free();
 			return plain;
 		}),
-		firstStep,
 	};
 }
 
@@ -484,15 +502,18 @@ function errorCode(err: unknown): WorkerErrorCode {
  */
 const localStore = new PrivateDataLocalStore(indexedDB);
 
-async function readSteps(userId: string): Promise<Uint8Array[]> {
-	const steps = await localStore.readChain(userId);
-	if (!steps) throw new WorkerError('no_cached_chain', 'No cached chain');
+async function readChain(userId: string): Promise<ChainData> {
+	const cached = await localStore.readChain(userId);
+	if (!cached) throw new WorkerError('no_cached_chain', 'No cached chain');
 
-	return steps;
+	return cached;
 }
 
-async function writeSteps(userId: string, chain: TrustedPasskeyChain) {
-	await localStore.writeChain(userId, chain.steps());
+async function writeChain(userId: string, chain: TrustedPasskeyChain) {
+	await localStore.writeChain(userId, {
+		steps: chain.steps(),
+		passkeyRecords: chain.passkeyRecords(),
+	});
 }
 
 async function deleteSteps(userId: string) {

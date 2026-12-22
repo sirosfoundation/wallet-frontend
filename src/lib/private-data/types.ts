@@ -1,6 +1,6 @@
 import { WalletPrivateDataErrorCode } from "@sirosfoundation/wallet-private-data";
 import type { CurrentSchema } from '@/services/WalletStateSchema';
-import type { LocalData } from './resources';
+import type { ChainData, LocalData } from './resources';
 import type { ExportedWscdContainer } from '@/lib/wscd-manager';
 import type { PrivateDataManager } from './PrivateDataManager';
 import type { PrivateDataLocalStore } from './PrivateDataLocalStore';
@@ -46,7 +46,7 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'chain.load',
-		steps?: Uint8Array[],
+		chain?: ChainData,
 		userId: string,
 		credentialId: Uint8Array,
 		prfOutput: Uint8Array,
@@ -54,7 +54,7 @@ export type WorkerMessage = {
 	}
 	| {
 		action: 'chain.reload',
-		steps?: Uint8Array[],
+		chain?: ChainData,
 		userId: string,
 		credentialId: Uint8Array,
 		remembered: Uint8Array,
@@ -66,7 +66,7 @@ export type WorkerMessage = {
 	| {
 		action: 'chain.unverified_passkeys',
 		userId: string,
-		steps?: Uint8Array[],
+		chain?: ChainData,
 	}
 	| {
 		action: 'chain.next_step_add',
@@ -81,6 +81,7 @@ export type WorkerMessage = {
 	| {
 		action: 'chain.append',
 		step: Uint8Array,
+		passkeyRecords: Uint8Array[],
 	}
 	| {
 		action: 'chain.forget',
@@ -133,7 +134,7 @@ export type WorkerResponse = (
 	}
 	| {
 		action: 'chain.create',
-		result: ChainInfo,
+		result: ChainInfo & { firstStep: NewChainStep },
 	}
 	| {
 		action: 'chain.load',
@@ -153,11 +154,11 @@ export type WorkerResponse = (
 	}
 	| {
 		action: 'chain.next_step_add',
-		result: Uint8Array,
+		result: NewChainStep,
 	}
 	| {
 		action: 'chain.next_step_remove',
-		result: Uint8Array,
+		result: NewChainStep,
 	}
 	| {
 		action: 'chain.append',
@@ -211,7 +212,15 @@ export type WorkerResponse = (
 export type ChainInfo = {
 	headHash: Uint8Array,
 	trustedPasskeys: TrustedPasskey[],
-	firstStep?: Uint8Array,
+}
+
+/**
+ * The records of the passkeys the step adds, uploaded with the step. A step
+ * removing a passkey adds none.
+ */
+export type NewChainStep = {
+	step: Uint8Array,
+	passkeyRecords: Uint8Array[],
 }
 
 export type TrustedPasskey = {
@@ -401,7 +410,7 @@ export type PendingActivation = {
 }
 
 export type RegistrationData = {
-	firstStep: Uint8Array,
+	firstStep: NewChainStep,
 	initialData: Uint8Array,
 }
 

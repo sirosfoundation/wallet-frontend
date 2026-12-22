@@ -60,7 +60,17 @@ export const LocalDataSchema = z.object({
 	unsynced: z.array(bytes),
 });
 
-export const ChainStepsSchema = z.array(bytes);
+export const ChainDataSchema = z.object({
+	steps: z.array(bytes),
+	passkeyRecords: z.array(bytes),
+});
+
+export type ChainData = z.infer<typeof ChainDataSchema>;
+
+export const ServerChainSchema = z.object({
+	steps: z.array(z.string()),
+	passkey_records: z.array(z.string()),
+});
 
 /**
  * Only `ciphertext` is read, so that containers from before the `userId`
