@@ -23,6 +23,7 @@ import { buildTenantRoutePath, getTenantFromUrlPath } from "@/lib/tenant";
 
 type WalletState = CurrentSchema.WalletState;
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
+type NewCredential = Omit<WalletStateCredential, 'credentialId'> & { credentialId?: number };
 type WalletStateCredentialIssuanceSession = CurrentSchema.WalletStateCredentialIssuanceSession;
 type WalletStatePresentation = CurrentSchema.WalletStatePresentation;
 type WalletStateSettings = CurrentSchema.WalletStateSettings;
@@ -106,7 +107,7 @@ export interface LocalStorageKeystore {
 	/** Identity of this unlock. Earlier handles expire even when the same account signs back in. */
 	getWalletSession(): number | null,
 	addCredentials(
-		credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number }[],
+		credentials: NewCredential[],
 		extensions?: { namespace: string, key: string, value: string }[],
 		options?: { replacesBatchId?: number },
 	): Promise<[
@@ -748,7 +749,7 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 	const isOpen = useCallback(() => !!currentWallet(), [currentWallet]);
 
 	const addCredentials = useCallback(async (
-		credentials: { data: string, format: string, kid: string, batchId: number, credentialIssuerIdentifier: string, credentialConfigurationId: string, instanceId: number, credentialId?: number, }[],
+		credentials: NewCredential[],
 		extensions: { namespace: string, key: string, value: string }[] = [],
 		options?: { replacesBatchId?: number },
 	): Promise<[
@@ -759,8 +760,8 @@ export function useLocalStorageKeystore(eventTarget: EventTarget): LocalStorageK
 		let [walletStateContainer, ,] = await openPrivateData();
 		walletStateContainer = await foldOldEventsIntoBaseState(walletStateContainer);
 
-		for (const { data, format, batchId, credentialIssuerIdentifier, kid, credentialConfigurationId, instanceId, credentialId } of credentials) {
-			walletStateContainer = await addNewCredentialEvent(walletStateContainer, data, format, kid, batchId, credentialIssuerIdentifier, credentialConfigurationId, instanceId, credentialId);
+		for (const { data, format, batchId, credentialIssuerIdentifier, kid, credentialConfigurationId, instanceId, credentialId, metadata } of credentials) {
+			walletStateContainer = await addNewCredentialEvent(walletStateContainer, data, format, kid, batchId, credentialIssuerIdentifier, credentialConfigurationId, instanceId, credentialId, metadata);
 		}
 
 		for (const { namespace, key, value } of extensions) {

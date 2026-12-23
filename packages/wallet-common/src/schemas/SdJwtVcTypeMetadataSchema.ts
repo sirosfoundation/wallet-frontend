@@ -93,6 +93,8 @@ export const ClaimMetadataEntry = z.object({
 /** ---------- §6.2 Type Metadata Document ---------- */
 export const TypeMetadata = z.object({
 	vct: z.string(),
+	category: z.string().optional().catch(undefined),
+	transaction_data_types: z.unknown().optional(),
 	name: z.string().optional(),
 	description: z.string().optional(),
 

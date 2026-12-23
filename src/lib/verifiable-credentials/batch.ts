@@ -1,5 +1,6 @@
 import { VerifiableCredentialFormat } from 'wallet-common';
 import type { ParsingEngineI } from 'wallet-common';
+import { sirosTransactionMetadata } from '@sirosfoundation/siros-wallet-core/siros.js';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import { assertSameDataset } from './diff';
 import {
@@ -53,7 +54,7 @@ export async function prepareBatch(
 		);
 	}
 
-	const credentialsToStore = await Promise.all(
+	const copies = await Promise.all(
 		batch.map(async (c, idx) => {
 			let kid = '';
 			if (
@@ -76,7 +77,7 @@ export async function prepareBatch(
 	);
 
 	const parsedCredentials = await Promise.all(
-		credentialsToStore.map(async ({ data }) => {
+		copies.map(async ({ data }) => {
 			const parseResult = await parsingEngine.parse({
 				rawCredential: data,
 				credentialIssuer: {
@@ -96,6 +97,15 @@ export async function prepareBatch(
 	);
 
 	const parsedCredential = parsedCredentials[0];
+	const credentialsToStore = copies.map((copy, idx) => {
+		const credential = parsedCredentials[idx].metadata.credential;
+		const metadata = sirosTransactionMetadata({
+			configuration: 'vct' in credential ? credential.configurationMetadata : undefined,
+			type_metadata: 'vct' in credential ? credential.TypeMetadata : undefined,
+			response: batch[idx].credentialMetadata,
+		});
+		return { ...copy, ...(metadata.length && { metadata }) };
+	});
 
 	return {
 		credentialsToStore,

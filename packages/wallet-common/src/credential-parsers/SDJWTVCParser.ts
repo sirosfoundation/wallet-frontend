@@ -200,6 +200,14 @@ export function SDJWTVCParser(args: { context: Context, httpClient: HttpClient, 
 				}
 			}
 
+			if (credentialMetadata?.vct === validatedParsedClaims.vct) {
+				const { category, transaction_data_types } = credentialMetadata;
+				TypeMetadata = { ...TypeMetadata, category, transaction_data_types };
+			}
+			const configurationMetadata = issuerMetadata?.credential_issuer === credentialIssuer?.credentialIssuerIdentifier
+				&& (!credentialIssuerMetadata?.vct || credentialIssuerMetadata.vct === validatedParsedClaims.vct)
+				? credentialIssuerMetadata?.credential_metadata : undefined;
+
 			return {
 				success: true,
 				value: {
@@ -209,6 +217,7 @@ export function SDJWTVCParser(args: { context: Context, httpClient: HttpClient, 
 							format: typParseResult.data,
 							vct: validatedParsedClaims?.vct as string | undefined ?? "",
 							TypeMetadata,
+							configurationMetadata,
 							image: {
 								dataUri: dataUri,
 							},
