@@ -13,7 +13,9 @@ it('keeps the picker while loading and registers only types and labels for the c
 	vi.stubGlobal('nativeWrapper', { updateAllCredentials, getDcApiLanguage: () => 'sv-SE' });
 	const cards = [
 		{ credentialId: 1, batchId: 42, data: 'jwt', parsedCredential: {
-			metadata: { credential: { vct: 'urn:example:id', name: ([lang]: string[]) => lang.startsWith('sv') ? 'Identitet' : 'Identity' } },
+			metadata: { credential: { vct: 'urn:example:id',
+				TypeMetadata: { claims: [{ path: ['given_name'], display: [{ locale: 'sv', label: 'Förnamn' }] }] },
+				name: ([lang]: string[]) => lang.startsWith('sv') ? 'Identitet' : 'Identity' } },
 			signedClaims: { address: { city: 'Stockholm' }, iss: 'issuer' },
 		} },
 		{ credentialId: 2, batchId: 51, data: 'mdoc', parsedCredential: {
@@ -40,7 +42,7 @@ it('keeps the picker while loading and registers only types and labels for the c
 	await waitFor(() => expect(updateAllCredentials).toHaveBeenCalledOnce());
 	const [payload] = updateAllCredentials.mock.calls[0];
 	expect(JSON.parse(payload)).toMatchObject([
-		{ id: '42', verifiableCredentialType: 'urn:example:id', display: { title: 'Identitet', titles: { en: 'Identity' } } },
+		{ id: '42', verifiableCredentialType: 'urn:example:id', display: { title: 'Identitet', titles: { en: 'Identity' }, claimLabels: { '["given_name"]': { sv: 'Förnamn' } } } },
 		{ id: '51', docType: 'eu.europa.ec.eudi.nym_auth.1' },
 	]);
 	expect(payload).not.toMatch(/claims|fields|address|city|Stockholm/);

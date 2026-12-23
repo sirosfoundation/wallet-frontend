@@ -7,10 +7,12 @@ export async function prepareCredentialsForNativeWrapper(
 	credentials: ExtendedVcEntity[],
 	language: string,
 	locales: string[],
+	ancestors?: (copy: ExtendedVcEntity) => string[] | undefined,
 ): Promise<CredentialRegistryEntry[]> {
 	const entries: CredentialRegistryEntry[] = [];
 
-	for (const { batchId, parsedCredential } of credentials) {
+	for (const copy of credentials) {
+		const { batchId, parsedCredential } = copy;
 		const type = getCredentialType(parsedCredential);
 		if (!type) continue;
 		const { credential, issuer } = parsedCredential.metadata;
@@ -20,13 +22,19 @@ export async function prepareCredentialsForNativeWrapper(
 		for (const locale of new Set([language, ...locales])) {
 			titles[locale] = (await credential.name?.([locale, locale.split('-')[0], 'en'])) || type;
 		}
+		// Only public issuer schema labels. Never enumerate the holder’s claims.
+		const claimLabels = Object.fromEntries((credential.TypeMetadata?.claims ?? [])
+			.filter(claim => claim.display?.length)
+			.map(claim => [JSON.stringify(claim.path), Object.fromEntries(
+				claim.display.map(({ locale, label }) => [locale, label]),
+			)]));
 		const display = {
-			title: titles[language], titles,
+			title: titles[language], titles, claimLabels,
 			subtitle: getReadableIssuerName(issuer?.name) || null,
 		};
 		entries.push('doctype' in credential
 			? { format: 'mdoc', id, docType: type, display }
-			: { format: 'sd-jwt', id, verifiableCredentialType: type, display });
+			: { format: 'sd-jwt', id, verifiableCredentialType: type, ancestors: ancestors?.(copy), display });
 	}
 
 	return entries;

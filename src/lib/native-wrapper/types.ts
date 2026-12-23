@@ -3,11 +3,12 @@ import type { WscdManagerJs } from '@sirosfoundation/wscd-manager-wasm';
 export interface CredentialDisplayProperties {
 	title: string;
 	titles?: Record<string, string>;
+	claimLabels?: Record<string, Record<string, string>>;
 	subtitle: string | null;
 }
 
 export type CredentialRegistryEntry = { id: string; display: CredentialDisplayProperties } & (
-	| { format: 'sd-jwt'; verifiableCredentialType: string }
+	| { format: 'sd-jwt'; verifiableCredentialType: string; ancestors?: string[] }
 	| { format: 'mdoc'; docType: string }
 );
 

@@ -7,6 +7,7 @@ import { OPENID4VCI_REDIRECT_URI } from '@/config';
 import { useTenant } from '@/context/TenantContext';
 import type { NativeWrapper } from '@/lib/native-wrapper/types';
 import SessionContext from '@/context/SessionContext';
+import { WalletCoreContext } from '@/context/WalletCoreContext';
 
 declare global {
 	interface Window {
@@ -24,6 +25,7 @@ export const NativeWrapperProvider = ({
 	const callback = isMultiTenant ? new URL(buildPath('cb'), window.location.origin).href : OPENID4VCI_REDIRECT_URI;
 	const { i18n } = useTranslation();
 	const language = window.nativeWrapper?.getDcApiLanguage?.() || i18n.resolvedLanguage || 'en';
+	const ancestors = useContext(WalletCoreContext)?.ancestors;
 	const vcEntityList = useContext(CredentialsContext)?.vcEntityList;
 
 	useEffect(() => {
@@ -48,12 +50,12 @@ export const NativeWrapperProvider = ({
 		})) return;
 
 		let active = true;
-		prepareCredentialsForNativeWrapper(vcEntityList, language, Object.keys(i18n.options.resources ?? {})).then(entries => {
+		prepareCredentialsForNativeWrapper(vcEntityList, language, Object.keys(i18n.options.resources ?? {}), ancestors).then(entries => {
 			if (!active || getCalculatedWalletState() !== wallet || window.nativeWrapper !== bridge) return;
 			bridge.updateAllCredentials?.(JSON.stringify(entries), callback);
 		}).catch(() => logger.warn('Native credential registry update failed'));
 		return () => { active = false; };
-	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language, i18n]);
+	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language, i18n, ancestors]);
 
 	return children;
 };

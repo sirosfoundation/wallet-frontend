@@ -26,6 +26,7 @@ export interface PresentationCapabilities {
 
 export type WalletCore = Pick<WalletSession, 'present' | 'refreshStatus' | 'dispose'> & {
 	readonly strongAuthentication: boolean;
+	ancestors?(copy: CurrentSchema.WalletStateCredential): string[] | undefined;
 };
 
 const prover = {
@@ -137,6 +138,11 @@ export function createWalletCore(
 	});
 	return {
 		strongAuthentication: !!authenticate,
+		// Use the host’s resolved type chain only with its matching documents.
+		ancestors: matching?.documents && matching.metadata && (copy => {
+			const { credentialId, format, data, kid, batchId, instanceId, credentialIssuerIdentifier, credentialConfigurationId } = copy;
+			return matching.metadata?.({ credentialId, format, data, kid, batchId, instanceId, credentialIssuerIdentifier, credentialConfigurationId })?.extends;
+		}),
 		async present(request, handlers) { return (await ready()).present(request, handlers); },
 		async refreshStatus(options) { return (await ready()).refreshStatus(options); },
 		async dispose() { await (await session?.catch(() => undefined))?.dispose(); },
