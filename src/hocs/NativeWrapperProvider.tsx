@@ -52,6 +52,13 @@ export const NativeWrapperProvider = ({
 		let active = true;
 		prepareCredentialsForNativeWrapper(vcEntityList, language, Object.keys(i18n.options.resources ?? {}), ancestors).then(entries => {
 			if (!active || getCalculatedWalletState() !== wallet || window.nativeWrapper !== bridge) return;
+			// The visible card represents a batch. Only a singleton identifies one SDK record.
+			const instances = new Map<string, string | undefined>();
+			for (const { batchId, credentialId } of wallet.credentials) {
+				const batch = String(batchId);
+				instances.set(batch, instances.has(batch) ? undefined : String(credentialId));
+			}
+			for (const entry of entries) entry.credentialId = instances.get(entry.id);
 			bridge.updateAllCredentials?.(JSON.stringify(entries), callback);
 		}).catch(() => logger.warn('Native credential registry update failed'));
 		return () => { active = false; };

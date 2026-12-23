@@ -5,7 +5,7 @@ import type { ReviewOption } from '@sirosfoundation/siros-wallet-core';
 import i18n from '@/i18n';
 import { PresentationOverviewScreen } from './PresentCredentialsFlow';
 
-it('keeps review for a DC API disclosure missing from payment and reconfirms a changed account', async () => {
+it('shows all DC API disclosures alongside payment and approves only the visible account', async () => {
 	await i18n.changeLanguage('en');
 	Modal.setAppElement(document.createElement('div'));
 	const onAccept = vi.fn();
@@ -26,15 +26,12 @@ it('keeps review for a DC API disclosure missing from payment and reconfirms a c
 	}} />);
 	const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 	expect(screen.getByText('NL02')).toBeTruthy();
-	expect(screen.queryByText('NL03')).toBeNull();
-	click('Pay');
 	expect(screen.getByText('NL03')).toBeTruthy();
 	click(/Switch credential/);
 	click(/101/);
 	expect(screen.getByText('NL01')).toBeTruthy();
-	expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+	expect(screen.getByText('NL03')).toBeTruthy();
 	expect(onAccept).not.toHaveBeenCalled();
-	click('Pay');
-	click('Share');
+	click('Pay · Share');
 	expect(onAccept).toHaveBeenCalledWith({ plan: 0, slots: [[0], [0]] });
 });

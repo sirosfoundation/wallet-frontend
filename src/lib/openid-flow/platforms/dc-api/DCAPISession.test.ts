@@ -53,3 +53,17 @@ it('requires an app update instead of returning credentials to an unbound Androi
 	await expect(new DCAPISession(url).initialize(new AbortController().signal))
 		.rejects.toMatchObject({ code: 'NATIVE_UPDATE_REQUIRED' });
 });
+
+it('preserves only the native selection in picker order and never infers it from callback IDs', async () => {
+	const request = { protocol: 'openid4vp-v1-unsigned', data: '{}', verifiedOrigin: origin };
+	const selection = [{ queryIndex: 2, credentialId: '101' }, { queryIndex: 0, credentialId: '102' }];
+	const callback = new URL(url);
+	callback.searchParams.append('selected_credential_id', '999');
+	vi.stubGlobal('opener', null);
+	for (const expected of [request, { ...request, selection }]) {
+		vi.stubGlobal('nativeWrapper', { getDcApiRequest: () => JSON.stringify(expected), sendDcApiResponseForRequest: vi.fn() });
+		const session = new DCAPISession(callback);
+		expect(await session.initialize(new AbortController().signal)).toStrictEqual(expected);
+		session.close();
+	}
+});

@@ -23,7 +23,7 @@ it('keeps the picker while loading and registers only types and labels for the c
 			signedClaims: {},
 		} },
 	] as unknown as ExtendedVcEntity[];
-	const wallet = { credentials: cards };
+	const wallet = { credentials: [...cards, { ...cards[1], credentialId: 3 }, { ...cards[1], credentialId: 4 }] };
 	const session = { isLoggedIn: true, keystore: { getCalculatedWalletState: () => wallet } } as unknown as SessionContextValue;
 	const view = (vcEntityList: ExtendedVcEntity[] | null) => (
 		<SessionContext.Provider value={session}>
@@ -42,9 +42,10 @@ it('keeps the picker while loading and registers only types and labels for the c
 	await waitFor(() => expect(updateAllCredentials).toHaveBeenCalledOnce());
 	const [payload] = updateAllCredentials.mock.calls[0];
 	expect(JSON.parse(payload)).toMatchObject([
-		{ id: '42', verifiableCredentialType: 'urn:example:id', display: { title: 'Identitet', titles: { en: 'Identity' }, claimLabels: { '["given_name"]': { sv: 'Förnamn' } } } },
+		{ id: '42', credentialId: '1', verifiableCredentialType: 'urn:example:id', display: { title: 'Identitet', titles: { en: 'Identity' }, claimLabels: { '["given_name"]': { sv: 'Förnamn' } } } },
 		{ id: '51', docType: 'eu.europa.ec.eudi.nym_auth.1', display: { titles: { sv: 'Verifierbart intyg' } } },
 	]);
+	expect(JSON.parse(payload)[1]).not.toHaveProperty('credentialId');
 	expect(payload).not.toMatch(/claims|fields|address|city|Stockholm/);
 
 	wallet.credentials = [];

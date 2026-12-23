@@ -7,7 +7,7 @@ export interface CredentialDisplayProperties {
 	subtitle: string | null;
 }
 
-export type CredentialRegistryEntry = { id: string; display: CredentialDisplayProperties } & (
+export type CredentialRegistryEntry = { id: string; credentialId?: string; display: CredentialDisplayProperties } & (
 	| { format: 'sd-jwt'; verifiableCredentialType: string; ancestors?: string[] }
 	| { format: 'mdoc'; docType: string }
 );

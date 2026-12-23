@@ -119,7 +119,7 @@ export class DCAPISession {
 			if (active()) bridge.sendDcApiResponseForRequest(requestId, '', 'cancelled');
 		};
 		signal.addEventListener('abort', () => this.close(), { once: true });
-		const { protocol, data, verifiedOrigin } = JSON.parse(request);
+		const { protocol, data, verifiedOrigin, selection } = JSON.parse(request);
 		if (typeof protocol !== 'string' || !protocol || typeof data !== 'string' || !data ||
 			typeof verifiedOrigin !== 'string') throw new Error('Invalid native DC API request');
 		if (!/^android:apk-key-hash:[A-Za-z0-9+/_-]{43}$/.test(verifiedOrigin)) requireWebOrigin(verifiedOrigin);
@@ -133,8 +133,8 @@ export class DCAPISession {
 				throw new Error('Native DC API request expired');
 			}
 		};
-		// Legacy batch IDs are not exact selections. Leave the choice to the wallet.
-		return { protocol, data, verifiedOrigin };
+		// Only the pending bridge request can supply exact slots. Rust validates and rematches them.
+		return selection === undefined ? { protocol, data, verifiedOrigin } : { protocol, data, verifiedOrigin, selection };
 	}
 
 	respond(payload: JsonValue): void {

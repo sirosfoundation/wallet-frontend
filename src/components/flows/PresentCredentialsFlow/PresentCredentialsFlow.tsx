@@ -116,29 +116,24 @@ const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 	const { verifier, plans, ui_labels: labels } = request;
 	const planName = useId();
 	const [switching, setSwitching] = useState<number>();
-	const [review, setReview] = useState(() => beginReview(request, strongAuthentication));
+	const [review, setReview] = useState(() => beginReview(request, strongAuthentication, dcApi ? 'dc_api' : 'link'));
 	const { fields, display } = useReviewDetails((image, loaded) => setReview(state => state?.image(image, loaded)));
 
 	if (!review) return null;
 	const { ready, actions, choice, transactions, confirming, slots, complete, missingAuthentication } = review;
 	const active = slots.find(({ index }) => index === switching);
 
-	// A transaction screen hides non-transaction slots. Only combine the two
-	// actions when this screen also shows the entire disclosure.
-	const combined = dcApi && confirming && review.plan !== undefined && slots.length === plans[review.plan].slots.length;
-
 	function accept() {
-		const next = choice ? review : review.confirm();
-		if ((!choice && !combined) || !next.choice) return setReview(next);
+		if (!choice) return setReview(review.confirm());
 		setReview(null);
-		onAccept(next.choice);
+		onAccept(choice);
 	}
 
 	const buttons = (
 		<>
 			<Button variant="primary" size="lg" disabled={!ready} onClick={accept}>
 				{text(actions.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}
-				{combined && <> · {text(labels.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}</>}
+				{dcApi && confirming && <> · {text(labels.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}</>}
 			</Button>
 			<Button variant="outline" size="lg" onClick={() => { setReview(null); onDecline(); }}>
 				{text(actions.denial_action_label || t('presentCredentialsFlow.overview.decline'))}

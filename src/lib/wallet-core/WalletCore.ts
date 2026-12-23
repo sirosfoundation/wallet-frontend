@@ -14,6 +14,7 @@ import type { SessionContextValue } from '@/context/SessionContext';
 import type { IWscdManagerClient } from '@/lib/wscd-manager';
 import { WalletStateUtils } from '@/services/WalletStateUtils';
 import i18n from '@/i18n';
+import { androidAuthentication } from '@/lib/native-wrapper/authentication';
 import { walletNetwork } from './network';
 
 export type { PresentationHandlers } from '@sirosfoundation/siros-wallet-core/session.js';
@@ -81,6 +82,7 @@ export function createWalletCore(
 	{ matching, openProofs, authenticate }: PresentationCapabilities,
 	cards?: () => ExtendedVcEntity[] | null | undefined,
 ): WalletCore {
+	const android = androidAuthentication();
 	async function open() {
 		await init({ module_or_path: wasm });
 		const account = current().keystore.getUserHandleB64u();
@@ -111,7 +113,12 @@ export function createWalletCore(
 				try {
 					if (authenticate) return await authenticate({ account, need, signal });
 					// A passkey verifies presence. It cannot attest a second factor category.
-					if (need !== 'presence') return null;
+					if (need === 'strong') {
+						current();
+						const result = await android?.(signal);
+						current();
+						return signal.aborted ? null : result ?? null;
+					}
 					await current().keystore.verifyPasskey(signal);
 					return { completed_at: Math.floor(Date.now() / 1000), factors: [{ category: 'possession', holder: 'software' }] };
 				} catch { return null; }
@@ -137,7 +144,7 @@ export function createWalletCore(
 		throw error;
 	});
 	return {
-		strongAuthentication: !!authenticate,
+		strongAuthentication: !!authenticate || !!android,
 		// Use the host’s resolved type chain only with its matching documents.
 		ancestors: matching?.documents && matching.metadata && (copy => {
 			const { credentialId, format, data, kid, batchId, instanceId, credentialIssuerIdentifier, credentialConfigurationId } = copy;
