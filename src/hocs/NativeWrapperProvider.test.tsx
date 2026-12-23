@@ -8,7 +8,7 @@ import '@/i18n';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('keeps the picker while loading and registers only paths for the current wallet', async () => {
+it('keeps the picker while loading and registers only types and labels for the current wallet', async () => {
 	const updateAllCredentials = vi.fn();
 	vi.stubGlobal('nativeWrapper', { updateAllCredentials, getDcApiLanguage: () => 'sv-SE' });
 	const cards = [
@@ -17,8 +17,8 @@ it('keeps the picker while loading and registers only paths for the current wall
 			signedClaims: { address: { city: 'Stockholm' }, iss: 'issuer' },
 		} },
 		{ credentialId: 2, batchId: 51, data: 'mdoc', parsedCredential: {
-			metadata: { credential: { doctype: 'doc.type' } },
-			signedClaims: { ns: { family_name: 'Doe' } },
+			metadata: { credential: { doctype: 'eu.europa.ec.eudi.nym_auth.1' } },
+			signedClaims: {},
 		} },
 	] as unknown as ExtendedVcEntity[];
 	const wallet = { credentials: cards };
@@ -40,10 +40,10 @@ it('keeps the picker while loading and registers only paths for the current wall
 	await waitFor(() => expect(updateAllCredentials).toHaveBeenCalledOnce());
 	const [payload] = updateAllCredentials.mock.calls[0];
 	expect(JSON.parse(payload)).toMatchObject([
-		{ id: '42', display: { title: 'Identitet', titles: { en: 'Identity' } }, claims: [{ path: 'address', value: null }, { path: 'address.city', value: null }] },
-		{ id: '51', fields: [{ namespace: 'ns', identifier: 'family_name', value: null }] },
+		{ id: '42', verifiableCredentialType: 'urn:example:id', display: { title: 'Identitet', titles: { en: 'Identity' } } },
+		{ id: '51', docType: 'eu.europa.ec.eudi.nym_auth.1' },
 	]);
-	expect(payload).not.toMatch(/Doe|Stockholm/);
+	expect(payload).not.toMatch(/claims|fields|address|city|Stockholm/);
 
 	wallet.credentials = [];
 	await act(async () => rerender(view([])));

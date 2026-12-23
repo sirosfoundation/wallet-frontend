@@ -6,38 +6,10 @@ export interface CredentialDisplayProperties {
 	subtitle: string | null;
 }
 
-// Keep the Android bridge's required value keys without persisting user data
-// in the picker. This supports discovery by type and path, not exact value.
-export type SdJwtClaim = {
-	path: string;
-	value: null;
-	display: Record<string, string>;
-};
-
-export interface SdJwtRegistryEntry {
-	format: 'sd-jwt';
-	id: string;
-	verifiableCredentialType: string;
-	claims: SdJwtClaim[];
-	display: CredentialDisplayProperties;
-}
-
-export type MdocField = {
-	namespace: string;
-	identifier: string;
-	value: null;
-	display: Record<string, string>;
-};
-
-export interface MdocRegistryEntry {
-	format: 'mdoc';
-	id: string;
-	docType: string;
-	fields: MdocField[];
-	display: CredentialDisplayProperties;
-}
-
-export type CredentialRegistryEntry = SdJwtRegistryEntry | MdocRegistryEntry;
+export type CredentialRegistryEntry = { id: string; display: CredentialDisplayProperties } & (
+	| { format: 'sd-jwt'; verifiableCredentialType: string }
+	| { format: 'mdoc'; docType: string }
+);
 
 export interface NativeWrapper {
 	proximityStart?(options: { mode: 'peripheral' }): Promise<{ mdocUri: string }>;
