@@ -26,7 +26,7 @@ const SESSION_KEYS = [
 	SESSION_TAB_ID_KEY,
 	SESSION_TENANT_KEY,
 ];
-// Keeps a tab that handed over from grabbing the lock back after its reload.
+const isForeground = () => !document.hidden && document.hasFocus();
 const SESSION_HANDED_OVER_KEY = 'activeTab:handedOver';
 
 export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
@@ -42,7 +42,9 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 		}
 
 		sessionStorage.clear();
-		sessionStorage.setItem(SESSION_HANDED_OVER_KEY, 'true');
+		// If both windows report focus, don't claim the lock back on reload.
+		// A background tab may already have regained focus by the time it mounts.
+		if (isForeground()) sessionStorage.setItem(SESSION_HANDED_OVER_KEY, 'true');
 		// After the lock has sent the session and released.
 		setTimeout(() => window.location.reload(), 0);
 
@@ -82,7 +84,7 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 	useEffect(() => {
 		const lock = new ActiveTabLock({ onTakenOver, onHandedOver });
 		lock.start({
-			passive: sessionStorage.getItem(SESSION_HANDED_OVER_KEY) !== null,
+			passive: document.hidden || sessionStorage.getItem(SESSION_HANDED_OVER_KEY) !== null,
 		});
 		setLock(lock);
 		return () => lock.dispose();
@@ -100,7 +102,7 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 		// wallet may ask the current owner to hand over.
 		let moving = false;
 		const activate = async () => {
-			if (moving || document.hidden || !document.hasFocus() || lock.getSnapshot().state !== 'inactive') return;
+			if (moving || !isForeground() || lock.getSnapshot().state !== 'inactive') return;
 			moving = true;
 			sessionStorage.removeItem(SESSION_HANDED_OVER_KEY);
 			try {
