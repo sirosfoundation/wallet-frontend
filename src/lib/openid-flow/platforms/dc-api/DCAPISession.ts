@@ -132,6 +132,8 @@ export class DCAPISession {
 			if (!bridge.sendDcApiResponseForRequest(requestId, response, undefined)) {
 				throw new Error('Native DC API request expired');
 			}
+			// The SDK finishes its history write before we release the Android WebView.
+			this.#close = () => { if (active()) bridge.completeDcApiRequest?.(requestId); };
 		};
 		// Only the pending bridge request can supply exact slots. Rust validates and rematches them.
 		return selection === undefined ? { protocol, data, verifiedOrigin } : { protocol, data, verifiedOrigin, selection };

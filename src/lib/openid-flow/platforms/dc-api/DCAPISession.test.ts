@@ -30,18 +30,21 @@ it.each([origin, 'https://other.example'])('binds companion delivery to the veri
 it.each(['reply', 'abort'])('uses only the Android request and consumes its ID once on %s', async action => {
 	const protocol = 'openid4vp-v1-unsigned';
 	const request = { protocol, data: '{ "nonce": "native" }', verifiedOrigin: 'android:apk-key-hash:' + 'A'.repeat(43) };
+	const completeDcApiRequest = vi.fn();
 	const send = vi.fn().mockReturnValue(true);
 	const getDcApiRequest = vi.fn(() => JSON.stringify(request));
 	vi.stubGlobal('opener', null);
-	vi.stubGlobal('nativeWrapper', { getDcApiRequest, sendDcApiResponseForRequest: send });
+	vi.stubGlobal('nativeWrapper', { getDcApiRequest, sendDcApiResponseForRequest: send, completeDcApiRequest });
 	const controller = new AbortController();
 	const native = new DCAPISession(url);
 	expect(await native.initialize(controller.signal)).toEqual(request);
 	expect(getDcApiRequest).toHaveBeenCalledWith(requestId);
 
 	if (action === 'reply') native.respond(response);
+	expect(completeDcApiRequest).not.toHaveBeenCalled();
 	controller.abort();
 	native.close();
+	expect(completeDcApiRequest.mock.calls).toEqual(action === 'reply' ? [[requestId]] : []);
 	const payload = action === 'reply' ? JSON.stringify({ protocol, data: response }) : '';
 	expect(send).toHaveBeenCalledExactlyOnceWith(requestId, payload, action === 'reply' ? undefined : 'cancelled');
 	expect(() => native.respond(response)).toThrow();

@@ -21,6 +21,7 @@ export interface NativeWrapper {
 	sendDcApiResponse?(response: string, error?: string): void;
 	getDcApiLanguage?(): string;
 	getDcApiRequest?(requestId: string): string | null;
+	completeDcApiRequest?(requestId: string): void;
 	sendDcApiResponseForRequest?(requestId: string, response: string, error?: string): boolean;
 	isKeystoreOpen(): Promise<boolean>;
 	startScanPhysicalId?(facetecApiUrl?: string): void;
