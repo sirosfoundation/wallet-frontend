@@ -16,7 +16,7 @@
  *
  *   // In components:
  *   const { tenantId } = useTenant();
- *   api.signupWebauthn(name, keystore, ..., tenantId);
+ *   api.signupWebauthn(name, ..., tenantId);
  *
  * See go-wallet-backend/docs/adr/011-multi-tenancy.md for full design.
  */

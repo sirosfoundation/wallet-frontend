@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { defineConfig, loadEnv } from 'vite';
+import path, { resolve } from 'node:path';
+import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 import svgr from 'vite-plugin-svgr';
 import checker from 'vite-plugin-checker';
@@ -60,6 +60,12 @@ export default defineConfig(async ({ mode, command }) => {
 		server: {
 			host: true,
 			port: 3000,
+			fs: {
+        allow: [
+					searchForWorkspaceRoot(process.cwd()),
+					path.resolve(__dirname, '../wallet-private-data/client/crates/web/dist'),
+				],
+			},
 		},
 		preview: {
 			host: true,

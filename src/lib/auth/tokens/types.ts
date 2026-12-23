@@ -75,3 +75,15 @@ export interface TokenRejectionInfo<M extends string> {
 }
 
 export type TokenRejectionListener<M extends string> = (info: TokenRejectionInfo<M>) => void;
+
+export type AuthErrorCode =
+	| 'invalid_token'
+	| 'session_expired';
+
+export type EnsureTokenOptions = {
+	/**
+	 * Whether an ended login session is recovered interactively. Callers that
+	 * hold a lock the recovery would need must pass `false`.
+	 */
+	recoverSession?: boolean,
+};

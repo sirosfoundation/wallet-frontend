@@ -1,27 +1,26 @@
 import { useState, useEffect, useContext } from 'react';
 import { compareBy, reverse } from '@/lib/utils';
 import { logger } from '../logger';
-
-// Context
+import { usePrivateData } from '@/hooks/usePrivateData';
 import CredentialsContext from '@/context/CredentialsContext';
-
 import { CredentialVerificationError } from "wallet-common";
 
-const useFetchPresentations = (keystore, batchId = null, transactionId = null) => {
+const useFetchPresentations = (batchId = null, transactionId = null) => {
 	const [history, setHistory] = useState([]);
 	const { parseCredential, credentialEngine } = useContext(CredentialsContext);
+	const { state } = usePrivateData();
 
 	useEffect(() => {
 		const fetchPresentations = async () => {
 			logger.debug('FetchPresentations');
 			try {
-				let presentations = await keystore.getAllPresentations();
+				let presentations = state?.presentations ?? [];
 				if (presentations.length === 0) {
 					setHistory([]);
 					return;
 				}
 
-				const allCredentials = (await keystore.getAllCredentials()) || [];
+				const allCredentials = state?.credentials ?? [];
 				const credentialById = new Map(
 					allCredentials.map(c => [String(c.credentialId), c])
 				);
@@ -87,7 +86,7 @@ const useFetchPresentations = (keystore, batchId = null, transactionId = null) =
 		};
 
 		fetchPresentations();
-	}, [keystore, batchId, transactionId, credentialEngine, parseCredential]);
+	}, [state, batchId, transactionId, credentialEngine, parseCredential]);
 
 	return history;
 };

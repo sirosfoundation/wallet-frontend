@@ -9,6 +9,7 @@ import {
 } from 'react';
 import SessionContext from '@/context/SessionContext';
 import CredentialsContext from '@/context/CredentialsContext';
+import { usePrivateData } from '@/hooks/usePrivateData';
 import { OID4VCI_FLOW_LOCK, useOID4VCIFlow } from '@/hooks/useOID4VCIFlow';
 import { OpenIdGetRefreshEntry, OpenIdReissue, OpenIdReissuer } from '@/lib/openid-reissuance';
 import { withLock } from '@/lib/utils/lock';
@@ -22,7 +23,8 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 	children,
 }) => {
 	const { isOnline, isSafeToUpdate, blockUpdates } = useContext(StatusContext);
-	const { isLoggedIn, keystore } = useContext(SessionContext);
+	const { isLoggedIn } = useContext(SessionContext);
+	const { privateData } = usePrivateData();
 	const { vcEntityList } = useContext(CredentialsContext);
 
 	const { refreshCredential, handleReceivedCredentials } = useOID4VCIFlow();
@@ -34,7 +36,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 
 	useLayoutEffect(() => {
 		getRefreshEntryRef.current = (batchId) => {
-			const refreshEntries = keystore.getCalculatedWalletState()
+			const refreshEntries = privateData.state
 				?.extensions
 				?.[WalletStateExtension.OID4VCI_REFRESH];
 

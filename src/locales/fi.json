@@ -147,6 +147,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "Hyväksyn <policyLinks/>.",
+		"accountCreatedLoginRequired": "Tilisi luotiin, mutta tämä laite ei voinut viimeistellä sen käyttöönottoa. Kirjaudu sisään.",
 		"alreadyHaveAccountQuestion": "Onko sinulla jo lompakkotili? ",
 		"authOnceMoreLogin": "Todenna passkeyllasi vielä kerran viimeistelläksesi lompakon avauksen.",
 		"choosePasskeyPlatform": "Valitse haluamasi passkey-tyyppi",
@@ -155,6 +156,7 @@
 		"enterUsername": "Syötä käyttäjänimesi",
 		"fillInFieldsError": "Täytä kaikki pakolliset kentät",
 		"forgetCachedUser": "Napsauta unohtaaksesi tallennetun käyttäjän {{name}}",
+		"forgetUserUnsyncedChanges": "Käyttäjällä {{name}} on tällä laitteella muutoksia, joita ei ole vielä tallennettu palvelimelle. Jos poistat tilin tältä laitteelta, muutokset menetetään.",
 		"inviteInvalid": "Kutsukoodi on virheellinen tai vanhentunut.",
 		"inviteRequired": "Kutsukoodi vaaditaan rekisteröitymiseen tähän palveluntarjoajaan.",
 		"login": "Kirjaudu",
@@ -183,7 +185,6 @@
 		"passkeySignupPrfNotSupported": "Tätä selainta tai turva-avainta ei tueta. Varmista, että selaimesi tukee WebAuthn PRF -laajennusta ja turva-avaimesi, jos käytössä, tukee \"hmac-secret\" -laajennusta. <docLink>Lue lisää täältä</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Lue lisää tuetuista selaimista tai turva-avaimista",
 		"passkeySignupPrfRetryFailed": "Passkeyn luominen epäonnistui uudelleenyrityksen jälkeen. Yritä uudelleen.",
-		"privateDataConflict": "Toinen istunto tällä tilillä häiritsi kirjautumisyritystä. Yritä uudelleen.",
 		"reachedLengthLimit": "Pituusraja ylitetty",
 		"signUp": "Rekisteröidy",
 		"signUpSubmit": "Rekisteröidy",
@@ -222,6 +223,10 @@
 		"newCredential": {
 			"message": "Uusi todistus on saapunut.",
 			"title": "Uusi todistus"
+		},
+		"offlineChangesWaiting": {
+			"message": "Osa tällä laitteella offline-tilassa tehdyistä muutoksista voidaan avata vain toisella passkeyllä. Kirjaudu silloin käyttämälläsi passkeyllä palauttaaksesi ne.",
+			"title": "Offline-muutoksia odottamassa"
 		},
 		"success": {
 			"message": "Toiminto suoritettiin onnistuneesti.",
@@ -631,12 +636,9 @@
 			"deleteButtonTitleUnlocked": "Napsauta poistaaksesi passkeyn {{passkeyLabel}}",
 			"lastUsed": "Viimeksi käytetty",
 			"messageDeletePasskey": "Haluatko varmasti poistaa passkeyn <strong>{{nickname}}</strong>?",
-			"needsPrfUpgrade": "Tarvitsee päivityksen",
 			"nickname": "Lempinimi",
 			"nicknameInput": "Uusi lempinimi",
 			"nicknameInputAriaLabel": "Syötä uusi lempinimi passkeyhyn {{passkeyLabel}}",
-			"prfUpgrade": "Päivitä",
-			"prfUpgradeAriaLabel": "Päivitä passkey {{passkeyLabel}}",
 			"rename": "Nimeä uudelleen",
 			"renameAriaLabel": "Nimeä passkey {{passkeyLabel}} uudelleen",
 			"saveChangesAriaLabel": "Tallenna muutokset passkeyhyn {{passkeyLabel}}",
@@ -664,11 +666,7 @@
 		},
 		"unlockSensitive": "Avaa arkaluontoiset toiminnot",
 		"unlockSensitiveTitle": "Napsauta avataksesi arkaluontoiset toiminnot",
-		"upgradePrfKey": {
-			"description": "Todenna passkeyllä \"{{passkeyLabel}}\"...",
-			"error": "<p>Jokin meni pieleen, yritä uudelleen.</p><p>Huomaa, että sinun on todennettava passkeyllä \"{{passkeyLabel}}\".</p>",
-			"title": "Päivitetään passkeyn salausavainta"
-		},
+		"unlockingSensitive": "Seuraa ohjeita lukituksen avaamiseksi...",
 		"walletCompanion": {
 			"description": "Lompakon rekisteröinti Wallet Companioniin mahdollistaa todistusten esitykset Digital Credentials API:n kautta.",
 			"detected": "Wallet Companion v{{version}} havaittu",

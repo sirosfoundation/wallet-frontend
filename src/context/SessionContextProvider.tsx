@@ -1,57 +1,49 @@
 import React, { useContext, useEffect, useCallback, useRef, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import StatusContext from './StatusContext';
-import { useApi } from '../api';
-import { KeystoreEvent, SESSION_TAB_ID_KEY, useLocalStorageKeystore } from '../services/LocalStorageKeystore';
-import keystoreEvents from '../services/keystoreEvents';
+import { useApi, useTokenRequest } from '../api';
 import SessionContext, { SessionContextValue } from './SessionContext';
-import { useLocalStorage, useSessionStorage } from '@/hooks/useStorage';
 import { fetchKeyConfig, HpkeConfig } from '@/lib/utils/ohttpHelpers';
-import { OHTTP_KEY_CONFIG } from '@/config';
+import { INACTIVE_LOGOUT_MILLIS, OHTTP_KEY_CONFIG } from '@/config';
 import { logger } from '../logger';
 import useErrorDialog from '@/hooks/useErrorDialog';
 import { useOIDFlowClientAuthStore } from '@/hooks/useOIDFlowClientAuthStore';
-import { useAuthServerClient } from '@/hooks/useAuthServerClient';
-import { getTenantFromUrlPath } from '@/lib/tenant';
-import { AuthTokens } from '@/lib/auth';
+import { useAuthTokens } from '@/hooks/useAuthTokens';
+import { useOnUserInactivity } from '@/hooks/useOnUserInactivity';
 import { SessionRecoveryPopup } from '@/components/Popups/SessionRecoveryPopup';
+import { usePrivateData } from '@/hooks/usePrivateData';
+import { UserId } from '@/api/types';
+import { fromBase64Url } from '@/lib/utils';
 
 export const SessionContextProvider = ({ children }: React.PropsWithChildren) => {
 	const { isOnline } = useContext(StatusContext);
-	const authServerClient = useAuthServerClient();
-	const tenantId = getTenantFromUrlPath();
-	const authTokens = useMemo(
-		() => AuthTokens.fromStorage({
-			authServerClient,
-			tenantId,
-			storage: window.sessionStorage,
-		}),
-		[authServerClient, tenantId],
-	);
-	const api = useApi({ isOnline, authTokens });
-	const keystore = useLocalStorageKeystore(keystoreEvents);
-	const { getCalculatedWalletState } = keystore;
-	const isLoggedIn = useMemo(() => api.isLoggedIn() && keystore.isOpen(), [keystore, api]);
-	const { displayError } = useErrorDialog();
-	const { t } = useTranslation();
+	const authTokens = useAuthTokens();
+	const backendRequest = useTokenRequest(authTokens, 'backend');
+	const backendRequestRef = useRef(backendRequest);
+	backendRequestRef.current = backendRequest;
 
-	const [walletStateLoaded, setWalletStateLoaded] = useState<boolean>(false);
-	const [obliviousKeyConfig, setObliviousKeyConfig] = useState<HpkeConfig>(null);
+	const {
+		privateData,
+		isOpen,
+		isResumed,
+		state,
+	} = usePrivateData();
+
+	const isResumedRef = useRef(isResumed);
+	isResumedRef.current = isResumed;
 
 	const [sessionRecovery, setSessionRecovery] = useState<{
 		resolve: () => void;
 		reject: (reason?: unknown) => void;
 	} | null>(null);
 
-	// A unique id for each logged in tab
-	/**
-	 * @deprecated Replaced by ActiveTabLock.
-	 */
-	const [globalTabId] = useLocalStorage<string | null>("globalTabId", null);
-	/**
-	 * @deprecated Replaced by ActiveTabLock.
-	 */
-	const [tabId] = useSessionStorage<string | null>(SESSION_TAB_ID_KEY, null);
+	const api = useApi({ isOnline, authTokens, privateData });
+	const isLoggedIn = useMemo(() => api.isLoggedIn() && isOpen, [api, isOpen]);
+	const { displayError } = useErrorDialog();
+	const { t } = useTranslation();
+
+	const [walletStateLoaded, setWalletStateLoaded] = useState<boolean>(false);
+	const [obliviousKeyConfig, setObliviousKeyConfig] = useState<HpkeConfig>(null);
 
 	const loginIsOnlineRef = useRef<boolean | null>(null);
 	const sessionClearedRef = useRef(false);
@@ -63,8 +55,6 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 
 	const oidFlowClientAuthMaterialManager = useOIDFlowClientAuthStore();
 
-	// Use a ref to hold a stable reference to the clearSession function
-	const clearSessionRef = useRef<() => Promise<void>>(null);
 	const sessionCleanupRef = useRef<Promise<void> | null>(null);
 
 	useEffect(() => {
@@ -85,18 +75,43 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		return sessionCleanupRef.current;
 	}, [api, oidFlowClientAuthMaterialManager]);
 
-	// Update the ref whenever clearSession changes
+	// A login session without private data cannot be used, so it is ended
+	// instead of waiting for data that will not come.
 	useEffect(() => {
-		clearSessionRef.current = clearSession;
-	}, [clearSession]);
+		if (isResumed && !isOpen && api.isLoggedIn()) {
+			void clearSession();
+		}
+	}, [isResumed, isOpen, api, clearSession]);
 
-	// The close() will dispatch Event CloseSessionTabLocal in order to call the clearSession
 	const logout = useCallback(async () => {
-		logger.debug('[Session Context] Close Keystore');
+		logger.debug('[Session Context] Close private data');
 		oidFlowClientAuthMaterialManager.clear();
-		await keystore.close();
+
+		// The backend session must end even when closing fails.
+		try {
+			await privateData.close();
+		} catch (error) {
+			logger.error('Failed to close private data', error);
+		}
+
 		await clearSession();
-	}, [keystore, oidFlowClientAuthMaterialManager, clearSession]);
+	}, [privateData, oidFlowClientAuthMaterialManager, clearSession]);
+
+	// Refs, so that the inactivity timer is not restarted on every render.
+	const logoutRef = useRef(logout);
+	logoutRef.current = logout;
+
+	const isLoggedInRef = useRef(isLoggedIn);
+	isLoggedInRef.current = isLoggedIn;
+
+	const logoutIfLoggedIn = useCallback(() => {
+		if (!isLoggedInRef.current) return;
+
+		logger.debug('[Session Context] Logging out after inactivity');
+		void logoutRef.current();
+	}, []);
+
+	useOnUserInactivity(logoutIfLoggedIn, INACTIVE_LOGOUT_MILLIS);
 
 	useEffect(() => {
 		return authTokens.onTokenRejection(() => {
@@ -111,6 +126,13 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	useEffect(() => {
 		return authTokens.onSessionExpired(() =>
 			new Promise<void>((resolve, reject) => {
+				// The resume itself needs the token, and a login from the popup
+				// would queue behind it, so recovery before it cannot succeed.
+				if (!isResumedRef.current) {
+					reject(new Error('Session expired before resume'));
+					return;
+				}
+
 				setSessionRecovery({
 					resolve: () => { setSessionRecovery(null); resolve(); },
 					reject: (e) => { setSessionRecovery(null); reject(e); },
@@ -120,69 +142,56 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 	}, [authTokens]);
 
 	useEffect(() => {
-		// Handler function that calls the current clearSession function
-		const handleClearSession = () => {
-			if (clearSessionRef.current) {
-				clearSessionRef.current();
-			}
-		};
+		if (!state) return;
 
-		// Add event listener
-		keystoreEvents.addEventListener(KeystoreEvent.CloseSessionTabLocal, handleClearSession);
-
-		// Cleanup event listener to prevent duplicates
-		return () => {
-			keystoreEvents.removeEventListener(KeystoreEvent.CloseSessionTabLocal, handleClearSession);
-		};
-	}, []);
-
-	useEffect(() => {
-		const S = getCalculatedWalletState();
-		if (S) {
-			if (S.settings['useOblivious'] === "true") {
-				// To use oblivious, keys must be fetched.
-				// Delay setWalletStateLoaded till then.
-				async function fetchKeyConfigAndUpdate() {
-					const keyConfig = await fetchKeyConfig(OHTTP_KEY_CONFIG);
-					setObliviousKeyConfig(keyConfig);
-					setWalletStateLoaded(true);
-				}
-				fetchKeyConfigAndUpdate();
-			} else {
-				setObliviousKeyConfig(null);
+		if (state.settings['useOblivious'] === "true") {
+			// To use oblivious, keys must be fetched.
+			// Delay setWalletStateLoaded till then.
+			async function fetchKeyConfigAndUpdate() {
+				const keyConfig = await fetchKeyConfig(OHTTP_KEY_CONFIG);
+				setObliviousKeyConfig(keyConfig);
 				setWalletStateLoaded(true);
 			}
+			fetchKeyConfigAndUpdate();
+		} else {
+			setObliviousKeyConfig(null);
+			setWalletStateLoaded(true);
 		}
-	}, [getCalculatedWalletState]);
+	}, [state]);
+
+	const forgetUser = useCallback(async (userHandleB64u: string) => {
+		const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+
+		await privateData.forgetUser(userId);
+	}, [privateData]);
+
+	const hasUnsyncedChanges = useCallback(async (userHandleB64u: string) => {
+		const userId = UserId.fromUserHandle(fromBase64Url(userHandleB64u)).id;
+
+		return await privateData.hasUnsyncedChanges(userId);
+	}, [privateData]);
 
 	const value: SessionContextValue = useMemo(() => ({
 		api,
 		isLoggedIn: isLoggedIn,
-		keystore,
 		logout,
+		forgetUser,
+		hasUnsyncedChanges,
 		obliviousKeyConfig,
 		consumeSessionCleared,
 		oidFlowClientAuthMaterialManager,
 		authTokens,
 	}), [
 		api,
-		keystore,
 		logout,
+		forgetUser,
+		hasUnsyncedChanges,
 		isLoggedIn,
 		obliviousKeyConfig,
 		consumeSessionCleared,
 		oidFlowClientAuthMaterialManager,
-		authTokens
+		authTokens,
 	]);
-
-	/**
-	 * @deprecated Replaced by ActiveTabLock.
-	 */
-	useEffect(() => {
-		if (api && keystore && api.isLoggedIn() === true && keystore.isOpen() === false && ((tabId && globalTabId && tabId !== globalTabId) || (!tabId && globalTabId))) {
-			clearSession();
-		}
-	}, [globalTabId, tabId, clearSession, api, keystore]);
 
 	useEffect(() => {
 		if (isLoggedIn === true) {
@@ -196,7 +205,7 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		}
 	}, [isLoggedIn, isOnline, logout]);
 
-	if ((api.isLoggedIn() === true && (keystore.isOpen() === false || !walletStateLoaded))) {
+	if (api.isLoggedIn() === true && (!isResumed || (isOpen && !walletStateLoaded))) {
 		return <></>
 	}
 	return (

@@ -28,7 +28,8 @@ export function serializeNotificationEntry(entry: StoredNotification): string {
 }
 
 /**
- * The extension entry that stores a new notification, e.g. for keystore.addCredentials.
+ * The extension entry that stores a new notification, e.g. for
+ * privateData.storeIssuedCredentials.
  */
 export function toNotificationEntry(notification: StoredNotification): {
 	namespace: string;

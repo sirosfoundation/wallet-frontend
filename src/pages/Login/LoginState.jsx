@@ -11,11 +11,12 @@ import AuthLayout from '../../components/Auth/AuthLayout';
 import checkForUpdates from '../../offlineUpdateSW';
 import ConnectionStatusIcon from '../../components/Layout/Navigation/ConnectionStatusIcon';
 import { UserLock } from 'lucide-react';
+import { getKnownUserByHandle } from '@/lib/known-users';
 
 const WebauthnLogin = ({
 	filteredUser,
 }) => {
-	const { api, keystore } = useContext(SessionContext);
+	const { api } = useContext(SessionContext);
 	const [error, setError] = useState('');
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -26,9 +27,9 @@ const WebauthnLogin = ({
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
 	const onLogin = useCallback(
-		async (cachedUser) => {
+		async (knownUser) => {
 			// Pass the tenantId from URL path to ensure proper tenant-scoped login
-			const result = await api.loginWebauthn(keystore, async () => false, [], cachedUser, effectiveTenantId);
+			const result = await api.loginWebauthn(async () => false, [], knownUser?.userId, effectiveTenantId);
 			if (result.ok === true) {
 				const params = new URLSearchParams(from);
 				params.append('authenticated', 'true');
@@ -68,10 +69,6 @@ const WebauthnLogin = ({
 						setError(t('oidcGate.errorExpired'));
 						break;
 
-					case 'x-private-data-etag':
-						setError(t('loginSignup.privateDataConflict'));
-						break;
-
 					case 'unsupportedVersion':
 						setError(t('loginSignup.unsupportedVersion'));
 						break;
@@ -82,14 +79,14 @@ const WebauthnLogin = ({
 				}
 			}
 		},
-		[api, keystore, navigate, t, from, effectiveTenantId],
+		[api, navigate, t, from, effectiveTenantId],
 	);
 
-	const onLoginCachedUser = async (cachedUser) => {
+	const onLoginKnownUser = async (knownUser) => {
 		setError('');
 		setIsSubmitting(true);
 		try {
-			await onLogin(cachedUser);
+			await onLogin(knownUser);
 		} finally {
 			setIsSubmitting(false);
 			checkForUpdates();
@@ -110,7 +107,7 @@ const WebauthnLogin = ({
 					</Button>
 					<Button
 						id={`${isSubmitting ? 'submitting' : 'continue'}-login-state`}
-						onClick={() => onLoginCachedUser(filteredUser)}
+						onClick={() => onLoginKnownUser(filteredUser)}
 						variant="primary"
 						disabled={isSubmitting}
 						additionalClassName='w-full'
@@ -128,12 +125,11 @@ const WebauthnLogin = ({
 };
 
 const LoginState = () => {
-	const { isLoggedIn, keystore } = useContext(SessionContext);
+	const { isLoggedIn } = useContext(SessionContext);
 	const { t } = useTranslation();
 	const location = useLocation();
 	const { buildPath } = useTenant();
 
-	const cachedUsers = keystore.getCachedUsers();
 	const from = location.search || '/';
 
 	const getfilteredUser = () => {
@@ -142,14 +138,14 @@ const LoginState = () => {
 		const user = queryParams.get('user');
 		const authenticated = queryParams.get('authenticated');
 		if (user) {
-			return [cachedUsers.find((u) => u.userHandleB64u === user), true, authenticated === 'true'];
+			return [getKnownUserByHandle(window.localStorage, user), true, authenticated === 'true'];
 		}
 		if (state) {
 			try {
 				logger.debug('state', state);
 				const decodedState = atob(state);
 				const stateObj = JSON.parse(decodedState);
-				return [cachedUsers.find(user => user.userHandleB64u === stateObj.userHandleB64u), false, authenticated === 'true'];
+				return [getKnownUserByHandle(window.localStorage, stateObj.userHandleB64u), false, authenticated === 'true'];
 			} catch (error) {
 				logger.error('Error decoding state:', error);
 			}

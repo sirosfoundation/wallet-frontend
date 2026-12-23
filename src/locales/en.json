@@ -147,6 +147,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "I accept the <policyLinks/>.",
+		"accountCreatedLoginRequired": "Your account was created, but this device could not finish setting it up. Please log in.",
 		"alreadyHaveAccountQuestion": "Already have a wallet account? ",
 		"authOnceMoreLogin": "To finish unlocking the wallet, please authenticate with your passkey once more.",
 		"choosePasskeyPlatform": "Select your preferred passkey type",
@@ -155,6 +156,7 @@
 		"enterUsername": "Enter your username",
 		"fillInFieldsError": "Please fill in all required fields",
 		"forgetCachedUser": "Click to Forget Cached User {{name}}",
+		"forgetUserUnsyncedChanges": "{{name}} has changes on this device that have not been saved to the server yet. If you remove this account from this device, those changes will be lost.",
 		"inviteInvalid": "The invite code is invalid or has expired.",
 		"inviteRequired": "An invite code is required to register with this tenant.",
 		"login": "Login",
@@ -183,7 +185,6 @@
 		"passkeySignupPrfNotSupported": "This browser or security key is not supported. Please make sure that your browser supports the WebAuthn PRF extension and your security key, if any, supports the \"hmac-secret\" extension. <docLink>Learn more here</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Learn more about supported browsers or security keys",
 		"passkeySignupPrfRetryFailed": "Passkey creation failed after retrying. Please try again.",
-		"privateDataConflict": "Another session for this account disrupted the login attempt. Please try again.",
 		"reachedLengthLimit": "Length limit exceeded",
 		"signUp": "Sign Up",
 		"signUpSubmit": "Sign Up",
@@ -222,6 +223,10 @@
 		"newCredential": {
 			"message": "A new credential has arrived.",
 			"title": "New credential"
+		},
+		"offlineChangesWaiting": {
+			"message": "Some changes made on this device while offline can only be opened with another passkey. Log in with the passkey you used then to restore them.",
+			"title": "Offline changes waiting"
 		},
 		"success": {
 			"message": "The operation completed successfully.",
@@ -631,12 +636,9 @@
 			"deleteButtonTitleUnlocked": "Click to delete passkey {{passkeyLabel}}",
 			"lastUsed": "Last Used",
 			"messageDeletePasskey": "Are you sure you want to delete <strong>{{nickname}}</strong> passkey?",
-			"needsPrfUpgrade": "Needs upgrade",
 			"nickname": "Nickname",
 			"nicknameInput": "New nickname",
 			"nicknameInputAriaLabel": "Enter new nickname for passkey {{passkeyLabel}}",
-			"prfUpgrade": "Upgrade",
-			"prfUpgradeAriaLabel": "Upgrade passkey {{passkeyLabel}}",
 			"rename": "Rename",
 			"renameAriaLabel": "Rename passkey {{passkeyLabel}}",
 			"saveChangesAriaLabel": "Save changes to passkey {{passkeyLabel}}",
@@ -664,11 +666,7 @@
 		},
 		"unlockSensitive": "Unlock sensitive actions",
 		"unlockSensitiveTitle": "Click to unlock sensitive actions",
-		"upgradePrfKey": {
-			"description": "Please authenticate with the passkey \"{{passkeyLabel}}\"...",
-			"error": "<p>Something went wrong, please try again.</p><p>Please note that you need to authenticate with the passkey \"{{passkeyLabel}}\".</p>",
-			"title": "Upgrading passkey encryption key"
-		},
+		"unlockingSensitive": "Follow the prompts to unlock...",
 		"walletCompanion": {
 			"description": "Registering this wallet with Wallet Companion enables credential presentations via the Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} detected",

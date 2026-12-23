@@ -218,6 +218,7 @@ describe('AuthServerClient', () => {
 				fakeAttestationCredential(),
 				'Bob',
 				{ some: 'privateData' },
+				undefined,
 				'acme',
 			);
 

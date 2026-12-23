@@ -1,3 +1,5 @@
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 export type HttpResponse = {
 	status: number;
 	headers: Record<string, unknown>;
@@ -13,7 +15,7 @@ export type HttpClientRequestOptions = {
 };
 
 export type HttpTransportRequest = {
-	method: 'GET' | 'POST';
+	method: HttpMethod;
 	url: string;
 	body?: string | object;
 	headers: Record<string, string>;

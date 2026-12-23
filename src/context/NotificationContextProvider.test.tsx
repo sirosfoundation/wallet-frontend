@@ -2,6 +2,7 @@ import React, { useContext } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import SessionContext from './SessionContext';
+import { PrivateDataContext } from './PrivateDataContext';
 import { NotificationContext } from './NotificationContext';
 import { WalletStateExtension } from '@/services/WalletStateSchema';
 import { NotificationContextProvider } from './NotificationContextProvider';
@@ -33,9 +34,7 @@ vi.mock('@/lib/notifications', () => ({
 	},
 }));
 
-const commit = vi.fn();
 const setExtensions = vi.fn();
-const updatePrivateData = vi.fn();
 
 let provided: React.ContextType<typeof NotificationContext>;
 
@@ -43,9 +42,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	inboxes.length = 0;
 	storages.length = 0;
-	setExtensions.mockResolvedValue([null, { private: true }, commit]);
-	updatePrivateData.mockResolvedValue(undefined);
-	commit.mockResolvedValue(undefined);
+	setExtensions.mockResolvedValue(undefined);
 });
 
 describe('NotificationContextProvider', () => {
@@ -124,21 +121,11 @@ describe('NotificationContextProvider', () => {
 			]);
 		});
 
-		it('persists and commits the removal', async () => {
+		it('fails the removal when saving fails', async () => {
+			setExtensions.mockRejectedValue(new Error('permit expired'));
 			render(tree());
 
-			await storages[0].remove(['n1']);
-
-			expect(updatePrivateData).toHaveBeenCalledWith({ private: true });
-			expect(commit).toHaveBeenCalledTimes(1);
-		});
-
-		it('does not commit when persisting fails', async () => {
-			updatePrivateData.mockRejectedValue(new Error('offline'));
-			render(tree());
-
-			await expect(storages[0].remove(['n1'])).rejects.toThrow('offline');
-			expect(commit).not.toHaveBeenCalled();
+			await expect(storages[0].remove(['n1'])).rejects.toThrow('permit expired');
 		});
 
 		it('notifies listeners when wallet state changes', () => {
@@ -160,24 +147,12 @@ describe('NotificationContextProvider', () => {
 
 			expect(listener).not.toHaveBeenCalled();
 		});
-
-		it('keeps using the current keystore after a re-render', async () => {
-			const laterSetExtensions = vi.fn().mockResolvedValue([null, { private: true }, commit]);
-			const { rerender } = render(tree());
-			rerender(tree({ setExtensions: laterSetExtensions }));
-
-			await storages[0].remove(['n1']);
-
-			expect(laterSetExtensions).toHaveBeenCalledTimes(1);
-			expect(setExtensions).not.toHaveBeenCalled();
-		});
 	});
 });
 
 type Opts = {
 	isLoggedIn?: boolean;
 	walletState?: unknown;
-	setExtensions?: typeof setExtensions;
 };
 
 function Probe() {
@@ -188,20 +163,16 @@ function Probe() {
 function tree({
 	isLoggedIn = true,
 	walletState = { extensions: {} },
-	setExtensions: keystoreSetExtensions = setExtensions,
 }: Opts = {}) {
+	const privateData = { state: walletState, setExtensions };
+
 	return (
-		<SessionContext.Provider
-			value={{
-				isLoggedIn,
-				keystore: {
-					getCalculatedWalletState: () => walletState,
-					setExtensions: keystoreSetExtensions,
-				},
-				api: { updatePrivateData },
-			} as any}
-		>
-			<NotificationContextProvider><Probe /></NotificationContextProvider>
+		<SessionContext.Provider value={{ isLoggedIn } as any}>
+			<PrivateDataContext.Provider
+				value={{ state: walletState, privateData } as any}
+			>
+				<NotificationContextProvider><Probe /></NotificationContextProvider>
+			</PrivateDataContext.Provider>
 		</SessionContext.Provider>
 	);
 }

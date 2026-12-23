@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
-import { CredentialKeyPair } from "./keystore";
+import { CredentialKeyPair } from "./WalletStateSchemaCommon";
 import { addAlterSettingsEvent, addDeleteBatchEvents, addDeleteCredentialEvent, addDeletePresentationEvent, addNewCredentialEvent, addNewKeypairEvent, addNewPresentationEvent, addSaveCredentialIssuanceSessionEvent, addSetExtensionEvent, CurrentSchema, findMergeBase, foldNextEvent, foldOldEventsIntoBaseState, foldState, mergeEventHistories, SchemaV1, WalletStateExtension } from "./WalletStateSchema";
 import { jsonParseTaggedBinary, last } from '@/lib/utils';
 

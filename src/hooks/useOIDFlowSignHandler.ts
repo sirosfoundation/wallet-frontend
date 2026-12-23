@@ -13,6 +13,7 @@ import { buildDPoPProof } from '@/lib/utils/dpop';
 import { useHttpClient } from './useHttpClient';
 import { useWscdManagerClient } from './useWscdManagerClient';
 import { IWscdManagerClient } from '@/lib/wscd-manager';
+import { usePrivateData } from './usePrivateData';
 
 interface ProofTypeConfig {
 	key_attestations_required?: Record<string, unknown> | null;
@@ -88,12 +89,12 @@ export interface OIDFlowSignResponse {
 export function useOIDFlowSignHandler() {
 	const {
 		api,
-		keystore,
 		authTokens,
 		oidFlowClientAuthMaterialManager,
 	} = useContext(SessionContext);
 	const httpClient = useHttpClient();
 	const wscd = useWscdManagerClient();
+	const { isOpen } = usePrivateData();
 
 	const signPresentation = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
 		const { audience, nonce, credentialsToInclude, responseUri, origin, verifierJwkThumbprint } = options;
@@ -279,7 +280,7 @@ export function useOIDFlowSignHandler() {
 	const handleSignRequest = useCallback(async (request: OIDFlowSignRequest): Promise<OIDFlowSignResponse> => {
 		logger.debug('[WS Sign Handler] Received sign request:', request.action);
 
-		if (!keystore) throw new Error('Keystore not available');
+		if (!isOpen) throw new Error('Private data not open');
 
 		switch (request.action) {
 			case 'sign_client_auth':
@@ -291,7 +292,7 @@ export function useOIDFlowSignHandler() {
 			default:
 				throw new Error(`Unknown sign action: ${request.action}`);
 		}
-	}, [keystore, generateProof, signPresentation, signClientAuth]);
+	}, [isOpen, generateProof, signPresentation, signClientAuth]);
 
 	return { handleSignRequest, signPresentation, generateProof };
 }

@@ -12,44 +12,34 @@ import {
 import { NO_NOTIFICATIONS, NotificationContext } from './NotificationContext';
 import { NotificationInbox, NotificationStorage } from '@/lib/notifications';
 import SessionContext from './SessionContext';
+import { usePrivateData } from '@/hooks/usePrivateData';
 import { WalletStateExtension } from '@/services/WalletStateSchema';
 
 export const NotificationContextProvider: FC<PropsWithChildren> = ({
 	children,
 }) => {
-	const { isLoggedIn, keystore, api } = useContext(SessionContext);
-	const { getCalculatedWalletState } = keystore;
+	const { isLoggedIn } = useContext(SessionContext);
+	const { privateData, state } = usePrivateData();
 
 	const [inbox, setInbox] = useState<NotificationInbox | null>(null);
-
-	const getStateRef = useRef(getCalculatedWalletState);
-	getStateRef.current = getCalculatedWalletState;
-
-	const keystoreRef = useRef(keystore);
-	keystoreRef.current = keystore;
-
-	const apiRef = useRef(api);
-	apiRef.current = api;
 
 	const storageListenersRef = useRef<Set<Function>>(new Set());
 
 	const storageRef = useRef<NotificationStorage | null>(null);
 	storageRef.current = {
 		read() {
-			return getStateRef.current()?.extensions?.[
+			return privateData.state?.extensions?.[
 				WalletStateExtension.NOTIFICATIONS
 			];
 		},
 		async remove(ids) {
-			const [, privateData, commit] = await keystoreRef.current.setExtensions(
+			await privateData.setExtensions(
 				ids.map((id) => ({
 					namespace: WalletStateExtension.NOTIFICATIONS,
 					key: id,
 					value: null,
 				})),
 			);
-			await apiRef.current.updatePrivateData(privateData);
-			await commit();
 		},
 		onChange(listener) {
 			storageListenersRef.current.add(listener);
@@ -73,7 +63,7 @@ export const NotificationContextProvider: FC<PropsWithChildren> = ({
 
 	useEffect(() => {
 		for (const listener of storageListenersRef.current) listener();
-	}, [getCalculatedWalletState]);
+	}, [state]);
 
 	const subscribe = useCallback(
 		(onChange: () => void) => inbox?.subscribe(onChange) ?? (() => {}),

@@ -1,6 +1,10 @@
 import { createContext } from 'react';
 
-export type ToastType = 'success' | 'newCredential' | 'unsupportedVersion';
+export type ToastType =
+	| 'success'
+	| 'newCredential'
+	| 'unsupportedVersion'
+	| 'offlineChangesWaiting';
 
 export type ToastPayload = {
 	title?: string;

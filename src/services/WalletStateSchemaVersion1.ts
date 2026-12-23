@@ -1,4 +1,3 @@
-import { WrappedPrivateKey } from "./keystore";
 import { JWK } from "jose";
 import { sha256 } from "./WalletStateUtils";
 import { compareBy, deduplicateFromRightBy, maxByKey } from '@/lib/utils';
@@ -6,6 +5,12 @@ import * as WalletSchemaCommon from "./WalletStateSchemaCommon";
 
 
 export const SCHEMA_VERSION = 1;
+
+export type WrappedPrivateKey = {
+	privateKey: BufferSource,
+	aesGcmParams: AesGcmParams,
+	unwrappedKeyAlgo: EcKeyImportParams,
+}
 
 
 export type WalletStateContainer = {

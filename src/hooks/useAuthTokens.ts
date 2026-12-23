@@ -1,12 +1,12 @@
 import { useContext } from 'react';
 import { AuthTokens } from '@/lib/auth';
-import SessionContext from '@/context/SessionContext';
+import { AuthTokensContext } from '@/context/AuthTokensContext';
 
 export function useAuthTokens(): AuthTokens {
-	const sessionContext = useContext(SessionContext);
+	const authTokens = useContext(AuthTokensContext);
 
-	if (!sessionContext) {
-		throw new Error('useAuthTokens must be used within a SessionContextProvider');
+	if (!authTokens) {
+		throw new Error('useAuthTokens must be used within an AuthTokensContextProvider');
 	}
-	return sessionContext.authTokens;
+	return authTokens;
 }

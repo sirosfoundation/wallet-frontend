@@ -6,6 +6,8 @@ import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import type { OIDFlowActiveTransportType, OIDFlowProgressEvent } from '@/lib/openid-flow/types/OIDFlowTypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
+import { usePrivateData } from '@/hooks/usePrivateData';
+import type { ExtensionEntry } from '@/lib/private-data';
 import { toast } from '@/context/toaster';
 import { groupByConfiguration, prepareBatch } from '@/lib/verifiable-credentials/batch';
 import CredentialsContext from '@/context/CredentialsContext';
@@ -26,8 +28,6 @@ export const OID4VCI_FLOW_LOCK = 'oid4vci-flow';
 const ConfigurationReusePolicySchema = z.object({
 	credential_metadata: z.object({ credential_reuse_policy: CredentialReusePolicySchema }),
 });
-
-type ExtensionEntry = { namespace: string; key: string; value: string };
 
 export interface UseOID4VCIFlowOptions {
 	/**
@@ -112,7 +112,8 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 	const { onProgress, onError, onIssuanceWarnings } = options;
 
 	const { credentialEngine } = useContext(CredentialsContext);
-	const { api, keystore, oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	const { oidFlowClientAuthMaterialManager } = useContext(SessionContext);
+	const { privateData } = usePrivateData();
 	const { getCredentialIssuerMetadata } = useOpenID4VCIHelper();
 	const transportContext = useOIDFlowTransportSafe();
 
@@ -558,8 +559,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 
 			if (replacesBatchId !== undefined) {
 				const notification = await credentialChangedNotification({
-					oldCredential: keystore
-						.getCalculatedWalletState()
+					oldCredential: privateData.state
 						?.credentials.find((c) => c.batchId === replacesBatchId),
 					newBatchId: plannedBatches[0].batchId,
 					newCredential: {
@@ -572,18 +572,13 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 				if (notification) extensions.push(toNotificationEntry(notification));
 			}
 
-			signal?.throwIfAborted();
-
-			const [, privateData, commit] = await keystore.addCredentials(
-				credentialsToStore,
-				extensions,
-				{ replacesBatchId },
-			);
-
 			assertNotAborted();
 			signal?.throwIfAborted();
-			await api.updatePrivateData(privateData);
-			await commit();
+
+			await privateData.storeIssuedCredentials(credentialsToStore, {
+				extensions,
+				replacesBatchId,
+			});
 
 			if (replacesBatchId === undefined) {
 				toast('newCredential');
@@ -611,7 +606,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		} finally {
 			setIsLoading(false);
 		}
-	}, [api, keystore, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport, buildRefreshExtensions]);
+	}, [privateData, credentialEngine, onError, onIssuanceWarnings, assertNotAborted, transport, buildRefreshExtensions]);
 
 	/**
 	 * Renew a credential batch with its stored refresh token.
@@ -627,7 +622,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 				throw new Error('No transport available');
 			}
 
-			const walletState = keystore.getCalculatedWalletState();
+			const walletState = privateData.state;
 			const entry = parseOID4VCIRefreshEntry(
 				walletState?.extensions?.[WalletStateExtension.OID4VCI_REFRESH]?.[String(batchId)],
 			);
@@ -711,7 +706,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		} finally {
 			setIsLoading(false);
 		}
-	}, [transportType, transport, keystore, onProgress, onError, assertNotAborted, oidFlowClientAuthMaterialManager]);
+	}, [transportType, transport, privateData, onProgress, onError, assertNotAborted, oidFlowClientAuthMaterialManager]);
 
 	/**
 	 * Reissue a credential batch with a new authorization code flow.
@@ -719,7 +714,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 	const reissueCredential = useCallback(async (
 		batchId: number,
 	): Promise<OID4VCIFlowResult> => {
-		const credential = keystore.getCalculatedWalletState()?.credentials
+		const credential = privateData.state?.credentials
 			.find((c) => c.batchId === batchId);
 
 		if (!credential?.credentialIssuerIdentifier || !credential.credentialConfigurationId) {
@@ -740,7 +735,7 @@ export function useOID4VCIFlow(options: UseOID4VCIFlowOptions = {}): UseOID4VCIF
 		}));
 
 		return await handleCredentialOffer(offerUrl, batchId);
-	}, [keystore, handleCredentialOffer, onError]);
+	}, [privateData, handleCredentialOffer, onError]);
 
 	return {
 		handleCredentialOffer,

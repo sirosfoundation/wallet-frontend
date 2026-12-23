@@ -11,6 +11,7 @@ import { BACKEND_URL } from '@/config';
 import { getTenantFromUrlPath } from '@/lib/tenant';
 import { useHttpClient } from '@/hooks/useHttpClient';
 import { createDeferred } from '@/lib/utils/createDeferred';
+import { usePrivateData } from '@/hooks/usePrivateData';
 import { useTokenStatusLists } from '@/hooks/useTokenStatusLists';
 import { deriveTokenBatchStatus, TokenEntity } from '@sirosfoundation/token-status-list';
 import { getTokenStatusListEntity, isUsableInstance } from '@/lib/verifiable-credentials';
@@ -19,16 +20,15 @@ import { parseOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh'
 
 type WalletStateCredential = CurrentSchema.WalletStateCredential;
 
-
 export const CredentialsContextProvider = ({ children }: React.PropsWithChildren) => {
-	const { api, keystore, isLoggedIn, authTokens } = useContext(SessionContext);
+	const { api, isLoggedIn, authTokens } = useContext(SessionContext);
+	const { state } = usePrivateData();
 	const [vcEntityList, setVcEntityList] = useState<ExtendedVcEntity[] | null>(null);
 	const [latestCredentials, setLatestCredentials] = useState<Set<number>>(new Set());
 	const [currentSlide, setCurrentSlide] = useState<number>(1);
 	const httpClient = useHttpClient();
 	const helper = useOpenID4VCIHelper();
 	const credentialNumber = useRef<number | null>(null)
-	const { getCalculatedWalletState } = keystore;
 	const [engineDeferred] = useState(() =>
 		createDeferred<Awaited<ReturnType<typeof initializeCredentialEngine>>>()
 	);
@@ -107,16 +107,13 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState) return;
+		if (!state) return;
 
-		const S = getCalculatedWalletState();
-		if (!S) return;
-
-		const sessionsWithTx = S.credentialIssuanceSessions.filter(
+		const sessionsWithTx = state.credentialIssuanceSessions.filter(
 			(session) => session.credentialEndpoint?.transactionId
 		);
 		setPendingTransactions(sessionsWithTx);
-	}, [getCalculatedWalletState]);
+	}, [state]);
 
 	const initializeEngine = useCallback(async (useCache: boolean) => {
 		const trustedCertificates: string[] = [];
@@ -190,16 +187,15 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 		const engine = await credentialEngine;
 		if (!engine) return null;
 
-		const S = getCalculatedWalletState();
-		if (!S) {
+		if (!state) {
 			return null;
 		}
-		const { credentials } = S;
+		const { credentials } = state;
 		if (!credentials) {
 			return null;
 		}
 
-		const { presentations } = S;
+		const { presentations } = state;
 		if (!presentations) {
 			return null;
 		}
@@ -261,7 +257,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 						isBatchExhausted: instances.length > 1 && instances.every((i) => i.sigCount > 0),
 						isReuseForbidden: forbidsReuse(
 							parseOID4VCIRefreshEntry(
-								S.extensions?.[WalletStateExtension.OID4VCI_REFRESH]?.[String(credential.batchId)],
+								state.extensions?.[WalletStateExtension.OID4VCI_REFRESH]?.[String(credential.batchId)],
 							)?.reusePolicy,
 						),
 						sigCount: instances.reduce((acc, curr) => acc + curr.sigCount, 0),
@@ -275,7 +271,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 		// Sorting by id
 		filteredVcEntityList.reverse();
 		return filteredVcEntityList;
-	}, [getCalculatedWalletState, parseCredential, credentialEngine]);
+	}, [state, parseCredential, credentialEngine]);
 
 
 	const getData = useCallback(async () => {
@@ -316,12 +312,12 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	}, []);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState || !isLoggedIn) {
+		if (!state || !isLoggedIn) {
 			return;
 		}
 		logger.debug("Triggerring getData()")
 		getData();
-	}, [getData, getCalculatedWalletState, credentialEngine, isLoggedIn]);
+	}, [getData, state, credentialEngine, isLoggedIn]);
 
 	const value = useMemo(() => ({
 		vcEntityList: vcEntityListWithDeps,

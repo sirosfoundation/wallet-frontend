@@ -9,21 +9,25 @@ import useScreenType from '../../hooks/useScreenType';
 
 import { UserData, WebauthnCredential } from '../../api/types';
 import { compareBy, toBase64Url } from '@/lib/utils';
-import { withAuthenticatorAttachmentFromHints } from '@/lib/utils/webauthn';
+import { passkeyUserName, withAuthenticatorAttachmentFromHints } from '@/lib/utils/webauthn';
+import { getKnownUser } from '@/lib/known-users';
 import { formatDate } from 'wallet-common';
-import type { WebauthnPrfEncryptionKeyInfo } from '../../services/keystore';
-import { isPrfKeyV2, serializePrivateData } from '../../services/keystore';
+import { getPrfKey, initPrf } from '@/lib/utils/prf';
 
 import DeletePopup from '../../components/Popups/DeletePopup';
 import Button from '../../components/Buttons/Button';
 import { H1, H2, H3 } from '../../components/Shared/Heading';
 import PageDescription from '../../components/Shared/PageDescription';
 import LanguageSelector from '../../components/LanguageSelector/LanguageSelector';
-import { Bell,  ChevronDown, CircleCheckIcon, Edit, FingerprintIcon, Laptop, Lock, LockOpen, Moon, RefreshCcw, Smartphone, SmartphoneNfcIcon, Sun, Trash2 } from 'lucide-react';
+import { Bell,  ChevronDown, CircleCheckIcon, Edit, FingerprintIcon, Laptop, LoaderCircle, Lock, LockOpen, Moon, Smartphone, SmartphoneNfcIcon, Sun, Trash2 } from 'lucide-react';
 import { UsbStickDotIcon } from '@/components/Shared/CustomIcons';
 import { APP_VERSION } from '@/config';
 import { logger } from '@/logger';
 import { useWalletCompanion } from '@/context/WalletCompanionContext';
+import { usePrivateData } from '@/hooks/usePrivateData';
+import type { PasskeyPrf, PrivateData } from '@/lib/private-data';
+
+const UNLOCK_TIMEOUT_MS = 5 * 60 * 1000;
 
 function useWebauthnCredentialNickname(credential: WebauthnCredential): string {
 	const { t } = useTranslation();
@@ -33,22 +37,6 @@ function useWebauthnCredentialNickname(credential: WebauthnCredential): string {
 		return "";
 	}
 }
-
-type UpgradePrfState = (
-	null
-	| {
-		state: "authenticate",
-		prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
-		webauthnCredential: WebauthnCredential,
-		abortController: AbortController,
-	}
-	| {
-		state: "err",
-		err: any,
-		prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
-		webauthnCredential: WebauthnCredential,
-	}
-);
 
 const Dialog = ({
 	children,
@@ -87,12 +75,15 @@ const Dialog = ({
 };
 
 const WebauthnRegistation = ({
+	trustedPasskey,
 	onSuccess,
 }: {
+	trustedPasskey: PasskeyPrf | null,
 	onSuccess: () => void,
 }) => {
 	const { isOnline } = useContext(StatusContext);
-	const { api, keystore } = useContext(SessionContext);
+	const { api } = useContext(SessionContext);
+	const { privateData } = usePrivateData();
 	const [beginData, setBeginData] = useState(null);
 	const [pendingCredential, setPendingCredential] = useState(null);
 	const [nickname, setNickname] = useState("");
@@ -111,7 +102,7 @@ const WebauthnRegistation = ({
 			setIsSubmitting(true);
 			setPendingCredential(null);
 
-			const beginResp = await api.post('/user/session/webauthn/register-begin', {});
+			const beginResp = await api.post('/user/session/passkeys/begin', {});
 			logger.debug("begin", beginResp);
 			const beginData = beginResp.data;
 
@@ -119,10 +110,26 @@ const WebauthnRegistation = ({
 				setBeginData(beginData);
 
 				const hints = [webauthnHint];
+
+				const user = beginData.createOptions.publicKey.user;
+
+				const knownUser = getKnownUser(
+					window.localStorage,
+					api.getSession().uuid,
+				);
+
+				const userName = knownUser
+					? passkeyUserName(
+						knownUser.displayName,
+						knownUser.tenant?.displayName,
+					)
+					: user.name;
+
 				const createOptions = {
 					...beginData.createOptions,
 					publicKey: {
 						...beginData.createOptions.publicKey,
+						user: { ...user, name: userName, displayName: userName },
 						hints,
 						authenticatorSelection: withAuthenticatorAttachmentFromHints(beginData.createOptions.publicKey.authenticatorSelection, hints),
 					},
@@ -157,10 +164,12 @@ const WebauthnRegistation = ({
 		event.preventDefault();
 		logger.debug("onFinish", event);
 
-		if (beginData && pendingCredential) {
+		if (beginData && pendingCredential && trustedPasskey) {
 			try {
-				const [newPrivateData, keystoreCommit] = await keystore.addPrf(
+				let passkey: PasskeyPrf | null = null;
+				await initPrf(
 					pendingCredential,
+					crypto.getRandomValues(new Uint8Array(32)),
 					async () => {
 						setNeedPrfRetry(true);
 						return new Promise<boolean>((resolve, reject) => {
@@ -171,10 +180,14 @@ const WebauthnRegistation = ({
 							setResolvePrfRetryPrompt(null);
 						});
 					},
+					async (credentialId, prfInput, prfOutput) => {
+						passkey = { credentialId, prfInput, prfOutput };
+					},
 				);
+				if (!passkey) throw new Error('No PRF output from the new passkey');
 
 				setIsSubmitting(true);
-				api.updatePrivateDataEtag(await api.post('/user/session/webauthn/register-finish', {
+				await api.post('/user/session/passkeys/finish', {
 					challengeId: beginData.challengeId,
 					nickname,
 					credential: {
@@ -189,18 +202,15 @@ const WebauthnRegistation = ({
 						authenticatorAttachment: pendingCredential.authenticatorAttachment,
 						clientExtensionResults: pendingCredential.getClientExtensionResults(),
 					},
-					privateData: serializePrivateData(newPrivateData),
-				}));
+				});
+
+				await privateData.addPasskey(passkey, trustedPasskey);
+
 				onSuccess();
 				setNickname("");
-				await keystoreCommit();
 
 			} catch (e) {
 				logger.error("Failed to finish registration", e);
-				if (e?.cause === 'x-private-data-etag') {
-					// TODO: Show this error to the user
-					throw new Error("Private data version conflict", { cause: e });
-				}
 
 			} finally {
 				onCancel();
@@ -226,7 +236,7 @@ const WebauthnRegistation = ({
 						id={`add-passkey-settings-${hint}`}
 						onClick={() => onBegin(hint)}
 						variant="outline"
-						disabled={registrationInProgress || !isOnline}
+						disabled={registrationInProgress || !isOnline || !trustedPasskey}
 						ariaLabel={(
 							!isOnline
 								? t("common.offlineTitle")
@@ -349,35 +359,27 @@ const WebauthnRegistation = ({
 };
 
 const UnlockMainKey = ({
-	onLock,
 	onUnlock,
-	unlocked,
 }: {
-	onLock: () => void,
-	onUnlock: () => void,
-	unlocked: boolean,
+	onUnlock: (trustedPasskey: PasskeyPrf) => void,
 }) => {
 	const { isOnline } = useContext(StatusContext);
-	const { keystore } = useContext(SessionContext);
+	const { api } = useContext(SessionContext);
+	const { privateData } = usePrivateData();
 	const [inProgress, setInProgress] = useState(false);
 	const [error, setError] = useState('');
 	const { t } = useTranslation();
-	const screenType = useScreenType();
-
-	useEffect(
-		() => {
-			setError("");
-		},
-		[],
-	);
 
 	const onBeginUnlock = useCallback(
 		async () => {
 			setInProgress(true);
 			try {
 				setError('');
-				await keystore.getPrfKeyFromSession(async () => true);
-				onUnlock();
+				const trustedPasskey = await promptForTrustedPasskey(
+					privateData,
+					api.getSession().uuid,
+				);
+				onUnlock(trustedPasskey);
 			} catch (e) {
 				// Using a switch here so the t() argument can be a literal, to ease searching
 				switch (e?.cause?.errorId) {
@@ -386,6 +388,7 @@ const UnlockMainKey = ({
 						break;
 
 					case 'passkeyLoginFailedTryAgain':
+					case 'prf_retry_failed':
 						setError(t('loginSignup.passkeyLoginFailedTryAgain'));
 						break;
 
@@ -396,34 +399,30 @@ const UnlockMainKey = ({
 				setInProgress(false);
 			}
 		},
-		[keystore, onUnlock, t],
+		[api, privateData, onUnlock, t],
 	);
 
 	return (
-		<>
+		<div className="flex flex-col items-center">
 			<Button
-				id={`${unlocked ? 'lock-passkey' : 'unlock-passkey'}-management-settings`}
-				onClick={unlocked ? onLock : onBeginUnlock}
+				id="unlock-passkey-management-settings"
+				onClick={onBeginUnlock}
 				variant="primary"
-				disabled={inProgress || (!unlocked && !isOnline)}
-				ariaLabel={!unlocked && !isOnline ? t("common.offlineTitle") : screenType !== 'desktop' && (unlocked ? t('pageSettings.lockSensitive') : t('pageSettings.unlockSensitive'))}
-				title={!unlocked && !isOnline ? t("common.offlineTitle") : screenType !== 'desktop' && (unlocked ? t('pageSettings.lockSensitiveTitle') : t('pageSettings.unlockSensitiveTitle'))}
+				disabled={inProgress || !isOnline}
+				ariaLabel={!isOnline ? t("common.offlineTitle") : t('pageSettings.unlockSensitive')}
+				title={!isOnline ? t("common.offlineTitle") : t('pageSettings.unlockSensitiveTitle')}
 			>
 				<div className="flex items-center">
-					{unlocked
-						? <>
-							<LockOpen size={18} />
-							<span className='hidden md:block ml-2'>
-								{t('pageSettings.lockSensitive')}
-							</span>
-						</>
-						: <>
-							<Lock size={18} />
-							<span className='hidden md:block ml-2'>
-								{t('pageSettings.unlockSensitive')}
-							</span>
-						</>
+					{inProgress
+						? <LoaderCircle size={18} className="animate-spin" />
+						: <Lock size={18} />
 					}
+					<span className='ml-2'>
+						{inProgress
+							? t('pageSettings.unlockingSensitive')
+							: t('pageSettings.unlockSensitive')
+						}
+					</span>
 				</div>
 			</Button>
 			{error &&
@@ -431,22 +430,18 @@ const UnlockMainKey = ({
 					{error}
 				</p>
 			}
-		</>
+		</div>
 	);
 };
 
 const WebauthnCredentialItem = ({
 	credential,
-	prfKeyInfo,
 	onDelete,
 	onRename,
-	onUpgradePrfKey,
 }: {
 	credential: WebauthnCredential,
-	prfKeyInfo: WebauthnPrfEncryptionKeyInfo,
 	onDelete?: false | (() => Promise<void>),
 	onRename: (credential: WebauthnCredential, nickname: string | null) => Promise<boolean>,
-	onUpgradePrfKey: (prfKeyInfo: WebauthnPrfEncryptionKeyInfo) => void,
 }) => {
 	const { isOnline } = useContext(StatusContext);
 	const [nickname, setNickname] = useState(credential.nickname || '');
@@ -498,8 +493,6 @@ const WebauthnCredentialItem = ({
 			setSubmitting(false);
 		}
 	};
-
-	const needsPrfUpgrade = prfKeyInfo && !isPrfKeyV2(prfKeyInfo);
 
 	return (
 		<form
@@ -557,26 +550,10 @@ const WebauthnCredentialItem = ({
 						{t('pageSettings.passkeyItem.canEncrypt')}:&nbsp;
 					</span>
 					{credential.prfCapable ? t('pageSettings.passkeyItem.canEncryptYes') : t('pageSettings.passkeyItem.canEncryptNo')}
-					{needsPrfUpgrade
-						&& <span className="py-1 px-2 rounded bg-lm-orange dark:bg-dm-orange text-lm-gray-900 font-bold">{t('pageSettings.passkeyItem.needsPrfUpgrade')}</span>
-					}
 				</p>
 			</div>
 
 			<div className="items-start	flex gap-2">
-				{needsPrfUpgrade
-					&&
-					<Button
-						id="upgrade-prf-settings"
-						variant="outline"
-						type="button"
-						onClick={() => onUpgradePrfKey(prfKeyInfo)}
-						aria-label={t('pageSettings.passkeyItem.prfUpgradeAriaLabel', { passkeyLabel: currentLabel })}
-					>
-						<RefreshCcw size={18} /> {t('pageSettings.passkeyItem.prfUpgrade')}
-					</Button>
-				}
-
 				{editing
 					? (
 
@@ -647,11 +624,22 @@ const WebauthnCredentialItem = ({
 
 const Settings = () => {
 	const { isOnline, updateAvailable } = useContext(StatusContext);
-	const { api, logout, keystore } = useContext(SessionContext);
+	const { api, logout } = useContext(SessionContext);
 	const { setColorScheme, settings } = useContext(AppSettingsContext);
+	const { privateData, state } = usePrivateData();
 	const [userData, setUserData] = useState<UserData>(null);
 	const { webauthnCredentialCredentialId: loggedInPasskeyCredentialId } = api.getSession();
-	const [unlocked, setUnlocked] = useState(false);
+	const [trustedPasskey, setTrustedPasskey] = useState<PasskeyPrf | null>(null);
+	const unlocked = trustedPasskey !== null;
+
+	// Locks again after a while, so that the passkey's keys do not stay in
+	// memory while the page is left open.
+	useEffect(() => {
+		if (!trustedPasskey) return;
+
+		const timeout = setTimeout(() => setTrustedPasskey(null), UNLOCK_TIMEOUT_MS);
+		return () => clearTimeout(timeout);
+	}, [trustedPasskey]);
 	const showDelete = userData?.webauthnCredentials?.length > 1;
 	const { t } = useTranslation();
 	const [isDeleteConfirmationOpen, setIsDeleteConfirmationOpen] = useState(false);
@@ -661,28 +649,20 @@ const Settings = () => {
 
 	const openDeleteConfirmation = () => setIsDeleteConfirmationOpen(true);
 	const closeDeleteConfirmation = () => setIsDeleteConfirmationOpen(false);
-	const [upgradePrfState, setUpgradePrfState] = useState<UpgradePrfState | null>(null);
-	const upgradePrfPasskeyLabel = useWebauthnCredentialNickname(upgradePrfState?.webauthnCredential);
 	const [successMessage, setSuccessMessage] = useState('');
 	const [obliviousSettingsMessage, setObliviousSettingsMessage] = useState('');
 
-	const { getCalculatedWalletState } = keystore;
-
 	const deleteAccount = async () => {
 		try {
+			const { uuid } = api.getSession();
+
 			await api.del('/user/session');
-			const userHandleB64u = keystore.getUserHandleB64u();
-			const cachedUser = keystore.getCachedUsers()
-				.find((cachedUser) => cachedUser.userHandleB64u === userHandleB64u);
-			if (cachedUser) {
-				keystore.forgetCachedUser(cachedUser);
-			}
+			await privateData.forgetUser(uuid);
 			await logout();
+		} catch (err) {
+			logger.debug('Error = ', err);
 		}
-		catch (err) {
-			logger.debug('Error = ', err)
-		}
-	}
+	};
 
 	const handleDelete = async () => {
 		if (unlocked) {
@@ -697,13 +677,11 @@ const Settings = () => {
 
 	const refreshData = useCallback(
 		async () => {
-			keystore; // eslint-disable-line @typescript-eslint/no-unused-expressions -- Silence react-hooks/exhaustive-deps
 			try {
 				const response = await api.get('/user/session/account-info');
-				const s = keystore.getCalculatedWalletState();
 				const userData = {
 					...response.data,
-					settings: s.settings,
+					settings: state?.settings,
 				};
 				logger.debug(userData);
 				setUserData(userData);
@@ -712,11 +690,7 @@ const Settings = () => {
 				logger.error('Failed to fetch data', error);
 			}
 		},
-		[
-			api,
-			keystore, // To react if credentials are modified in a different tab
-			setUserData,
-		],
+		[api, state, setUserData],
 	);
 
 	useEffect(
@@ -727,25 +701,20 @@ const Settings = () => {
 	);
 
 	const deleteWebauthnCredential = async (credential: WebauthnCredential) => {
-		const [newPrivateData, keystoreCommit] = keystore.deletePrf(credential.credentialId);
-		try {
-			const deleteResp = api.updatePrivateDataEtag(await api.post(`/user/session/webauthn/credential/${credential.id}/delete`, {
-				privateData: serializePrivateData(newPrivateData),
-			}));
-			if (deleteResp.status === 204) {
-				await keystoreCommit();
-			} else {
-				logger.error("Failed to delete WebAuthn credential", deleteResp.status, deleteResp);
-			}
-			await refreshData();
+		if (!trustedPasskey) return;
 
+		try {
+			// The chain first, so that the next upload no longer lists the
+			// passkey, before the backend forgets it.
+			await privateData.removePasskey(credential.credentialId, trustedPasskey);
+			await api.del(`/user/session/passkeys/${credential.id}`);
+
+			await refreshData();
 		} catch (e) {
 			logger.error("Failed to delete WebAuthn credential", e);
-			if (e?.cause === 'x-private-data-etag') {
-				// TODO: Show this error to the user
-				throw new Error("Private data version conflict", { cause: e });
-			}
 			throw e;
+		} finally {
+			setTrustedPasskey(null);
 		}
 	};
 
@@ -762,49 +731,6 @@ const Settings = () => {
 		}
 	};
 
-	const onUpgradePrfKey = async (prfKeyInfo: WebauthnPrfEncryptionKeyInfo) => {
-		try {
-			const [newPrivateData, keystoreCommit] = await keystore.upgradePrfKey(
-				prfKeyInfo,
-				async () => {
-					const abortController = new AbortController();
-					setUpgradePrfState(
-						{
-							state: "authenticate",
-							prfKeyInfo,
-							webauthnCredential: userData.webauthnCredentials.find(cred => toBase64Url(cred.credentialId) === toBase64Url(prfKeyInfo.credentialId)),
-							abortController,
-						}
-					);
-					return abortController.signal;
-				},
-			);
-			setUpgradePrfState(null);
-			try {
-				await api.updatePrivateData(newPrivateData);
-				await keystoreCommit();
-			} catch (e) {
-				logger.error("Failed to upgrade PRF key", e, e.status);
-			}
-		} catch (e) {
-			logger.error("Failed to upgrade PRF key", e);
-			if (e?.cause === 'x-private-data-etag') {
-				// TODO: Show this error to the user
-				throw new Error("Private data version conflict", { cause: e });
-			}
-
-			logger.error("Failed to upgrade PRF key", e);
-			setUpgradePrfState(state => ({ state: "err", err: e, prfKeyInfo, webauthnCredential: state?.webauthnCredential }));
-		}
-	};
-
-	const onCancelUpgradePrfKey = () => {
-		if (upgradePrfState?.state === "authenticate") {
-			upgradePrfState.abortController.abort();
-		}
-		setUpgradePrfState(null);
-	};
-
 	const loggedInPasskey = userData?.webauthnCredentials.find(
 		cred => toBase64Url(cred.credentialId) === loggedInPasskeyCredentialId);
 
@@ -813,12 +739,10 @@ const Settings = () => {
 			if (isNaN(parseInt(newMaxAge))) {
 				throw new Error("Update token max age: newMaxAge is not a number");
 			}
-			const [, newPrivateData, keystoreCommit] = await keystore.alterSettings({
-				...getCalculatedWalletState().settings,
+
+			await privateData.changeSettings({
 				openidRefreshTokenMaxAgeInSeconds: newMaxAge,
 			});
-			await api.updatePrivateData(newPrivateData);
-			await keystoreCommit();
 
 			logger.debug('Settings updated successfully');
 			setSuccessMessage(t('pageSettings.rememberIssuer.successMessage'));
@@ -836,12 +760,10 @@ const Settings = () => {
 			if (!['true', 'false'].includes(useOblivious)) {
 				throw new Error("Update useOblivious: invalid value");
 			}
-			const [, newPrivateData, keystoreCommit] = await keystore.alterSettings({
-				...getCalculatedWalletState().settings,
+
+			await privateData.changeSettings({
 				useOblivious: useOblivious.toString(),
 			});
-			await api.updatePrivateData(newPrivateData);
-			await keystoreCommit();
 
 			logger.debug('Settings updated successfully');
 			setObliviousSettingsMessage(t('pageSettings.oblivious.successMessage'));
@@ -913,9 +835,7 @@ const Settings = () => {
 								<WebauthnCredentialItem
 									key={loggedInPasskey.id}
 									credential={loggedInPasskey}
-									prfKeyInfo={keystore.getPrfKeyInfo(loggedInPasskey.credentialId)}
 									onRename={onRenameWebauthnCredential}
-									onUpgradePrfKey={onUpgradePrfKey}
 								/>
 							)}
 						</div>
@@ -1006,12 +926,38 @@ const Settings = () => {
 						)}
 						<div className="mt-2 mb-2 py-2">
 							<H2 heading={t('pageSettings.title.manageAcount')}>
+								{unlocked && (
+									<Button
+										id="lock-passkey-management-settings"
+										onClick={() => setTrustedPasskey(null)}
+										variant="link"
+										title={t('pageSettings.lockSensitiveTitle')}
+									>
+										<div className="flex items-center">
+											<LockOpen size={18} />
+											<span className='ml-2'>
+												{t('pageSettings.lockSensitive')}
+											</span>
+										</div>
+									</Button>
+								)}
 							</H2>
-							<div className='mb-2'>
+							<div className='mb-2 relative'>
+								{!unlocked && (
+									<div className="absolute -inset-1 z-10 flex items-center justify-center rounded-lg bg-lm-gray-100/60 dark:bg-dm-gray-900/70 backdrop-blur-xs">
+										<UnlockMainKey onUnlock={setTrustedPasskey} />
+									</div>
+								)}
 								<div className="pt-4">
 									<H3 heading={t('pageSettings.title.manageOtherPasskeys')}>
 									</H3>
-									<WebauthnRegistation onSuccess={() => refreshData()} />
+									<WebauthnRegistation
+										trustedPasskey={trustedPasskey}
+										onSuccess={() => {
+											setTrustedPasskey(null);
+											refreshData();
+										}}
+									/>
 									<ul className="mt-4">
 
 										{userData.webauthnCredentials
@@ -1021,10 +967,8 @@ const Settings = () => {
 												<WebauthnCredentialItem
 													key={cred.id}
 													credential={cred}
-													prfKeyInfo={keystore.getPrfKeyInfo(cred.credentialId)}
 													onDelete={showDelete && (() => deleteWebauthnCredential(cred))}
 													onRename={onRenameWebauthnCredential}
-													onUpgradePrfKey={onUpgradePrfKey}
 												/>
 											))}
 										{userData.webauthnCredentials
@@ -1036,11 +980,6 @@ const Settings = () => {
 
 								<div className="pt-4">
 									<H3 heading={t('pageSettings.deleteAccount.title')}>
-										<UnlockMainKey
-											unlocked={unlocked}
-											onLock={() => setUnlocked(false)}
-											onUnlock={() => setUnlocked(true)}
-										/>
 									</H3>
 									<p className='mb-2 dark:text-white'>
 										{t('pageSettings.deleteAccount.description')}
@@ -1107,51 +1046,33 @@ const Settings = () => {
 					}
 					loading={loading}
 				/>
-
-				<Dialog
-					open={upgradePrfState !== null}
-					onCancel={onCancelUpgradePrfKey}
-				>
-					{upgradePrfState?.state === "authenticate"
-						? <>
-							<H2 heading={t('pageSettings.upgradePrfKey.title')} hr={false} flexJustifyContent='center'></H2>
-							<p className='mb-2'>
-								{t('pageSettings.upgradePrfKey.description', { passkeyLabel: upgradePrfPasskeyLabel })}
-							</p>
-							<div className='flex gap-2 justify-center align-center'>
-								<Button
-									onClick={onCancelUpgradePrfKey}
-									>
-										{t('common.cancel')}
-								</Button>
-							</div>
-						</>
-						: <>
-							<H2 heading={t('pageSettings.upgradePrfKey.title')} hr={false} flexJustifyContent='center'></H2>
-							<Trans
-								i18nKey="pageSettings.upgradePrfKey.error"
-								values={{ passkeyLabel: upgradePrfPasskeyLabel }}
-								components={{ p: <p className='mb-2' /> }}
-							/>
-							<div className='flex gap-2 justify-center align-center'>
-								<Button
-									onClick={onCancelUpgradePrfKey}
-									>
-									{t('common.cancel')}
-								</Button>
-								<Button
-									variant='primary'
-									onClick={() => onUpgradePrfKey(upgradePrfState.prfKeyInfo)}
-									>
-									{t('common.tryAgain')}
-								</Button>
-							</div>
-						</>
-					}
-				</Dialog>
 			</div>
 		</>
 	);
 };
 
 export default Settings;
+
+/**
+ * Asks for one of the account's passkeys, because only an already trusted
+ * passkey can sign a change to the chain.
+ */
+async function promptForTrustedPasskey(
+	privateData: PrivateData,
+	userId: string,
+): Promise<PasskeyPrf> {
+	const passkeys = await privateData.passkeysForPrompt(userId);
+
+	let trustedPasskey: PasskeyPrf | null = null;
+	await getPrfKey(
+		passkeys,
+		null,
+		async () => true,
+		async (credentialId, prfInput, prfOutput) => {
+			trustedPasskey = { credentialId, prfInput, prfOutput };
+		},
+	);
+	if (!trustedPasskey) throw new Error('No PRF output from the passkey');
+
+	return trustedPasskey;
+}

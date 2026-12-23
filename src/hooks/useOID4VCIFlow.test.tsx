@@ -12,16 +12,23 @@ import { WalletStateExtension } from '@/services/WalletStateSchema';
 import { serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
 import useOID4VCIFlow from './useOID4VCIFlow';
 
-const { transport } = vi.hoisted(() => ({
+const { transport, privateData } = vi.hoisted(() => ({
 	transport: {
 		releaseFlow: vi.fn(),
 		startOID4VCIFlow: vi.fn(),
 		isConnected: vi.fn().mockReturnValue(true),
 	},
+	privateData: {
+		state: null as unknown,
+		storeIssuedCredentials: vi.fn(),
+	},
 }));
 
 vi.mock('@/context/OIDFlowTransportContext', () => ({
 	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
+}));
+vi.mock('@/hooks/usePrivateData', () => ({
+	usePrivateData: () => ({ privateData }),
 }));
 
 vi.mock('@/lib/services/OpenID4VCIHelper', () => ({
@@ -213,11 +220,16 @@ describe('useOID4VCIFlow: refreshing a credential', () => {
 	beforeEach(() => {
 		transport.startOID4VCIFlow.mockReset();
 		seedMaterial.mockClear();
+		privateData.state = refreshableWalletState();
+	});
+
+	afterEach(() => {
+		privateData.state = null;
 	});
 
 	it('keeps the seeded DPoP key when the issuer rotates the refresh token', async () => {
 		transport.startOID4VCIFlow.mockResolvedValueOnce({ success: true, refreshToken: 'new-rt' });
-		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper: refreshWrapper });
+		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper });
 
 		const outcome = await result.current.refreshCredential(7);
 
@@ -229,7 +241,7 @@ describe('useOID4VCIFlow: refreshing a credential', () => {
 
 	it('falls back to the stored refresh token when the issuer returns none', async () => {
 		transport.startOID4VCIFlow.mockResolvedValueOnce({ success: true });
-		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper: refreshWrapper });
+		const { result } = renderHook(() => useOID4VCIFlow(), { wrapper });
 
 		const outcome = await result.current.refreshCredential(7);
 
@@ -255,10 +267,10 @@ async function saveAuthorizationResult(
 }
 
 /**
- * Like `wrapper`, with a stored DPoP-bound refresh entry for batch 7.
+ * Wallet state with a stored DPoP-bound refresh entry for batch 7.
  */
-function refreshWrapper({ children }: { children: ReactNode }) {
-	const walletState = {
+function refreshableWalletState() {
+	return {
 		extensions: {
 			[WalletStateExtension.OID4VCI_REFRESH]: {
 				'7': serializeOID4VCIRefreshEntry({
@@ -270,16 +282,4 @@ function refreshWrapper({ children }: { children: ReactNode }) {
 			},
 		},
 	};
-	const refreshSession = {
-		...session,
-		keystore: { getCalculatedWalletState: () => walletState },
-	} as unknown as SessionContextValue;
-
-	return (
-		<SessionContext.Provider value={refreshSession}>
-			<CredentialsContext.Provider value={credentials}>
-				{children}
-			</CredentialsContext.Provider>
-		</SessionContext.Provider>
-	);
 }

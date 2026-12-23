@@ -1,10 +1,7 @@
 // External libraries
-import React, { useContext } from 'react';
+import React from 'react';
 import { useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-
-// Contexts
-import SessionContext from '@/context/SessionContext';
 
 // Hooks
 import useFetchPresentations from '../../hooks/useFetchPresentations';
@@ -15,8 +12,7 @@ import CredentialLayout from '../../components/Credentials/CredentialLayout';
 
 const CredentialHistory = () => {
 	const { batchId } = useParams();
-	const { keystore } = useContext(SessionContext);
-	const history = useFetchPresentations(keystore, batchId, null);
+	const history = useFetchPresentations(batchId, null);
 	const { t } = useTranslation();
 
 	return (

@@ -1,11 +1,8 @@
 // External libraries
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { logger } from '@/logger';
-
-// Contexts
-import SessionContext from '@/context/SessionContext';
 
 // Hooks
 import useFetchPresentations from '@/hooks/useFetchPresentations';
@@ -17,8 +14,7 @@ import { ArrowLeft } from 'lucide-react';
 
 const HistoryDetail = () => {
 	const { transactionId } = useParams();
-	const { keystore } = useContext(SessionContext);
-	const history = useFetchPresentations(keystore, null, transactionId);
+	const history = useFetchPresentations(null, transactionId);
 	const navigate = useNavigate();
 
 	// a history item can have more than one presentations (a history item is a transaction)

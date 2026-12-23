@@ -1,61 +1,38 @@
 import React, { useEffect, useState, useContext, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router";
 import StatusContext from "../context/StatusContext";
-import { logger } from "@/logger";
 import SessionContext from "../context/SessionContext";
-import { useTranslation } from "react-i18next";
-import { CachedUser } from "@/services/LocalStorageKeystore";
-import SyncPopup from "@/components/Popups/SyncPopup";
 import { useSessionStorage } from "@/hooks/useStorage";
+import { usePrivateData } from "@/hooks/usePrivateData";
+import { getKnownUser } from "@/lib/known-users";
+import { UserAuthPopup } from "@/components/Popups/UserAuthPopup";
 import { parseOIDFlowCallbackUrl } from "@/lib/openid-flow/utils/oidFlowCallbackUrl";
 import { useTenant } from "@/context/TenantContext";
 
 export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 	const { isOnline } = useContext(StatusContext);
 
-	const { isLoggedIn, api, keystore, logout } = useContext(SessionContext);
-	const { syncPrivateData } = api;
-	const { getUserHandleB64u, getCachedUsers, getCalculatedWalletState } = keystore;
+	const { isLoggedIn, api, logout } = useContext(SessionContext);
+	const { privateData, isOpen, needsPasskey } = usePrivateData();
 
 	const location = useLocation();
 	const [url, setUrl] = useState(window.location.href);
 
-	const [showSyncPopup, setSyncPopup] = useState<boolean>(false);
-	const [textSyncPopup, setTextSyncPopup] = useState<{ description: string }>({ description: "" });
-
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { buildPath } = useTenant();
 
-	const [cachedUser, setCachedUser] = useState<CachedUser | null>(null);
 	const [synced, setSynced] = useState(false);
 	const [latestIsOnlineStatus, setLatestIsOnlineStatus,] = api.useClearOnClearSession(useSessionStorage('latestIsOnlineStatus', null));
 
 	useEffect(() => {
-		if (!keystore || cachedUser !== null || !isLoggedIn) {
-			return;
-		}
-
-		const userHandle = getUserHandleB64u();
-		if (!userHandle) {
-			return;
-		}
-		const u = getCachedUsers().filter((user) => user.userHandleB64u === userHandle)[0];
-		if (u) {
-			setCachedUser(u);
-		}
-	}, [keystore, getCachedUsers, getUserHandleB64u, setCachedUser, cachedUser, isLoggedIn]);
-
-	useEffect(() => {
-		const params = new URLSearchParams(window.location.search);
-		if (window.location.search !== '' && params.get('sync') !== 'fail') {
+		if (window.location.search !== '') {
 			setSynced(false);
 		}
 	}, [location]);
 
 	useEffect(() => {
-		if (latestIsOnlineStatus === false && isOnline === true && cachedUser) {
-			api.syncPrivateData(cachedUser, keystore);
+		if (latestIsOnlineStatus === false && isOnline === true && isOpen) {
+			void privateData.refresh();
 		}
 		if (isLoggedIn) {
 			setLatestIsOnlineStatus(isOnline);
@@ -63,58 +40,36 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 			setLatestIsOnlineStatus(null);
 		}
 	}, [
-		api,
 		isLoggedIn,
 		isOnline,
+		isOpen,
 		latestIsOnlineStatus,
 		setLatestIsOnlineStatus,
-		cachedUser,
-		keystore
+		privateData,
 	]);
 
 	useEffect(() => {
-		if (!isLoggedIn) {
-			setCachedUser(null);
+		if (!isOpen) {
 			setSynced(false);
 		}
-	}, [isLoggedIn]);
+	}, [isOpen]);
 
+	// Callbacks are handled only after the refresh, so that they see the
+	// changes made on other devices.
 	useEffect(() => {
-		if (!getCalculatedWalletState || !cachedUser || !syncPrivateData) {
-			return;
-		}
-		const params = new URLSearchParams(location.search);
-		if (synced === false && getCalculatedWalletState() && params.get('sync') !== 'fail') {
-			logger.debug("Actually syncing...");
-			(async () => {
-				const r = await syncPrivateData(cachedUser, keystore);
-				if (!r.ok) {
-					return;
-				}
-				setSynced(true);
-			})();
-		}
+		if (!isOpen || synced) return;
 
-	}, [cachedUser, synced, setSynced, getCalculatedWalletState, syncPrivateData, location.search, keystore]);
+		(async () => {
+			await privateData.refresh();
+			setSynced(true);
+		})();
+	}, [isOpen, synced, privateData]);
 
 	useEffect(() => {
 		if (synced === true && window.location.search !== '') {
 			setUrl(window.location.href);
 		}
 	}, [synced, setUrl, location]);
-
-	useEffect(() => {
-		const params = new URLSearchParams(window.location.search);
-		if (synced === true && params.get('sync') === 'fail') {
-			setSynced(false);
-		}
-		else if (params.get('sync') === 'fail' && synced === false) {
-			setTextSyncPopup({ description: 'syncPopup.description' });
-			setSyncPopup(true);
-		} else {
-			setSyncPopup(false);
-		}
-	}, [location, t, synced]);
 
 	// Listen for URL changes to handle incoming OpenID flow callbacks
 	useEffect(() => {
@@ -132,15 +87,22 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 		}
 	}, [url, navigate, buildPath]);
 
+	// A login with a passkey opens the server copy again, which merges it
+	// and clears `needsPasskey`.
+	const userToReauthenticate = needsPasskey
+		? getKnownUser(window.localStorage, api.getSession().uuid)
+		: null;
+
 	return (
 		<Suspense fallback={null}>
 			{children}
-			{showSyncPopup &&
-				<SyncPopup message={textSyncPopup}
-					onClose={() => {
-						setSyncPopup(false);
-						logout();
-					}}
+			{userToReauthenticate &&
+				<UserAuthPopup
+					user={userToReauthenticate}
+					message={{ description: 'syncPopup.description' }}
+					onSuccess={() => {}}
+					onDismiss={logout}
+					onLogout={logout}
 				/>
 			}
 		</Suspense>

@@ -54,6 +54,9 @@ importers:
       '@sirosfoundation/token-status-list':
         specifier: workspace:*
         version: link:packages/token-status-list
+      '@sirosfoundation/wallet-private-data':
+        specifier: 0.1.0-beta.0
+        version: 0.1.0-beta.0
       '@sirosfoundation/wcc-types':
         specifier: 0.1.0-beta.1
         version: 0.1.0-beta.1
@@ -2028,6 +2031,9 @@ packages:
 
   '@sirosfoundation/browser-log@1.0.0':
     resolution: {integrity: sha512-zZQPq0GFjpkaczI6RWKQARokCNupS0jJVO/G+tEzS7H4zuYMSAeGKUmxEds0xdiSVYh6b277saqhyqSTR28aSg==}
+
+  '@sirosfoundation/wallet-private-data@0.1.0-beta.0':
+    resolution: {integrity: sha512-8FDiNKnOJM2x/jVTb02VF0rC4ag/r1+2ojmsnGa+ZQ2iyJP5UzuAr7sYbYr6DMeoneqy1/Hg+Gbxz16kC/1+QA==}
 
   '@sirosfoundation/wcc-types@0.1.0-beta.1':
     resolution: {integrity: sha512-nmLval2+yG1/rJUpjiaZlJoykxuMSndq7tpTYmy2XMAEuC3/ANoboG4VyFh7stf7vHMdAObE+jRkxLSg8VARVw==}
@@ -6799,6 +6805,8 @@ snapshots:
   '@sd-jwt/types@0.10.0': {}
 
   '@sirosfoundation/browser-log@1.0.0': {}
+
+  '@sirosfoundation/wallet-private-data@0.1.0-beta.0': {}
 
   '@sirosfoundation/wcc-types@0.1.0-beta.1': {}
 

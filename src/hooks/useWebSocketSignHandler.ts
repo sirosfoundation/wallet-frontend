@@ -1,19 +1,16 @@
 /**
  * WebSocket Sign Handler Hook
  *
- * This hook registers a sign handler with the WebSocket transport that uses
- * the session keystore for cryptographic operations.
- *
  * When the backend sends a sign_request, this handler:
  * - For 'generate_proof': Generates an OID4VCI proof JWT
  * - For 'sign_presentation': Generates a VP JWT for OID4VP
  */
 
-import { useEffect, useContext } from 'react';
+import { useEffect } from 'react';
 import { useOIDFlowTransportSafe } from '@/context/OIDFlowTransportContext';
-import SessionContext from '@/context/SessionContext';
 import { logger } from '@/logger';
 import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
+import { usePrivateData } from './usePrivateData';
 
 /**
  * Hook that registers a sign handler with the WebSocket transport.
@@ -21,15 +18,14 @@ import { useOIDFlowSignHandler } from './useOIDFlowSignHandler';
  */
 export function useWebSocketSignHandler(): void {
 	const transportContext = useOIDFlowTransportSafe();
-	const sessionContext = useContext(SessionContext);
-	const keystore = sessionContext?.keystore;
+	const { isOpen } = usePrivateData();
 	const registerSignHandler = transportContext?.registerSignHandler;
 	const transportType = transportContext?.transportType;
 	const { handleSignRequest } = useOIDFlowSignHandler();
 
 	// Register the sign handler when transport is websocket
 	useEffect(() => {
-		if (transportType !== 'websocket' || !registerSignHandler || !keystore) {
+		if (transportType !== 'websocket' || !registerSignHandler || !isOpen) {
 			return;
 		}
 
@@ -40,7 +36,7 @@ export function useWebSocketSignHandler(): void {
 			logger.debug('[WS Sign Handler] Unregistering sign handler');
 			unsubscribe();
 		};
-	}, [transportType, registerSignHandler, keystore, handleSignRequest]);
+	}, [transportType, registerSignHandler, isOpen, handleSignRequest]);
 }
 
 export default useWebSocketSignHandler;

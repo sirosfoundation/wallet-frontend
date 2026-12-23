@@ -5,6 +5,7 @@ import {
 	HttpResponse,
 	HttpTransport,
 	IndexedDB,
+	HttpMethod,
 } from './types';
 import { HttpClientError } from './resources';
 import { axiosHttpTransport } from './transports/axios';
@@ -15,7 +16,7 @@ export type HttpClientOptions = {
 	transport?: HttpTransport;
 	decorateHeaders?: (req: {
 		url: string;
-		method: 'GET' | 'POST';
+		method: HttpMethod;
 	}) => Record<string, string>;
 	indexedDB?: IndexedDB;
 };
@@ -32,7 +33,7 @@ export class HttpClient {
 	#transport: HttpTransport;
 	#decorateHeaders?: (req: {
 		url: string;
-		method: 'GET' | 'POST';
+		method: HttpMethod;
 	}) => Record<string, string>;
 	#indexedDB?: IndexedDB;
 	#inFlightRequests = new Map<string, Promise<HttpResponse>>();
@@ -76,8 +77,34 @@ export class HttpClient {
 		return this.#request('POST', url, body, headers, options);
 	}
 
+	public async put(
+		url: string,
+		body: string | object,
+		headers?: Record<string, string>,
+		options?: HttpClientRequestOptions,
+	): Promise<HttpResponse> {
+		return this.#request('PUT', url, body, headers, options);
+	}
+
+	public async patch(
+		url: string,
+		body: string | object,
+		headers?: Record<string, string>,
+		options?: HttpClientRequestOptions,
+	): Promise<HttpResponse> {
+		return this.#request('PATCH', url, body, headers, options);
+	}
+
+	public async delete(
+		url: string,
+		headers?: Record<string, string>,
+		options?: HttpClientRequestOptions,
+	): Promise<HttpResponse> {
+		return this.#request('DELETE', url, undefined, headers, options);
+	}
+
 	async #request(
-		method: 'GET' | 'POST',
+		method: HttpMethod,
 		url: string,
 		body?: string | object,
 		headers?: Record<string, string>,
@@ -130,7 +157,7 @@ export class HttpClient {
 	}
 
 	async #executeRequest(
-		method: 'GET' | 'POST',
+		method: HttpMethod,
 		url: string,
 		body: string | object | undefined,
 		headers: Record<string, string> | undefined,

@@ -1,13 +1,10 @@
 // External libraries
-import React, { useState, useContext, useEffect, useCallback } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useTranslation, Trans } from 'react-i18next';
-import QRCode from 'react-qr-code';
 import i18n from '@/i18n';
-import { VerifiableCredentialFormat } from 'wallet-common';
 
 // Contexts
-import SessionContext from '@/context/SessionContext';
 import CredentialsContext from '@/context/CredentialsContext';
 import { useTenant } from '@/context/TenantContext';
 import { useCredentialName } from '@/hooks/useCredentialName';
@@ -16,6 +13,7 @@ import { useCredentialName } from '@/hooks/useCredentialName';
 import useFetchPresentations from '../../hooks/useFetchPresentations';
 import useScreenType from '../../hooks/useScreenType';
 import { useVcEntity } from '../../hooks/useVcEntity';
+import { usePrivateData } from '@/hooks/usePrivateData';
 
 // Components
 import CredentialInfo from '../../components/Credentials/CredentialInfo';
@@ -25,36 +23,32 @@ import DeletePopup from '../../components/Popups/DeletePopup';
 import CredentialChangedPopup from '@/components/Popups/CredentialChangedPopup';
 import Button from '../../components/Buttons/Button';
 import CredentialLayout from '../../components/Credentials/CredentialLayout';
-import PopupLayout from '../../components/Popups/PopupLayout';
-import CredentialImage from '../../components/Credentials/CredentialImage';
 import CredentialTabsPanel from '@/components/Credentials/CredentialTabsPanel';
 import CredentialDebugInfo from '@/components/Credentials/CredentialDebugInfo';
 
-import { useMdocAppCommunication } from '@/lib/services/MdocAppCommunication';
-import { BookCheck, QrCode } from 'lucide-react';
 import { LOG_LEVEL, PRESERVE_PRESENTATION_HISTORY } from '@/config';
 import Spinner from '@/components/Shared/Spinner';
 
 const Credential = () => {
 	const { batchId } = useParams();
-	const { api, keystore } = useContext(SessionContext);
+	const { privateData } = usePrivateData();
 	const { buildPath } = useTenant();
-	const history = useFetchPresentations(keystore, batchId, null);
+	const history = useFetchPresentations(batchId, null);
 	const [showDeletePopup, setShowDeletePopup] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const screenType = useScreenType();
-	const {
-		generateEngagementQR,
-		startClient,
-		getMdocRequest,
-		sendMdocResponse,
-		terminateSession,
-	} = useMdocAppCommunication();
-	const [showMdocQR, setShowMdocQR] = useState(false);
-	const [mdocQRStatus, setMdocQRStatus] = useState(0); // 0 init; 1 loading; 2 finished;
-	const [shareWithQr, setShareWithQr] = useState(false);
-	const [mdocQRContent, setMdocQRContent] = useState('');
-	const [shareWithQrFilter, setShareWithQrFilter] = useState([]);
+	// const {
+	// 	generateEngagementQR,
+	// 	startClient,
+	// 	getMdocRequest,
+	// 	sendMdocResponse,
+	// 	terminateSession,
+	// } = useMdocAppCommunication();
+	// const [showMdocQR, setShowMdocQR] = useState(false);
+	// const [mdocQRStatus, setMdocQRStatus] = useState(0); // 0 init; 1 loading; 2 finished;
+	// const [shareWithQr, setShareWithQr] = useState(false);
+	// const [mdocQRContent, setMdocQRContent] = useState('');
+	// const [shareWithQrFilter, setShareWithQrFilter] = useState([]);
 	const navigate = useNavigate();
 	const { t } = useTranslation();
 
@@ -73,101 +67,84 @@ const Credential = () => {
 		[i18n.language],
 	);
 
-	const [cachedUser, setCachedUser] = useState(null);
-
-	useEffect(() => {
-		const userHandle = keystore.getUserHandleB64u();
-		if (!userHandle) {
-			return;
-		}
-		const u = keystore
-			.getCachedUsers()
-			.find((user) => user.userHandleB64u === userHandle);
-		if (u) {
-			setCachedUser(u);
-		}
-	}, [keystore, setCachedUser]);
-
 	const handleSureDelete = async () => {
-		if (!cachedUser) {
-			return;
-		}
+
+
 		setLoading(true);
-		const result = await api.syncPrivateData(cachedUser, keystore);
-		if (!result.ok) {
+		try {
+			const parsedBatchId = Number.parseInt(batchId, 10);
+
+			await privateData.deleteCredential(parsedBatchId);
+			removeCredential(Number.parseInt(batchId, 10));
+			setShowDeletePopup(false);
+
+			void navigate(`${buildPath()}${window.location.search}`, { replace: true });
+		} catch (error) {
 			setLoading(false);
 			return;
 		}
-		const [, newPrivateData, keystoreCommit] =
-			await keystore.deleteCredentialsByBatchId(Number.parseInt(batchId, 10));
-		await api.updatePrivateData(newPrivateData);
-		await keystoreCommit();
-
-		removeCredential(Number.parseInt(batchId, 10));
-		setShowDeletePopup(false);
-		void navigate(`${buildPath()}${window.location.search}`, { replace: true });
 	};
 
-	const generateQR = async () => {
-		setMdocQRStatus(0);
-		setMdocQRContent(await generateEngagementQR(vcEntity));
-		setShowMdocQR(true);
-		const client = await startClient();
-		if (!client) {
-			setMdocQRStatus(-1);
-		} else {
-			setMdocQRStatus(1);
-		}
-	};
+	// const generateQR = async () => {
+	// 	setMdocQRStatus(0);
+	// 	setMdocQRContent(await generateEngagementQR(vcEntity));
+	// 	setShowMdocQR(true);
+	// 	const client = await startClient();
+	// 	if (!client) {
+	// 		setMdocQRStatus(-1);
+	// 	} else {
+	// 		setMdocQRStatus(1);
+	// 	}
+	// };
 
-	const handleMdocRequest = useCallback(async () => {
-		const fields = await getMdocRequest();
-		setShareWithQrFilter(fields);
-		setMdocQRStatus(2);
-	}, [getMdocRequest]);
+	// const handleMdocRequest = useCallback(async () => {
+	// 	const fields = await getMdocRequest();
+	// 	setShareWithQrFilter(fields);
+	// 	setMdocQRStatus(2);
+	// }, [getMdocRequest]);
 
-	const handleMdocResponse = useCallback(async () => {
-		await sendMdocResponse();
-		setMdocQRStatus(4);
-	}, [sendMdocResponse]);
+	// const handleMdocResponse = useCallback(async () => {
+	// 	await sendMdocResponse();
+	// 	setMdocQRStatus(4);
+	// }, [sendMdocResponse]);
 
-	const consentToShare = () => {
-		setMdocQRStatus(3);
-	};
+	// const consentToShare = () => {
+	// 	setMdocQRStatus(3);
+	// };
 
-	const cancelShare = () => {
-		setMdocQRStatus(0);
-		setShowMdocQR(false);
-		terminateSession();
-	};
+	// const cancelShare = () => {
+	// 	setMdocQRStatus(0);
+	// 	setShowMdocQR(false);
+	// 	terminateSession();
+	// };
 
-	useEffect(() => {
-		if (mdocQRStatus === 1) {
-			// Got client
-			handleMdocRequest();
-		} else if (mdocQRStatus === 3) {
-			// Got consent
-			handleMdocResponse();
-		}
-	}, [mdocQRStatus, handleMdocRequest, handleMdocResponse]);
+	// useEffect(() => {
+	// 	if (mdocQRStatus === 1) {
+	// 		// Got client
+	// 		handleMdocRequest();
+	// 	} else if (mdocQRStatus === 3) {
+	// 		// Got consent
+	// 		handleMdocResponse();
+	// 	}
+	// }, [mdocQRStatus, handleMdocRequest, handleMdocResponse]);
 
-	useEffect(() => {
-		async function shareEligible(vcEntity) {
-			if (!window.nativeWrapper) {
-				setShareWithQr(false);
-				return;
-			}
-			if (vcEntity.format === VerifiableCredentialFormat.MSO_MDOC) {
-				setShareWithQr(true);
-			} else {
-				setShareWithQr(false);
-			}
-		}
+	// useEffect(() => {
+	// 	async function shareEligible(vcEntity) {
+	// 		if (!window.nativeWrapper) {
+	// 			setShareWithQr(false);
+	// 			return;
+	// 		}
+	// 		if (vcEntity.format === VerifiableCredentialFormat.MSO_MDOC) {
+	// 			setShareWithQr(true);
+	// 		} else {
+	// 			setShareWithQr(false);
+	// 		}
+	// 	}
 
-		if (vcEntity) {
-			shareEligible(vcEntity);
-		}
-	}, [vcEntity]);
+	// 	if (vcEntity) {
+	// 		shareEligible(vcEntity);
+	// 	}
+	// }, [vcEntity]);
 
 	const infoTabs = [
 		{
@@ -240,7 +217,7 @@ const Credential = () => {
 				)}
 			</div>
 			<div className="px-2 w-full">
-				{shareWithQr && (
+				{/* {shareWithQr && (
 					<Button
 						variant="primary"
 						additionalClassName="w-full my-2"
@@ -335,7 +312,7 @@ const Credential = () => {
 							</div>
 						)}
 					</span>
-				</PopupLayout>
+				</PopupLayout>*/}
 			</div>
 			<div className="px-2 w-full">
 				<CredentialDeleteButton

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AuthErrorCode } from './tokens/types';
 
 export const TokenResponseSchema = z.object({
 	access_token: z.string(),
@@ -18,8 +19,12 @@ export const AccessTokenPayloadSchema = z.object({
 export type AccessTokenPayload = z.infer<typeof AccessTokenPayloadSchema>;
 
 export class AuthError extends Error {
-	constructor(message: string) {
-		super(message);
+	constructor(
+		public readonly code: AuthErrorCode,
+		message: string,
+		options?: ErrorOptions,
+	) {
+		super(message, options);
 		this.name = 'AuthTokenError';
 	}
 }

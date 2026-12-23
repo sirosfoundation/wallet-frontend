@@ -3,7 +3,10 @@ import React from 'react';
 import { render, act } from '@testing-library/react';
 import { WscdManagerClientContextProvider } from './WscdManagerClientContextProvider';
 import { WscdManagerClientContext } from './WscdManagerClientContext';
-import SessionContext, { SessionContextValue } from './SessionContext';
+import {
+	PrivateDataContext,
+	type PrivateDataContextValue,
+} from './PrivateDataContext';
 
 const hoisted = vi.hoisted(() => ({
 	instance: null as null | {
@@ -14,6 +17,7 @@ const hoisted = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/wscd-manager', () => ({
+	ExportedWscdContainerSchema: { parse: (container: unknown) => container },
 	WscdManagerClient: class {
 		importer?: () => unknown;
 		exporter?: (container: unknown) => Promise<void>;
@@ -33,33 +37,19 @@ vi.mock('@/lib/wscd-manager', () => ({
 	},
 }));
 
-const order: string[] = [];
-let commit: ReturnType<typeof vi.fn>;
-let session: SessionContextValue;
+let value: PrivateDataContextValue;
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	hoisted.instance = null;
-	order.length = 0;
 
-	commit = vi.fn(async () => {
-		order.push('commit');
-	});
-
-	session = {
-		api: {
-			updatePrivateData: vi.fn(async () => {
-				order.push('update');
-			}),
+	value = {
+		isOpen: true,
+		privateData: {
+			exportToWscdContainer: vi.fn(() => ({ container: true })),
+			importFromWscdContainer: vi.fn(async () => {}),
 		},
-		keystore: {
-			exportToWscdContainer: vi.fn(async () => ({ container: true })),
-			importFromWscdContainer: vi.fn(async () => {
-				order.push('import');
-				return [null, { private: 'data' }, commit];
-			}),
-		},
-	} as unknown as SessionContextValue;
+	} as unknown as PrivateDataContextValue;
 });
 
 function renderProvider() {
@@ -72,11 +62,11 @@ function renderProvider() {
 	}
 
 	const utils = render(
-		<SessionContext.Provider value={session}>
+		<PrivateDataContext.Provider value={value}>
 			<WscdManagerClientContextProvider>
 				<Probe />
 			</WscdManagerClientContextProvider>
-		</SessionContext.Provider>,
+		</PrivateDataContext.Provider>,
 	);
 
 	return { ...utils, seen };
@@ -90,26 +80,25 @@ describe('WscdManagerClientContextProvider', () => {
 		expect(seen[seen.length - 1]).toBe(hoisted.instance);
 	});
 
-	it('wires the importer to the keystore container export', async () => {
+	it('wires the importer to the private data export', async () => {
 		renderProvider();
 
 		await act(async () => {
 			await hoisted.instance!.importer!();
 		});
 
-		expect(session.keystore.exportToWscdContainer).toHaveBeenCalledTimes(1);
+		expect(value.privateData.exportToWscdContainer).toHaveBeenCalledTimes(1);
 	});
 
-	it('runs the exporter as import -> updatePrivateData -> commit, in order', async () => {
+	it('wires the exporter to the private data import', async () => {
 		renderProvider();
 
 		await act(async () => {
 			await hoisted.instance!.exporter!({ container: true });
 		});
 
-		expect(order).toEqual(['import', 'update', 'commit']);
-		expect(session.api.updatePrivateData).toHaveBeenCalledWith({ private: 'data' });
-		expect(commit).toHaveBeenCalledTimes(1);
+		expect(value.privateData.importFromWscdContainer)
+			.toHaveBeenCalledWith({ container: true });
 	});
 
 	it('disposes the client on unmount', () => {

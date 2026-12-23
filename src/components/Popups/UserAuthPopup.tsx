@@ -6,10 +6,10 @@ import SessionContext from '@/context/SessionContext';
 import { useTenant } from '@/context/TenantContext';
 import checkForUpdates from '@/offlineUpdateSW';
 import { UserLock } from 'lucide-react';
-import { CachedUser } from '@/services/LocalStorageKeystore';
+import type { KnownUser } from '@/lib/known-users';
 
 export type UserAuthPopupProps = {
-	user: CachedUser;
+	user: KnownUser;
 	message: {
 		description: string;
 	};
@@ -27,16 +27,22 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 }) => {
 	const { description } = message || {};
 	const { t } = useTranslation();
-	const { api, keystore } = useContext(SessionContext);
+	const { api } = useContext(SessionContext);
 	const [error, setError] = useState('');
 	const { effectiveTenantId } = useTenant();
 
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
 	const onLogin = useCallback(
-		async (cachedUser: CachedUser) => {
+		async (knownUser: KnownUser) => {
 			// Pass the tenantId from URL path to ensure proper tenant-scoped login
-			const result = await api.loginWebauthn(keystore, async () => false, [], cachedUser, effectiveTenantId);
+			const result = await api.loginWebauthn(
+				async () => false,
+				[],
+				knownUser?.userId,
+				effectiveTenantId,
+			);
+
 			if (result.ok === true) {
 				onSuccess();
 			} else {
@@ -72,10 +78,6 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 						setError(t('oidcGate.errorExpired'));
 						break;
 
-					case 'x-private-data-etag':
-						setError(t('loginSignup.privateDataConflict'));
-						break;
-
 					case 'unsupportedVersion':
 						setError(t('loginSignup.unsupportedVersion'));
 						break;
@@ -86,14 +88,14 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 				}
 			}
 		},
-		[api, keystore, t, effectiveTenantId, onSuccess],
+		[api, t, effectiveTenantId, onSuccess],
 	);
 
-	const onLoginCachedUser = async (cachedUser: CachedUser) => {
+	const onLoginKnownUser = async (knownUser: KnownUser) => {
 		setError('');
 		setIsSubmitting(true);
 		try {
-			await onLogin(cachedUser);
+			await onLogin(knownUser);
 		} finally {
 			setIsSubmitting(false);
 			checkForUpdates();
@@ -117,7 +119,7 @@ export const UserAuthPopup: FC<UserAuthPopupProps> = ({
 				<div className='flex flex-col gap-4 justify-center mr-2'>
 					<Button
 						id={`${isSubmitting ? 'submitting' : 'continue'}-login-state`}
-						onClick={() => onLoginCachedUser(user)}
+						onClick={() => onLoginKnownUser(user)}
 						variant="primary"
 						disabled={isSubmitting}
 						additionalClassName='w-full'

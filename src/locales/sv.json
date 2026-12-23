@@ -147,6 +147,7 @@
 	},
 	"loginSignup": {
 		"acceptPolicies": "Jag accepterar <policyLinks/>.",
+		"accountCreatedLoginRequired": "Ditt konto skapades, men den här enheten kunde inte slutföra inställningen. Logga in.",
 		"alreadyHaveAccountQuestion": "Har du redan ett plånbokskonto? ",
 		"authOnceMoreLogin": "Autentisera med din passkey en gång till för att slutföra upplåsningen av plånboken.",
 		"choosePasskeyPlatform": "Välj din föredragna passkey-typ",
@@ -155,6 +156,7 @@
 		"enterUsername": "Ange ditt användarnamn",
 		"fillInFieldsError": "Vänligen fyll i alla obligatoriska fält",
 		"forgetCachedUser": "Klicka för att glömma sparad användare {{name}}",
+		"forgetUserUnsyncedChanges": "{{name}} har ändringar på den här enheten som inte har sparats på servern än. Om du tar bort kontot från den här enheten går ändringarna förlorade.",
 		"inviteInvalid": "Inbjudningskoden är ogiltig eller har gått ut.",
 		"inviteRequired": "En inbjudningskod krävs för att registrera sig hos denna leverantör.",
 		"login": "Logga in",
@@ -183,7 +185,6 @@
 		"passkeySignupPrfNotSupported": "Denna webbläsare eller säkerhetsnyckel stöds inte. Se till att din webbläsare stöder WebAuthn PRF-tillägget och att din säkerhetsnyckel, om tillämpligt, stöder tillägget \"hmac-secret\". <docLink>Läs mer här</docLink>.",
 		"passkeySignupPrfNotSupportedAriaLabel": "Läs mer om webbläsare och säkerhetsnycklar som stöds",
 		"passkeySignupPrfRetryFailed": "Skapande av passkey misslyckades efter nytt försök. Försök igen.",
-		"privateDataConflict": "En annan session för detta konto störde inloggningsförsöket. Försök igen.",
 		"reachedLengthLimit": "Längdgränsen överskriden",
 		"signUp": "Registrera",
 		"signUpSubmit": "Registrera",
@@ -222,6 +223,10 @@
 		"newCredential": {
 			"message": "Ett nytt intyg har anlänt.",
 			"title": "Nytt intyg"
+		},
+		"offlineChangesWaiting": {
+			"message": "Vissa ändringar som gjorts offline på den här enheten kan bara öppnas med en annan passkey. Logga in med den passkey du använde då för att återställa dem.",
+			"title": "Offlineändringar väntar"
 		},
 		"success": {
 			"message": "Operationen slutfördes.",
@@ -631,12 +636,9 @@
 			"deleteButtonTitleUnlocked": "Klicka för att ta bort passkey {{passkeyLabel}}",
 			"lastUsed": "Senast använd",
 			"messageDeletePasskey": "Är du säker på att du vill ta bort passkey <strong>{{nickname}}</strong>?",
-			"needsPrfUpgrade": "Behöver uppgradering",
 			"nickname": "Smeknamn",
 			"nicknameInput": "Nytt smeknamn",
 			"nicknameInputAriaLabel": "Ange nytt smeknamn för passkey {{passkeyLabel}}",
-			"prfUpgrade": "Uppgradera",
-			"prfUpgradeAriaLabel": "Uppgradera passkey {{passkeyLabel}}",
 			"rename": "Byt namn",
 			"renameAriaLabel": "Byt namn på passkey {{passkeyLabel}}",
 			"saveChangesAriaLabel": "Spara ändringar för passkey {{passkeyLabel}}",
@@ -664,11 +666,7 @@
 		},
 		"unlockSensitive": "Lås upp känsliga åtgärder",
 		"unlockSensitiveTitle": "Klicka för att låsa upp känsliga åtgärder",
-		"upgradePrfKey": {
-			"description": "Autentisera med passkey \"{{passkeyLabel}}\"...",
-			"error": "<p>Något gick fel, försök igen.</p><p>Observera att du måste autentisera med passkey \"{{passkeyLabel}}\".</p>",
-			"title": "Uppgraderar passkey-krypteringsnyckel"
-		},
+		"unlockingSensitive": "Följ anvisningarna för att låsa upp...",
 		"walletCompanion": {
 			"description": "Att registrera denna plånbok med Wallet Companion möjliggör intygspresentationer via Digital Credentials API.",
 			"detected": "Wallet Companion v{{version}} upptäckt",

@@ -2,6 +2,7 @@ import React, { useContext } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import SessionContext from '@/context/SessionContext';
+import { PrivateDataContext } from '@/context/PrivateDataContext';
 import CredentialsContext from '@/context/CredentialsContext';
 import StatusContext from '@/context/StatusContext';
 import { OpenIdReissuanceContext } from './OpenIdReissuanceContext';
@@ -302,17 +303,16 @@ function tree({
 }: Opts = {}) {
 	return (
 		<StatusContext.Provider value={{ isOnline, isSafeToUpdate, blockUpdates } as any}>
-			<SessionContext.Provider
-				value={{
-					isLoggedIn,
-					keystore: { getCalculatedWalletState: () => walletState },
-				} as any}
-			>
-				<CredentialsContext.Provider value={{ vcEntityList } as any}>
-					<OpenIdReissuanceContextProvider>
-						<Probe />
-					</OpenIdReissuanceContextProvider>
-				</CredentialsContext.Provider>
+			<SessionContext.Provider value={{ isLoggedIn } as any}>
+				<PrivateDataContext.Provider
+					value={{ privateData: { state: walletState } } as any}
+				>
+					<CredentialsContext.Provider value={{ vcEntityList } as any}>
+						<OpenIdReissuanceContextProvider>
+							<Probe />
+						</OpenIdReissuanceContextProvider>
+					</CredentialsContext.Provider>
+				</PrivateDataContext.Provider>
 			</SessionContext.Provider>
 		</StatusContext.Provider>
 	);

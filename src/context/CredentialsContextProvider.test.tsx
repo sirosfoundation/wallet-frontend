@@ -4,6 +4,7 @@ import { render, waitFor, act } from '@testing-library/react';
 import { CredentialVerificationError } from 'wallet-common';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
 import SessionContext from './SessionContext';
+import { PrivateDataContext } from './PrivateDataContext';
 import CredentialsContext from './CredentialsContext';
 import { WalletStateExtension } from '@/services/WalletStateSchema';
 import { serializeOID4VCIRefreshEntry } from '@/services/extensions/oid4vci-refresh';
@@ -357,7 +358,6 @@ function tree({ isLoggedIn = true, walletState: S = walletState() }: Opts = {}) 
 		<SessionContext.Provider
 			value={{
 				isLoggedIn,
-				keystore: { getCalculatedWalletState: () => S },
 				api: { getExternalEntity: vi.fn().mockResolvedValue({ data: [] }) },
 				authTokens: {
 					ensureAnonymousToken: vi.fn().mockResolvedValue({ raw: 'anon' }),
@@ -365,7 +365,11 @@ function tree({ isLoggedIn = true, walletState: S = walletState() }: Opts = {}) 
 				},
 			} as any}
 		>
-			<CredentialsContextProvider><Probe /></CredentialsContextProvider>
+			<PrivateDataContext.Provider
+				value={{ state: S, privateData: { state: S } } as any}
+			>
+				<CredentialsContextProvider><Probe /></CredentialsContextProvider>
+			</PrivateDataContext.Provider>
 		</SessionContext.Provider>
 	);
 }

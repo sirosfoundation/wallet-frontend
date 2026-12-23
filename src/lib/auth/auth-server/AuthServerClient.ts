@@ -16,6 +16,15 @@ export type AuthServerClientOptions = {
 	baseUrl: string;
 };
 
+/**
+ * The account's first trusted passkey chain step, and the records of the
+ * passkeys it lists.
+ */
+export type FirstChainStep = {
+	step: Uint8Array;
+	passkeyRecords: Uint8Array[];
+};
+
 export class AuthServerClient {
 	readonly #baseUrl: string;
 
@@ -135,6 +144,7 @@ export class AuthServerClient {
 		credential: PublicKeyCredential,
 		displayName: string,
 		privateData: unknown,
+		firstChainStep: FirstChainStep | undefined,
 		tenantId: string,
 		oidcIdToken?: string,
 	): Promise<RegisterFinishResponse> {
@@ -154,6 +164,8 @@ export class AuthServerClient {
 				challengeId,
 				displayName,
 				privateData,
+				trustedPasskeyChainStep: firstChainStep?.step,
+				trustedPasskeyChainPasskeyRecords: firstChainStep?.passkeyRecords,
 				credential: {
 					type: credential.type,
 					id: credential.id,

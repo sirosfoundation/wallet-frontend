@@ -25,6 +25,7 @@ const DEFAULTS: Record<ToastType, { duration: number }> = {
 	success: { duration: 4000 },
 	newCredential: { duration: 4000 },
 	unsupportedVersion: { duration: 10000 },
+	offlineChangesWaiting: { duration: 15000 },
 };
 
 export const ToastProvider = ({ children }: React.PropsWithChildren) => {
@@ -145,6 +146,8 @@ const Toast: React.FC<{
 		newCredential:
 			'bg-lm-gray-100 dark:bg-dm-gray-900 border-lm-gray-400 dark:border-dm-gray-600 text-ln-gray-900 dark:text-dm-gray-100',
 		unsupportedVersion:
+			'bg-lm-red dark:bg-dm-red border-transparent text-white',
+		offlineChangesWaiting:
 			'bg-lm-red dark:bg-dm-red border-transparent text-white',
 	};
 

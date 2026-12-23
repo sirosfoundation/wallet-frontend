@@ -16,7 +16,6 @@
  */
 
 import { BASE_PATH } from "@/config";
-import { type CachedUser } from "@/services/LocalStorageKeystore";
 
 export const SESSION_TENANT_KEY = 'wallet_tenant_id';
 
@@ -243,26 +242,24 @@ export type KnownTenant = {
 };
 
 /**
- * Derives a list of known tenants from cached users.
+ * Derives a list of known tenants from the users known on this device.
  * Uses tenant metadata if available, falls back to extracting from userHandle.
  *
- * @param cachedUsers - Array of cached users from localStorage
- * @param fromBase64Url - Base64url decoder function
+ * @param users - Known users, most recently used first
  * @returns Array of unique tenants with user counts
  */
 export function getKnownTenants(
-	cachedUsers: Array<{
-		userHandleB64u: string;
+	users: Array<{
+		userHandle: Uint8Array;
 		tenant?: { id: string; displayName?: string };
 	}>,
-	fromBase64Url: (s: string) => Uint8Array
 ): KnownTenant[] {
 	const tenantMap = new Map<string, KnownTenant>();
 
-	for (const user of cachedUsers) {
+	for (const user of users) {
 		// Prefer stored tenant metadata, fall back to extracting from userHandle
 		const tenantId = user.tenant?.id
-			?? extractTenantFromUserHandle(fromBase64Url(user.userHandleB64u))
+			?? extractTenantFromUserHandle(user.userHandle)
 			?? DEFAULT_TENANT_ID;
 		const displayName = user.tenant?.displayName;
 
@@ -282,7 +279,7 @@ export function getKnownTenants(
 		}
 	}
 
-	// Sort by most recently used (assumes cachedUsers is ordered by recency)
+	// Sort by most recently used (assumes users are ordered by recency)
 	return Array.from(tenantMap.values());
 }
 
@@ -302,11 +299,11 @@ export function getTenantFromUrlPath(): string | null {
 }
 
 /**
- * Filter cached users based on tenant ID.
+ * Filter known users based on tenant ID.
  * - If tenantId is undefined (global login): show default tenant users AND legacy users (no tenant info)
  * - If tenantId is defined: show matching users AND legacy users (no tenant info for backwards compatibility)
  */
-export function filterUsersByTenantID(tenantId: string | undefined, users: CachedUser[]): CachedUser[] {
+export function filterUsersByTenantID<U extends { tenant?: { id: string } }>(tenantId: string | undefined, users: U[]): U[] {
 	if (!isMultiTenant()) {
 		return users;
 	}

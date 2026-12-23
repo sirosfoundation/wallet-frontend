@@ -1,7 +1,8 @@
 import { logger } from '@/logger';
-import type { AccessTokenInterface, TokenRejectionInfo, TokenRejectionListener } from './types';
+import type { AccessTokenInterface, EnsureTokenOptions, TokenRejectionInfo, TokenRejectionListener } from './types';
 import { AccessToken } from './AccessToken';
 import { AuthServerClient } from '../auth-server/AuthServerClient';
+import { AuthError } from '../resources';
 
 type AuthTokensOptions = {
 	authServerClient: AuthServerClient,
@@ -161,8 +162,10 @@ export class AuthTokens {
 	 *
 	 * @see {@link AuthTokens.ensureToken}
 	 */
-	public async ensureBackendToken(): Promise<AccessTokenInterface> {
-		return this.ensureToken('backend');
+	public async ensureBackendToken(
+		options?: EnsureTokenOptions,
+	): Promise<AccessTokenInterface> {
+		return this.ensureToken('backend', options);
 	}
 
 	/**
@@ -187,12 +190,20 @@ export class AuthTokens {
 	 * Ensure that a valid token is available, refreshing it if necessary.
 	 *
 	 * @param name The name of the token to ensure. Must be present in the {@link AuthTokens.MANIFEST}.
+	 * @throws {AuthError} `session_expired` when the login session has ended
+	 * and `options.recoverSession` is `false`.
 	 */
-	async ensureToken(name: keyof typeof AuthTokens.MANIFEST): Promise<AccessTokenInterface> {
+	async ensureToken(
+		name: keyof typeof AuthTokens.MANIFEST,
+		{ recoverSession = true }: EnsureTokenOptions = {},
+	): Promise<AccessTokenInterface> {
 		const existing = this.#tokens.get(name);
 		if (existing && !existing.isExpired()) return existing;
 
-		const token = await this.#requestAccessToken(AuthTokens.MANIFEST[name]);
+		const token = await this.#requestAccessToken(
+			AuthTokens.MANIFEST[name],
+			recoverSession,
+		);
 		this.#tokens.set(name, token);
 		this.#tokenStorage.store(name, token);
 		return token;
@@ -297,11 +308,14 @@ export class AuthTokens {
 		this.#tokenRejectionTimes.clear();
 	}
 
-	async #requestAccessToken(options: {
-		audience: string;
-		tac?: string;
-		anonymous?: boolean;
-	}): Promise<AccessTokenInterface> {
+	async #requestAccessToken(
+		options: {
+			audience: string;
+			tac?: string;
+			anonymous?: boolean;
+		},
+		recoverSession: boolean,
+	): Promise<AccessTokenInterface> {
 		const task = async () => {
 			const data = await this.#authServerClient.requestAccessToken(
 				options.audience,
@@ -322,6 +336,10 @@ export class AuthTokens {
 					error?.response?.data?.error === 'authentication required'
 				)
 			) {
+				if (!recoverSession) {
+					throw new AuthError('session_expired', 'The login session has ended', { cause: error });
+				}
+
 				await this.#recoverSession();
 				return await task();
 			}

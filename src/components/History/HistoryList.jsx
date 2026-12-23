@@ -1,12 +1,11 @@
 // components/History/HistoryList.jsx
-import React, { useState, useContext, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import useScreenType from '../../hooks/useScreenType';
 import { H3 } from '../Shared/Heading';
 import HistoryDetailPopup from '../Popups/HistoryDetailPopup';
 
 // Context
-import SessionContext from '@/context/SessionContext';
 import { useTenant } from '@/context/TenantContext';
 import useFetchPresentations from '@/hooks/useFetchPresentations';
 import { reverse, compareBy } from '@/lib/utils/array';
@@ -89,8 +88,7 @@ function HistoryListView({ batchId = null, title = '', limit = null, history = {
 }
 
 function HistoryListFetcher({ batchId = null, title = '', limit = null }) {
-	const { keystore } = useContext(SessionContext);
-	const history = useFetchPresentations(keystore, batchId, null);
+	const history = useFetchPresentations(batchId, null);
 	return <HistoryListView batchId={batchId} title={title} limit={limit} history={history} />;
 }
 
