@@ -2,6 +2,7 @@ import type { WscdManagerJs } from '@sirosfoundation/wscd-manager-wasm';
 
 export interface CredentialDisplayProperties {
 	title: string;
+	titles?: Record<string, string>;
 	subtitle: string | null;
 }
 

@@ -21,7 +21,8 @@ type Labels = Map<string, Record<string, string>>;
 /** Project the wallet's parsed credentials into the legacy Android picker. */
 export async function prepareCredentialsForNativeWrapper(
 	credentials: ExtendedVcEntity[],
-	preferredLangs: string[] = ['en-US'],
+	language: string,
+	locales: string[],
 ): Promise<CredentialRegistryEntry[]> {
 	const entries: CredentialRegistryEntry[] = [];
 
@@ -30,8 +31,13 @@ export async function prepareCredentialsForNativeWrapper(
 		if (!type) continue;
 		const { metadata: { credential, issuer }, signedClaims } = parsedCredential;
 		const id = String(batchId);
+		// Android can relabel a stored picker entry while the wallet is locked.
+		const titles: Record<string, string> = {};
+		for (const locale of new Set([language, ...locales])) {
+			titles[locale] = (await credential.name?.([locale, locale.split('-')[0], 'en'])) || type;
+		}
 		const display = {
-			title: (await credential.name?.(preferredLangs)) || type,
+			title: titles[language], titles,
 			subtitle: getReadableIssuerName(issuer?.name) || null,
 		};
 		const labels: Labels = new Map();

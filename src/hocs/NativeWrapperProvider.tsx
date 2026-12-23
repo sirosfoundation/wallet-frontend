@@ -48,12 +48,12 @@ export const NativeWrapperProvider = ({
 		})) return;
 
 		let active = true;
-		prepareCredentialsForNativeWrapper(vcEntityList, [language, language.split('-')[0], 'en']).then(entries => {
+		prepareCredentialsForNativeWrapper(vcEntityList, language, Object.keys(i18n.options.resources ?? {})).then(entries => {
 			if (!active || getCalculatedWalletState() !== wallet || window.nativeWrapper !== bridge) return;
 			bridge.updateAllCredentials?.(JSON.stringify(entries), callback);
 		}).catch(() => logger.warn('Native credential registry update failed'));
 		return () => { active = false; };
-	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language]);
+	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language, i18n]);
 
 	return children;
 };
