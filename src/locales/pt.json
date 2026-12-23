@@ -753,7 +753,7 @@
 			},
 			"requestedInformation": "Informação solicitada",
 			"requester": "Solicitante",
-			"paymentAuthentication": "Esta carteira não suporta a autenticação forte necessária para este pagamento.",
+			"transactionAuthentication": "Esta carteira não suporta a autenticação forte necessária para esta transação.",
 			"reviewPayment": "Rever detalhes do pagamento",
 			"share": "Partilhar",
 			"switchCredential": "Trocar credencial",

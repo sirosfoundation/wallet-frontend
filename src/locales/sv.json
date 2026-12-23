@@ -753,7 +753,7 @@
 			},
 			"requestedInformation": "Begärd information",
 			"requester": "Begärande part",
-			"paymentAuthentication": "Den här plånboken stöder inte den starka autentisering som krävs för betalningen.",
+			"transactionAuthentication": "Den här plånboken stöder inte den starka autentisering som krävs för transaktionen.",
 			"reviewPayment": "Granska betalningsuppgifter",
 			"share": "Dela",
 			"switchCredential": "Byt intyg",

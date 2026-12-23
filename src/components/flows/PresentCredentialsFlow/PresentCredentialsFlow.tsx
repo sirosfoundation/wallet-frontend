@@ -164,7 +164,7 @@ const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 			</dl>
 			{fields(verifier.items, true)}
 			{missingAuthentication && <p role="status" className="mt-4 text-sm text-lm-red dark:text-dm-red-light">
-				{t('presentCredentialsFlow.overview.paymentAuthentication')}
+				{t('presentCredentialsFlow.overview.transactionAuthentication')}
 			</p>}
 			{labels.security_hint && <Hint value={labels.security_hint} />}
 			{plans.length > 1 && (

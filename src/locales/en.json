@@ -753,7 +753,7 @@
 			},
 			"requestedInformation": "Requested Information",
 			"requester": "Requester",
-			"paymentAuthentication": "This wallet cannot provide the strong authentication required for this payment.",
+			"transactionAuthentication": "This wallet cannot provide the strong authentication required for this transaction.",
 			"reviewPayment": "Review payment details",
 			"share": "Share",
 			"switchCredential": "Switch credential",

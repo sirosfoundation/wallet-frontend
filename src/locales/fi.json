@@ -753,7 +753,7 @@
 			},
 			"requestedInformation": "Pyydetyt tiedot",
 			"requester": "Pyytäjä",
-			"paymentAuthentication": "Tämä lompakko ei tue maksun edellyttämää vahvaa tunnistautumista.",
+			"transactionAuthentication": "Tämä lompakko ei tue tapahtuman edellyttämää vahvaa tunnistautumista.",
 			"reviewPayment": "Tarkista maksun tiedot",
 			"share": "Jaa",
 			"switchCredential": "Vaihda todistus",
