@@ -83,17 +83,16 @@ export class ActiveTabLock {
 			return;
 		}
 
-		void (async () => {
-			try {
-				await this.#request({ signal: AbortSignal.timeout(START_TIMEOUT) });
-			} catch (error) {
-				if (!(error instanceof DOMException && error.name === 'TimeoutError')) {
-					logger.error('Failed to request the active tab lock', error);
-				}
-
+		void this.#request({ signal: AbortSignal.timeout(START_TIMEOUT) })
+			.catch(error => {
+				// WebView startup can outlast the timer even when no other window holds the lock.
+				if (!(error instanceof DOMException && error.name === 'TimeoutError')) throw error;
+				return this.#disposed ? false : this.#request({ ifAvailable: true });
+			})
+			.catch(error => {
+				logger.error('Failed to request the active tab lock', error);
 				this.#setState('inactive');
-			}
-		})();
+			});
 	}
 
 	takeOver(): Promise<void> {
