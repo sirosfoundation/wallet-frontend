@@ -1,4 +1,3 @@
-import { TakeOverTabPopup } from '@/components/Popups/TakeOverTabPopup';
 import Spinner from '@/components/Shared/Spinner';
 import { SESSION_STATE_KEY } from '@/api';
 import { ActiveTabLock, type HandOverSession } from '@/lib/active-tab';
@@ -80,16 +79,6 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 		}
 	}, []);
 
-	const handleTakeOver = async () => {
-		sessionStorage.removeItem(SESSION_HANDED_OVER_KEY);
-
-		try {
-			await lock?.takeOver();
-		} catch (err) {
-			logger.error('Failed to take over tab', err);
-		}
-	};
-
 	useEffect(() => {
 		const lock = new ActiveTabLock({ onTakenOver, onHandedOver });
 		lock.start({
@@ -105,27 +94,32 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 	);
 
 	useEffect(() => {
-		if (!lockState?.state) return;
+		if (!lock || lockState?.state !== 'inactive' || window.top !== window) return;
 
-		const original = document.title;
-
-		if (lockState.state === 'inactive') {
-			document.title = `[Inactive] ${original}`;
-		}
-
-		return () => {
-			document.title = original;
+		// Keep the callback and its opener in this window. Only the foreground
+		// wallet may ask the current owner to hand over.
+		let moving = false;
+		const activate = async () => {
+			if (moving || document.hidden || !document.hasFocus() || lock.getSnapshot().state !== 'inactive') return;
+			moving = true;
+			sessionStorage.removeItem(SESSION_HANDED_OVER_KEY);
+			try {
+				await lock.takeOver();
+			} catch (err) {
+				logger.error('Failed to activate wallet', err);
+			} finally {
+				moving = false;
+			}
 		};
-	}, [lockState?.state]);
 
-	if (!lockState?.state) return <Spinner />;
+		window.addEventListener('focus', activate);
+		document.addEventListener('visibilitychange', activate);
+		if (!sessionStorage.getItem(SESSION_HANDED_OVER_KEY)) void activate();
+		return () => {
+			window.removeEventListener('focus', activate);
+			document.removeEventListener('visibilitychange', activate);
+		};
+	}, [lock, lockState?.state]);
 
-	switch (lockState.state) {
-		case 'pending':
-			return <Spinner />;
-		case 'inactive':
-			return <TakeOverTabPopup onTakeOver={handleTakeOver} />;
-		case 'active':
-			return children;
-	}
+	return lockState?.state === 'active' ? children : <Spinner />;
 };
