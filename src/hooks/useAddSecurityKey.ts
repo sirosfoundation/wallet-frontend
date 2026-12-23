@@ -16,7 +16,6 @@ export function useAddSecurityKey() {
 	const [error, setError] = useState<AddSecurityKeyError | null>(null);
 
 	const cancel = useCallback(() => {
-		logger.debug('onCancel');
 		setBeginData(null);
 		setPendingCredential(null);
 		setIsSubmitting(false);
@@ -103,8 +102,12 @@ export function useAddSecurityKey() {
 				},
 				privateData: serializePrivateData(newPrivateData),
 			}));
-			await api.updateLocalPrivateData(newPrivateData);
 			await keystoreCommit();
+			try {
+				await api.updateLocalPrivateData(newPrivateData);
+			} catch (e) {
+				logger.error('Failed to update user record with new private data', e);
+			}
 			return true;
 
 		} catch (e) {
@@ -113,9 +116,6 @@ export function useAddSecurityKey() {
 			}
 			logger.error('Failed to finish registration', e);
 			setError('failed');
-			if (e?.cause === 'x-private-data-etag') {
-				throw new Error('Private data version conflict', { cause: e });
-			}
 			return false;
 
 		} finally {

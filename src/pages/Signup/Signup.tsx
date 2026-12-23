@@ -299,8 +299,8 @@ const Signup = () => {
 			)}
 			<LabelSecurityKeyPrompt />
 			{showSecondSecurityKey && (
-				<SecondSecurityKeyPopup onDone={onSecondSecurityKeyDone} onInlineChange={setSecondKeyInline}/>
-				)}
+				<SecondSecurityKeyPopup onDone={onSecondSecurityKeyDone} onInlineChange={setSecondKeyInline} />
+			)}
 		</AuthLayout>
 	);
 };

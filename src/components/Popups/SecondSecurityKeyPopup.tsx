@@ -6,6 +6,7 @@ import { useAddSecurityKey } from '@/hooks/useAddSecurityKey';
 import PopupLayout from '@/components/Popups/PopupLayout';
 import Button from '@/components/Buttons/Button';
 import PasskeyProgress from '@/components/Auth/PasskeyProgress';
+import { logger } from '@/logger';
 
 const NICKNAME_MAX_LENGTH = 100;
 type Props = {
@@ -59,6 +60,8 @@ const SecondSecurityKeyPopup = ({ onDone, onInlineChange }: Props) => {
 			try {
 				if (await finish(askForLabel))
 					onDone();
+			} catch (e) {
+				logger.error('Failed to add a second security key', e);
 			} finally {
 				finishStarted.current = false;
 				setShowLabel(false);
@@ -165,7 +168,7 @@ const SecondSecurityKeyPopup = ({ onDone, onInlineChange }: Props) => {
 							additionalClassName="w-full"
 							disabled={finishing || !nickname.trim()}
 						>
-						{t('secondSecurityKey.confirm')}
+							{t('secondSecurityKey.confirm')}
 						</Button>
 						<Button
 							id="skip-label-second-security-key"

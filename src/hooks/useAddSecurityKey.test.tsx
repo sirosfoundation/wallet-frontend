@@ -154,9 +154,12 @@ describe('useAddSecurityKey', () => {
 		await begin();
 		post.mockRejectedValueOnce(Object.assign(new Error(), { cause: 'x-private-data-etag' }));
 
+		let finished: boolean | undefined;
 		await act(async () => {
-			await expect(result.current.finish('My key')).rejects.toThrow('Private data version conflict');
+			finished = await result.current.finish('My key');
 		});
+		expect(finished).toBe(false);
+		expect(result.current.error).toBe('failed');
 		expect(result.current.isActive).toBe(false);
 	});
 
