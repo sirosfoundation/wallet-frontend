@@ -62,7 +62,8 @@ export type MetadataWarning = {
 export type CredentialClaimPath = Array<string>;
 
 export type FriendlyNameCallback = (
-	preferredLangs?: string[]
+	preferredLangs?: string[],
+	localizedFallback?: string,
 ) => Promise<string | null>;
 
 export type ImageDataUriCallback = (

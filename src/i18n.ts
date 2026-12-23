@@ -24,18 +24,15 @@ if (config.I18N_WALLET_NAME_OVERRIDE) {
 	}
 }
 
-// Check if multi-language display is enabled
-const isMultiLanguageEnabled = config.MULTI_LANGUAGE_DISPLAY;
-
-// Only keep the fallback language if multi-language is disabled
-const availableResources = isMultiLanguageEnabled ? resources : { [fallbackLng]: resources[fallbackLng] };
+// A single-language wallet still needs the system picker's translations for DC API.
+export const walletLanguages = config.MULTI_LANGUAGE_DISPLAY ? Object.keys(resources) : [fallbackLng];
 
 export const getLanguage = (locale?: string | null) => locale?.split(/[-_]/)[0].toLowerCase();
 
 // A stale stored preference must not hide a supported system language.
 const languageSetting = [localStorage.getItem('locale'), navigator.language, ...navigator.languages]
 	.map(getLanguage)
-	.find(language => language && Object.hasOwn(availableResources, language)) ?? fallbackLng;
+	.find(language => language && walletLanguages.includes(language)) ?? fallbackLng;
 
 i18n
 	.use(initReactI18next)
@@ -43,7 +40,7 @@ i18n
 		document.documentElement.lang = lng;
 	})
 	.init({
-		resources: availableResources,
+		resources,
 		fallbackLng,
 		lng: languageSetting,
 		interpolation: {

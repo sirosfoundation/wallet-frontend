@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import type { CredentialRegistryEntry } from './types';
 import { getCredentialType } from '../utils/getCredentialType';
@@ -20,7 +21,8 @@ export async function prepareCredentialsForNativeWrapper(
 		// Android can relabel a stored picker entry while the wallet is locked.
 		const titles: Record<string, string> = {};
 		for (const locale of new Set([language, ...locales])) {
-			titles[locale] = (await credential.name?.([locale, locale.split('-')[0], 'en'])) || type;
+			const fallback = i18n.t('pageCredentials.addCard.title', { lng: locale });
+			titles[locale] = (await credential.name?.([locale, locale.split('-')[0], 'en'], fallback)) || fallback;
 		}
 		// Only public issuer schema labels. Never enumerate the holder’s claims.
 		const claimLabels = Object.fromEntries((credential.TypeMetadata?.claims ?? [])

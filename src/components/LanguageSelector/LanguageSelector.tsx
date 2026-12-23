@@ -1,6 +1,7 @@
 import React from "react";
 
 import { useTranslation } from "react-i18next";
+import { walletLanguages } from "@/i18n";
 import { languageOptions } from "./languages";
 import {  ChevronDown } from "lucide-react";
 
@@ -16,10 +17,7 @@ const LanguageSelector = ({
 	const { i18n, t } = useTranslation();
 	const { language } = i18n;
 
-	// Filter language options based on resources in i18n and languageOptions
-	const availableLanguages = languageOptions.filter((option) =>
-		Object.keys(i18n.options.resources || {}).includes(option.value)
-	);
+	const availableLanguages = languageOptions.filter(option => walletLanguages.includes(option.value));
 
 	const handleChangeLanguage = (
 		event: React.ChangeEvent<HTMLSelectElement>
