@@ -344,7 +344,7 @@ const PresentationCompleteScreen: FC<PresentationCompleteScreenProps> = ({
 			/>
 			<div className="pt-6 space-y-4" role="status">
 				<h1 className="text-2xl font-bold">{t('presentCredentialsFlow.completed.title')}</h1>
-				<p>{t('presentCredentialsFlow.completed.description', { verifierName: result.verifierName })}</p>
+				<p className="wrap-anywhere">{t('presentCredentialsFlow.completed.description', { verifierName: result.verifierName })}</p>
 				{result.warning && <p role="alert">{result.warning}</p>}
 				<hr className="border-lm-gray-300 dark:border-dm-gray-700" />
 				{!closable && <p>{t('presentCredentialsFlow.completed.redirecting')}</p>}
