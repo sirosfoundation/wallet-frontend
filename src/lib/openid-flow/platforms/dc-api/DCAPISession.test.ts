@@ -8,7 +8,9 @@ const response = { response: 'encrypted' };
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([origin, 'https://other.example'])('binds companion delivery to the verified opener at %s', async sender => {
+it.each([
+	[origin, response], [origin, { error: 'access_denied' }], ['https://other.example', response],
+] as const)('binds Companion delivery to the verified opener at %s for %o', async (sender, data) => {
 	const opener = { postMessage: vi.fn() };
 	vi.stubGlobal('opener', opener);
 	const popup = new DCAPISession(url);
@@ -21,8 +23,8 @@ it.each([origin, 'https://other.example'])('binds companion delivery to the veri
 		await expect(result).rejects.toThrow();
 	} else {
 		expect(await result).toEqual({ protocol: 'openid4vp-v1-signed', data: '{"request":"jar"}', verifiedOrigin: origin });
-		popup.respond(response);
-		expect(opener.postMessage).toHaveBeenLastCalledWith({ type: 'WC_WALLET_RESPONSE', requestId, response }, origin);
+		popup.respond(data);
+		expect(opener.postMessage).toHaveBeenLastCalledWith({ type: 'WC_WALLET_RESPONSE', requestId, response: data }, origin);
 	}
 	expect(() => popup.respond(response)).toThrow();
 });

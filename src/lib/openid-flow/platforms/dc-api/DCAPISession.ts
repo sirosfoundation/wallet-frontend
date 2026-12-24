@@ -96,8 +96,8 @@ export class DCAPISession {
 		this.#reply = payload => {
 			signal.throwIfAborted();
 			checkOpener();
-			const result = typeof payload.error === 'string' ? payload : { response: payload };
-			opener.postMessage({ ...result, type: 'WC_WALLET_RESPONSE', requestId }, verifiedOrigin);
+			// OpenID4VP A.4 returns protocol errors in credential.data.
+			opener.postMessage({ type: 'WC_WALLET_RESPONSE', requestId, response: payload }, verifiedOrigin);
 		};
 		return { ...request, verifiedOrigin };
 	}
