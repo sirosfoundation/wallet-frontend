@@ -10,17 +10,17 @@ import '@/i18n';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('keeps the picker while loading and registers only types and labels for the current wallet', async () => {
+it('keeps the picker while loading and registers usable copies without values or ambiguous selections', async () => {
 	const updateAllCredentials = vi.fn();
 	vi.stubGlobal('nativeWrapper', { updateAllCredentials, getDcApiLanguage: () => 'sv-SE' });
 	const cards = [
-		{ credentialId: 1, batchId: 42, data: 'jwt', parsedCredential: {
+		{ credentialId: 1, batchId: 42, instances: [{ credentialId: 1 }], data: 'jwt', parsedCredential: {
 			metadata: { credential: { vct: 'urn:example:id',
 				TypeMetadata: { claims: [{ path: ['given_name'], display: [{ locale: 'sv', label: 'Förnamn' }] }] },
 				name: ([lang]: string[]) => lang.startsWith('sv') ? 'Identitet' : 'Identity' } },
 			signedClaims: { address: { city: 'Stockholm' }, iss: 'issuer' },
 		} },
-		{ credentialId: 2, batchId: 51, data: 'mdoc', parsedCredential: {
+		{ credentialId: 2, batchId: 51, instances: [2, 3, 4].map(credentialId => ({ credentialId })), data: 'mdoc', parsedCredential: {
 			metadata: { credential: { doctype: 'eu.europa.ec.eudi.nym_auth.1' } },
 			signedClaims: {},
 		} },
@@ -29,7 +29,7 @@ it('keeps the picker while loading and registers only types and labels for the c
 	const common = { titles: {}, subtitles: {}, ordinary: true, systems: [], claimLabels: {} };
 	const core = { picker: async () => new Map([
 		['1', { ...common, type: 'urn:example:id', claimLabels: { '["given_name"]': { en: 'Given name' } } }],
-		['2', { ...common, type: 'eu.europa.ec.eudi.nym_auth.1', ordinary: false, systems: ['installed'] }],
+		['3', { ...common, type: 'eu.europa.ec.eudi.nym_auth.1', ordinary: false, systems: ['installed'] }],
 	]) } as unknown as WalletCore;
 	const session = { isLoggedIn: true, keystore: { getCalculatedWalletState: () => wallet } } as unknown as SessionContextValue;
 	const view = (vcEntityList: ExtendedVcEntity[] | null) => (

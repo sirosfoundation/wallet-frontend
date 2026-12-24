@@ -3,7 +3,7 @@ import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import type { CredentialRegistryEntry } from './types';
 import type { WalletCore } from '../wallet-core/WalletCore';
 
-/** Android discovers credential types before the wallet checks the requested claims. */
+/** Register the shape of an eligible copy, even when the visible copy has already been used. */
 export async function prepareCredentialsForNativeWrapper(
 	credentials: ExtendedVcEntity[],
 	language: string,
@@ -15,7 +15,7 @@ export async function prepareCredentialsForNativeWrapper(
 
 	for (const copy of credentials) {
 		const { batchId, parsedCredential } = copy;
-		const card = cards.get(String(copy.credentialId));
+		const card = copy.instances.map(i => cards.get(String(i.credentialId))).find(Boolean);
 		if (!card) continue;
 		const { type, ancestors, systems, ordinary, subtitles, claimLabels } = card;
 		const { credential, issuer } = parsedCredential.metadata;

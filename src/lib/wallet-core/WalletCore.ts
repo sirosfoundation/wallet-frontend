@@ -147,7 +147,11 @@ export function createWalletCore(
 	});
 	return {
 		strongAuthentication: !!authenticate || !!android,
-		async picker() { return (await ready()).picker(); },
+		async picker() {
+			const wallet = await ready();
+			await wallet.refreshStatus({ onlyStale: true });
+			return wallet.picker();
+		},
 		async present(request, handlers) { return (await ready()).present(request, handlers); },
 		async refreshStatus(options) { return (await ready()).refreshStatus(options); },
 		async dispose() { await (await session?.catch(() => undefined))?.dispose(); },
