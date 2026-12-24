@@ -1,5 +1,5 @@
 import { VerifiableCredentialFormat } from 'wallet-common';
-import type { ParsingEngineI } from 'wallet-common';
+import type { ParsingEngineI, OpenidCredentialIssuerMetadata } from 'wallet-common';
 import { sirosTransactionMetadata } from '@sirosfoundation/siros-wallet-core/siros.js';
 import type { OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import { assertSameDataset } from './diff';
@@ -35,11 +35,13 @@ export async function prepareBatch(
 		credentialIssuer,
 		credentialConfigurationId,
 		parsingEngine,
+		issuerMetadata,
 	}: {
 		batchId: number;
 		credentialIssuer: string;
 		credentialConfigurationId: string;
 		parsingEngine: ParsingEngineI;
+		issuerMetadata?: OpenidCredentialIssuerMetadata;
 	},
 ) {
 	const formats = batch.map((c) =>
@@ -100,7 +102,9 @@ export async function prepareBatch(
 	const credentialsToStore = copies.map((copy, idx) => {
 		const credential = parsedCredentials[idx].metadata.credential;
 		const metadata = sirosTransactionMetadata({
-			configuration: 'vct' in credential ? credential.configurationMetadata : undefined,
+			issuer_display: issuerMetadata?.display,
+			configuration: issuerMetadata?.credential_configurations_supported?.[credentialConfigurationId]?.credential_metadata
+				?? ('vct' in credential ? credential.configurationMetadata : credential.TypeMetadata),
 			type_metadata: 'vct' in credential ? credential.TypeMetadata : undefined,
 			response: batch[idx].credentialMetadata,
 		});

@@ -12,7 +12,7 @@ export function androidAuthentication() {
 	const bridge = window.nativeWrapper && window.top === window && window.sirosStrongAuthentication;
 	if (!bridge) return;
 
-	return async (signal: AbortSignal) => {
+	return async (signal: AbortSignal, disclosure?: { host: string; summary: string; unregistered: boolean }) => {
 		signal.throwIfAborted();
 		const id = crypto.randomUUID();
 		const { promise, resolve } = createDeferred<AuthenticationResult | null>();
@@ -24,11 +24,11 @@ export function androidAuthentication() {
 			try {
 				const reply = JSON.parse(event.data);
 				if (reply.id !== id) return;
-				// Android verifies the screen lock and a strong biometric separately.
+				// The compact disclosure prompt verifies only the biometric.
 				// Neither callback specifies the lock method or biometric modality.
 				resolve(reply.status === 'verified' && Number.isSafeInteger(reply.completed_at) ? {
 					completed_at: reply.completed_at, factors: [
-						{ category: 'knowledge', method: 'unknown' },
+						...(!disclosure ? [{ category: 'knowledge', method: 'unknown' } as const] : []),
 						{ category: 'inherence', modality: 'unknown', external_sensor: false, isolation: 'unreported', attack_detection: 'unreported' },
 					],
 				} : null);
@@ -38,7 +38,7 @@ export function androidAuthentication() {
 		const timeout = window.setTimeout(cancel, 125_000);
 		signal.addEventListener('abort', cancel);
 		try {
-			bridge.postMessage(JSON.stringify({ id }));
+			bridge.postMessage(JSON.stringify({ id, disclosure }));
 			return await promise;
 		} finally {
 			clearTimeout(timeout);

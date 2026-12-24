@@ -25,7 +25,7 @@ export const NativeWrapperProvider = ({
 	const callback = isMultiTenant ? new URL(buildPath('cb'), window.location.origin).href : OPENID4VCI_REDIRECT_URI;
 	const { i18n } = useTranslation();
 	const language = window.nativeWrapper?.getDcApiLanguage?.() || i18n.resolvedLanguage || 'en';
-	const ancestors = useContext(WalletCoreContext)?.ancestors;
+	const core = useContext(WalletCoreContext);
 	const vcEntityList = useContext(CredentialsContext)?.vcEntityList;
 
 	useEffect(() => {
@@ -36,7 +36,7 @@ export const NativeWrapperProvider = ({
 
 	useEffect(() => {
 		const bridge = window.nativeWrapper;
-		if (typeof bridge?.updateAllCredentials !== 'function' || !isLoggedIn || !vcEntityList) return;
+		if (typeof bridge?.updateAllCredentials !== 'function' || !isLoggedIn || !core || !vcEntityList) return;
 		const wallet = getCalculatedWalletState();
 		if (!wallet) return;
 
@@ -50,7 +50,7 @@ export const NativeWrapperProvider = ({
 		})) return;
 
 		let active = true;
-		prepareCredentialsForNativeWrapper(vcEntityList, language, Object.keys(i18n.options.resources ?? {}), ancestors).then(entries => {
+		prepareCredentialsForNativeWrapper(vcEntityList, language, Object.keys(i18n.options.resources ?? {}), core).then(entries => {
 			if (!active || getCalculatedWalletState() !== wallet || window.nativeWrapper !== bridge) return;
 			// The visible card represents a batch. Only a singleton identifies one SDK record.
 			const instances = new Map<string, string | undefined>();
@@ -62,7 +62,7 @@ export const NativeWrapperProvider = ({
 			bridge.updateAllCredentials?.(JSON.stringify(entries), callback);
 		}).catch(() => logger.warn('Native credential registry update failed'));
 		return () => { active = false; };
-	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language, i18n, ancestors]);
+	}, [isLoggedIn, getCalculatedWalletState, vcEntityList, callback, language, i18n, core]);
 
 	return children;
 };

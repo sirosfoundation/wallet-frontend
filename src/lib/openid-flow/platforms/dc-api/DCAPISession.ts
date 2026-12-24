@@ -59,6 +59,7 @@ async function handshake(opener: Window, requestId: string, signal: AbortSignal)
 /** A single request and its reply, bound to the same opener or native request. */
 export class DCAPISession {
 	#params?: URLSearchParams;
+	pickerRows?: unknown;
 	#reply?: (payload: Record<string, JsonValue>) => void;
 	#close?: () => void;
 
@@ -119,7 +120,8 @@ export class DCAPISession {
 			if (active()) bridge.sendDcApiResponseForRequest(requestId, '', 'cancelled');
 		};
 		signal.addEventListener('abort', () => this.close(), { once: true });
-		const { protocol, data, verifiedOrigin, selection } = JSON.parse(request);
+		const { protocol, data, verifiedOrigin, selection, shown } = JSON.parse(request);
+		if (selection) this.pickerRows = shown;
 		if (typeof protocol !== 'string' || !protocol || typeof data !== 'string' || !data ||
 			typeof verifiedOrigin !== 'string') throw new Error('Invalid native DC API request');
 		if (!/^android:apk-key-hash:[A-Za-z0-9+/_-]{43}$/.test(verifiedOrigin)) requireWebOrigin(verifiedOrigin);

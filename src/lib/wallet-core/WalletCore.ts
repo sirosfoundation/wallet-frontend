@@ -5,6 +5,7 @@ import { openWallet, type OpenProofs, type WalletSession } from '@sirosfoundatio
 import { sirosInventory, type SirosMatching } from '@sirosfoundation/siros-wallet-core/siros.js';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
 import { BASE_PATH } from '@/config';
+import type { PickerCard } from '@sirosfoundation/siros-wallet-core/inventory.js';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { forbidsReuse } from '@/lib/openid-reissuance/rules';
 import { isUsableInstance } from '@/lib/verifiable-credentials/instances';
@@ -27,7 +28,7 @@ export interface PresentationCapabilities {
 
 export type WalletCore = Pick<WalletSession, 'present' | 'refreshStatus' | 'dispose'> & {
 	readonly strongAuthentication: boolean;
-	ancestors?(copy: CurrentSchema.WalletStateCredential): string[] | undefined;
+	picker(): Promise<Map<string, PickerCard>>;
 };
 
 const prover = {
@@ -109,6 +110,7 @@ export function createWalletCore(
 					};
 				},
 			}),
+			confirmPicker: !authenticate && android ? (details, signal) => android(signal, details) : undefined,
 			async authenticate({ need }, signal) {
 				try {
 					if (authenticate) return await authenticate({ account, need, signal });
@@ -145,11 +147,7 @@ export function createWalletCore(
 	});
 	return {
 		strongAuthentication: !!authenticate || !!android,
-		// Use the host’s resolved type chain only with its matching documents.
-		ancestors: matching?.documents && matching.metadata && (copy => {
-			const { credentialId, format, data, kid, batchId, instanceId, credentialIssuerIdentifier, credentialConfigurationId } = copy;
-			return matching.metadata?.({ credentialId, format, data, kid, batchId, instanceId, credentialIssuerIdentifier, credentialConfigurationId })?.extends;
-		}),
+		async picker() { return (await ready()).picker(); },
 		async present(request, handlers) { return (await ready()).present(request, handlers); },
 		async refreshStatus(options) { return (await ready()).refreshStatus(options); },
 		async dispose() { await (await session?.catch(() => undefined))?.dispose(); },

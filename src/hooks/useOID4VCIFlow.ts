@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef } from 'react';
 import { z } from 'zod';
 import { useIssuanceTransport } from './useIssuanceTransport';
-import { CredentialOfferSchema, CredentialReusePolicySchema } from 'wallet-common';
+import { CredentialOfferSchema, CredentialReusePolicySchema, type OpenidCredentialIssuerMetadata } from 'wallet-common';
 import type { OID4VCIFlowParams, OID4VCIFlowResult } from '@/lib/openid-flow/types/OID4VCITypes';
 import { DISPLAY_ISSUANCE_WARNINGS, OPENID4VCI_REDIRECT_URI } from '@/config';
 import SessionContext from '@/context/SessionContext';
@@ -137,6 +137,7 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 		refresh: Pick<OID4VCIFlowResult, 'refreshToken' | 'dpopJwk' | 'dpopKeyId'>,
 		credentialIssuer: string,
 		plannedBatches: { batchId: number; configurationId: string }[],
+		issuerMetadata?: OpenidCredentialIssuerMetadata,
 	): Promise<ExtensionEntry[]> {
 		const { refreshToken } = refresh;
 		if (!refreshToken) return [];
@@ -151,12 +152,6 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 			return [];
 		}
 
-		// Without metadata the reissuer falls back to its defaults.
-		// @todo set a short timeout once HttpClient supports it (#422),
-		// this must not hold up storing.
-		const issuerMetadata = credentialIssuer
-			? (await getCredentialIssuerMetadata(credentialIssuer, true))?.metadata
-			: undefined;
 		const dpopJwk = clientKey?.privateJwk ?? (refresh.dpopJwk && JSON.parse(refresh.dpopJwk));
 
 		return plannedBatches.map(({ batchId, configurationId }) => {
@@ -208,12 +203,16 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 				batch,
 			}));
 
+			const issuerMetadata = credentialIssuer
+				? (await getCredentialIssuerMetadata(credentialIssuer, true).catch(() => null))?.metadata
+				: undefined;
 			const prepared = await Promise.all(plannedBatches.map(({ batchId, configurationId, batch }) =>
 				prepareBatch(batch, {
 					batchId,
 					credentialIssuer,
 					credentialConfigurationId: configurationId,
 					parsingEngine: credentialParsingEngine,
+					issuerMetadata,
 				}),
 			));
 
@@ -231,7 +230,7 @@ export function useOID4VCIFlow({ onError, onIssuanceWarnings }: UseOID4VCIFlowOp
 			const extensions: ExtensionEntry[] = [];
 
 			if (refresh) {
-				extensions.push(...(await buildRefreshExtensions(refresh, credentialIssuer, plannedBatches)));
+				extensions.push(...(await buildRefreshExtensions(refresh, credentialIssuer, plannedBatches, issuerMetadata)));
 			}
 
 			if (replacesBatchId !== undefined) {

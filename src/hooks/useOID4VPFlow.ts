@@ -99,6 +99,7 @@ export default function useOID4VPFlow(callback: OIDFlowCallbackURL, finish: () =
 				let withheld: string | undefined;
 				const result = await wallet.present(request, {
 					signal,
+					pickerRows: session?.pickerRows,
 					deliver: session && (response => session.respond(response)),
 					review: async screen => {
 						const { name, client_name, domain, id } = screen.verifier;
