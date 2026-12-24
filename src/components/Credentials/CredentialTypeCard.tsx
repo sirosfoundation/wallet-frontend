@@ -69,7 +69,7 @@ export const CredentialTypeCard: FC<CredentialTypeCardProps> = ({
 										className="max-h-full max-w-full align-middle inline"
 									/>
 								) : (
-									<p className="font-bold">{name.charAt(0)}</p>
+									<p className="font-bold">{name.match(/[^\s\p{Cf}]/u)?.[0]}</p>
 								)}
 							</div>
 						)}
