@@ -36,12 +36,9 @@ export function InjectConfigPlugin(env: Record<string, string>): Plugin {
 				}
 			},
 		},
-		async buildStart() {
-			await runInjectConfigFiles();
-		},
-		async configureServer(server) {
-			await runInjectConfigFiles();
-
+		// Generate branding before Vite indexes public/ on the first dev start.
+		configResolved: runInjectConfigFiles,
+		configureServer(server) {
 			server.watcher.on('change', async (file) => {
 				if (file.endsWith('.env')) {
 					console.log('Environment file changed. Reinjecting config...');
