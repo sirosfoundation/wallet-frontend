@@ -27,6 +27,7 @@ it.skipIf(!vectors)('authenticates directly after one complete DC API payment an
 	const session = {
 		keystore: {
 			getUserHandleB64u: () => 'alice',
+			async verifyPasskey() { events.push('passkey'); },
 			getCalculatedWalletState: () => ({
 				credentials: [{ credentialId: 7, format: 'dc+sd-jwt', kid: 'bank', data: credential }],
 				presentations: [], keypairs: [],
@@ -48,12 +49,6 @@ it.skipIf(!vectors)('authenticates directly after one complete DC API payment an
 			key: () => ({ status: 'signature', key_id: 'bank', algorithm: 'ES256' }),
 			documents: () => ({ types: [metadata, base].map(text => ({ key: JSON.parse(text).vct, text })) }),
 		},
-		async authenticate({ need }) {
-			events.push(need);
-			return { completed_at: Math.floor(Date.now() / 1000), factors: [
-				{ category: 'knowledge', method: 'pin', length: 6 }, { category: 'possession', holder: 'software' },
-			] };
-		},
 	});
 	try {
 		await wallet.present({ protocol: 'openid4vp-v1-signed', data: request, verifiedOrigin: 'https://verifier.example' }, {
@@ -70,7 +65,7 @@ it.skipIf(!vectors)('authenticates directly after one complete DC API payment an
 				return answer.mock.calls[0][0];
 			},
 		});
-		expect(events).toEqual(['strong', 'bank', 'delivered', 'sealed', 'commit']);
+		expect(events).toEqual(['passkey', 'bank', 'delivered', 'sealed', 'commit']);
 	} finally {
 		await wallet.dispose();
 	}

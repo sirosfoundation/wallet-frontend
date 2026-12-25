@@ -4,7 +4,7 @@ import wasm from '@sirosfoundation/siros-wallet-core/engine_adapter_wasm_bg.wasm
 import { openWallet, type OpenProofs, type WalletSession } from '@sirosfoundation/siros-wallet-core/session.js';
 import { sirosInventory, type SirosMatching } from '@sirosfoundation/siros-wallet-core/siros.js';
 import { TokenStatus } from '@sirosfoundation/token-status-list';
-import { BASE_PATH } from '@/config';
+import { APP_VERSION, BASE_PATH } from '@/config';
 import type { PickerCard } from '@sirosfoundation/siros-wallet-core/inventory.js';
 import type { ExtendedVcEntity } from '@/context/CredentialsContext';
 import { forbidsReuse } from '@/lib/openid-reissuance/rules';
@@ -84,6 +84,10 @@ export function createWalletCore(
 	cards?: () => ExtendedVcEntity[] | null | undefined,
 ): WalletCore {
 	const android = androidAuthentication();
+	// Test wallets assume PIN + possession after fresh passkey user verification.
+	// WebAuthn UV does not identify a PIN, its length, or a hardware key.
+	const testPin = !window.nativeWrapper && (import.meta.env.MODE === 'test'
+		|| (import.meta.env.DEV && import.meta.env.VITE_TEST_PASSKEY_PIN === 'true'));
 	async function open() {
 		await init({ module_or_path: wasm });
 		const account = current().keystore.getUserHandleB64u();
@@ -95,6 +99,7 @@ export function createWalletCore(
 				account, prover, openProofs,
 				locales: () => [i18n.resolvedLanguage || 'en'],
 				...matching,
+				settings: () => ({ paso: APP_VERSION ? { version: APP_VERSION } : undefined, ...matching?.settings?.() }),
 				read() {
 					const state = current().keystore.getCalculatedWalletState();
 					if (!state) throw new Error('Wallet locked');
@@ -114,15 +119,19 @@ export function createWalletCore(
 			async authenticate({ need }, signal) {
 				try {
 					if (authenticate) return await authenticate({ account, need, signal });
-					// A passkey verifies presence. It cannot attest a second factor category.
-					if (need === 'strong') {
+					if (need === 'strong' && !testPin) {
 						current();
 						const result = await android?.(signal);
 						current();
 						return signal.aborted ? null : result ?? null;
 					}
 					await current().keystore.verifyPasskey(signal);
-					return { completed_at: Math.floor(Date.now() / 1000), factors: [{ category: 'possession', holder: 'software' }] };
+					current();
+					signal.throwIfAborted();
+					const factors: AuthenticationResult['factors'] = [];
+					if (testPin) factors.push({ category: 'knowledge', method: 'pin' });
+					factors.push({ category: 'possession', holder: 'software' });
+					return { completed_at: Math.floor(Date.now() / 1000), factors };
 				} catch { return null; }
 			},
 			sign: request => client.signPresentation(request),
@@ -146,7 +155,7 @@ export function createWalletCore(
 		throw error;
 	});
 	return {
-		strongAuthentication: !!authenticate || !!android,
+		strongAuthentication: !!authenticate || !!android || testPin,
 		async picker() {
 			const wallet = await ready();
 			await wallet.refreshStatus({ onlyStale: true });

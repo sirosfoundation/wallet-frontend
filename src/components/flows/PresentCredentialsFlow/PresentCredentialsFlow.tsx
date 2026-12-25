@@ -129,6 +129,35 @@ const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 		onAccept(choice);
 	}
 
+	const disclosures = slots.filter(({ slot }) => !slot.transaction);
+	const renderSlot = ({ slot, index, picks }: typeof slots[number]) => (
+		<div className="flex flex-col gap-4">
+			<CredentialSlot slot={slot} picks={picks} choose={i => setReview(review.select(index, i))} fields={fields} />
+			{!slot.multiple && picks.length === 1 && slot.options.length > 1 && (
+				<div className="px-4 pt-4 pb-1 -mx-4 border-t border-t-lm-gray-600 dark:border-t-dm-gray-400">
+					<Button
+						variant="link"
+						linkClassName="flex items-center gap-1"
+						ariaLabel={t('presentCredentialsFlow.overview.switchCredentialAria', {
+							name: reviewText(slot.options[picks[0]].card.title),
+							count: slot.options.length,
+						})}
+						onClick={() => setSwitching(index)}
+					>
+						{t('presentCredentialsFlow.overview.switchCredential')}
+						<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" strokeWidth={2} className="w-6 h-6" aria-hidden="true" >
+							<rect x="4" y="4" width="19" height="14" rx="2" fill="transparent" className="stroke-lm-gray-700 dark:stroke-dm-gray-300" />
+							<rect x="2" y="7" width="19" height="14" rx="2" className="fill-lm-gray-700 dark:fill-dm-gray-300" />
+							<text x="11" y="18" textAnchor="middle" fontSize="12" fontWeight="600" className="fill-white dark:fill-black">
+								{slot.options.length - 1}
+							</text>
+						</svg>
+					</Button>
+				</div>
+			)}
+		</div>
+	);
+
 	const buttons = (
 		<>
 			<Button variant="primary" size="lg" disabled={!ready} onClick={accept}>
@@ -179,9 +208,12 @@ const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 					))}
 				</fieldset>
 			)}
-			{transactions.map(({ ui_labels, payment, items }, i) => (
-				<section key={i} className="mt-4 space-y-2 border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4 whitespace-pre-wrap wrap-break-word">
-					{!confirming && <h2 className="font-bold">{text(ui_labels.transaction_title)}</h2>}
+			{slots.map(entry => {
+				const { slot: { transaction }, index, picks } = entry;
+				if (!transaction) return null;
+				const { ui_labels, payment, items } = transaction;
+				return <section key={`${review.plan}-${index}`} className="mt-4 space-y-2 border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4 whitespace-pre-wrap wrap-break-word">
+					{(!confirming || !picks.length) && <h2 className="font-bold">{text(ui_labels.transaction_title)}</h2>}
 					{payment && <dl className={confirming ? 'space-y-2' : 'grid grid-cols-2 gap-2 text-sm'}>
 						{[payment.counterparty, payment.amount].map((item, index) => item && (
 							<Fragment key={index}>
@@ -191,43 +223,18 @@ const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 						))}
 					</dl>}
 					{ui_labels.security_hint && <Hint value={ui_labels.security_hint} />}
-					{!confirming && payment
+					{!!picks.length && !confirming && payment
 						? <Button variant="link" onClick={() => setReview(review.back())}>{t('presentCredentialsFlow.overview.reviewPayment')}</Button>
 						: fields(items)}
-				</section>
-			))}
-			{!!slots.length && <div className="mt-4">
-				<h2 className="font-bold">
-					{t('presentCredentialsFlow.overview.requestedInformation')}
-				</h2>
+					{renderSlot(entry)}
+				</section>;
+			})}
+			{!!disclosures.length && <div className="mt-4">
+				<h2 className="font-bold">{t('presentCredentialsFlow.overview.requestedInformation')}</h2>
 				<ul>
-					{slots.map(({ slot, index, picks }) => (
-						<li key={`${review.plan}-${index}`} className="mt-2">
-							<div className="border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4 flex flex-col gap-4">
-								<CredentialSlot slot={slot} picks={picks} choose={i => setReview(review.select(index, i))} fields={fields} />
-								{!slot.multiple && picks.length === 1 && slot.options.length > 1 && (
-									<div className="px-4 pt-4 pb-1 -mx-4 border-t border-t-lm-gray-600 dark:border-t-dm-gray-400">
-										<Button
-											variant="link"
-											linkClassName="flex items-center gap-1"
-											ariaLabel={t('presentCredentialsFlow.overview.switchCredentialAria', {
-												name: reviewText(slot.options[picks[0]].card.title),
-												count: slot.options.length,
-											})}
-											onClick={() => setSwitching(index)}
-										>
-											{t('presentCredentialsFlow.overview.switchCredential')}
-											<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" strokeWidth={2} className="w-6 h-6" aria-hidden="true" >
-												<rect x="4" y="4" width="19" height="14" rx="2" fill="transparent" className="stroke-lm-gray-700 dark:stroke-dm-gray-300" />
-												<rect x="2" y="7" width="19" height="14" rx="2" className="fill-lm-gray-700 dark:fill-dm-gray-300" />
-												<text x="11" y="18" textAnchor="middle" fontSize="12" fontWeight="600" className="fill-white dark:fill-black">
-													{slot.options.length - 1}
-												</text>
-											</svg>
-										</Button>
-									</div>
-								)}
-							</div>
+					{disclosures.map(entry => (
+						<li key={`${review.plan}-${entry.index}`} className="mt-2 border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4">
+							{renderSlot(entry)}
 						</li>
 					))}
 				</ul>
