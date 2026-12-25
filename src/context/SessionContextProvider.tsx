@@ -8,7 +8,6 @@ import SessionContext, { SessionContextValue } from './SessionContext';
 import { useLocalStorage, useSessionStorage } from '@/hooks/useStorage';
 import { fetchKeyConfig, HpkeConfig } from '@/lib/utils/ohttpHelpers';
 import { OHTTP_KEY_CONFIG } from '@/config';
-import { forgetCors } from '@sirosfoundation/siros-wallet-core/browser.js';
 import { logger } from '../logger';
 import useErrorDialog from '@/hooks/useErrorDialog';
 import { useOIDFlowClientAuthStore } from '@/hooks/useOIDFlowClientAuthStore';
@@ -81,13 +80,12 @@ export const SessionContextProvider = ({ children }: React.PropsWithChildren) =>
 		if (!sessionCleanupRef.current) {
 			window.history.replaceState({}, '', `${window.location.pathname}`);
 			sessionClearedRef.current = true;
-			forgetCors(authTokens);
 			oidFlowClientAuthMaterialManager.clear();
 			logger.debug('[Session Context] Clear Session');
 			sessionCleanupRef.current = api.clearSession();
 		}
 		return sessionCleanupRef.current;
-	}, [api, authTokens, oidFlowClientAuthMaterialManager]);
+	}, [api, oidFlowClientAuthMaterialManager]);
 
 	// Update the ref whenever clearSession changes
 	useEffect(() => {

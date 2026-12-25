@@ -4,8 +4,8 @@ import { createWmpPresentation } from '@sirosfoundation/siros-wallet-core/wmp.js
 import type { SessionOptions } from '@sirosfoundation/siros-wallet-core/session.js';
 import type { SessionContextValue } from '@/context/SessionContext';
 import {
-	ALLOWED_TRANSPORTS, BACKEND_URL, DIRECT_TRANSPORT_ALLOWED, ENGINE_URL, MODE,
-	OHTTP_RELAY, WALLET_ENGINE_MODE, WEBSOCKET_TRANSPORT_ALLOWED,
+	BACKEND_URL, DIRECT_TRANSPORT_ALLOWED, ENGINE_URL, MODE,
+	OHTTP_RELAY, WALLET_ENGINE_MODE,
 } from '@/config';
 import { DEFAULT_TENANT_ID, getTenantFromUrlPath } from '@/lib/tenant';
 
@@ -33,7 +33,7 @@ export function walletNetwork(current: () => SessionContextValue):
 		mode: () => privateRoute() ? 'local' : WALLET_ENGINE_MODE,
 		localAvailable() {
 			if (privateRoute()) return !!(current().obliviousKeyConfig && OHTTP_RELAY);
-			return WALLET_ENGINE_MODE === 'local' ? ALLOWED_TRANSPORTS.length > 0 : DIRECT_TRANSPORT_ALLOWED;
+			return DIRECT_TRANSPORT_ALLOWED;
 		},
 		async createRemote(signal) {
 			if (!ENGINE_URL || privateRoute()) return;
@@ -44,8 +44,7 @@ export function walletNetwork(current: () => SessionContextValue):
 		},
 		network: signal => createBrowserNetwork({
 			...session, signal, url: BACKEND_URL, check: current,
-			owner: current().keystore.getUserHandleB64u(), session: current().authTokens,
-			direct: DIRECT_TRANSPORT_ALLOWED, proxy: WEBSOCKET_TRANSPORT_ALLOWED, allowHttp: MODE === 'development',
+			direct: DIRECT_TRANSPORT_ALLOWED, allowHttp: MODE === 'development',
 			oblivious() {
 				if (!privateRoute()) return;
 				const keys = current().obliviousKeyConfig;
