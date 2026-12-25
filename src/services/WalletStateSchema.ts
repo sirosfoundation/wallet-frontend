@@ -65,7 +65,7 @@ export async function createWalletSessionEvent(container: WalletStateContainer):
 	}
 }
 
-export async function addNewCredentialEvent(container: WalletStateContainer, data: string, format: string, kid: string, batchId: number = 0, credentialIssuerIdentifier: string = "", credentialConfigurationId = "", instanceId: number = 0, credentialId: number = WalletStateUtils.getRandomUint32()): Promise<WalletStateContainer> {
+export async function addNewCredentialEvent(container: WalletStateContainer, data: string, format: string, kid: string, batchId: number = 0, credentialIssuerIdentifier: string = "", credentialConfigurationId = "", instanceId: number = 0, credentialId: number = WalletStateUtils.getRandomUint32(), metadata?: CurrentSchema.CredentialMetadataEntry[]): Promise<WalletStateContainer> {
 	await validateEventHistoryContinuity(container);
 	const newContainer: WalletStateContainer = {
 		lastEventHash: container.lastEventHash,
@@ -82,6 +82,7 @@ export async function addNewCredentialEvent(container: WalletStateContainer, dat
 				credentialIssuerIdentifier,
 				credentialConfigurationId,
 				instanceId,
+				...(metadata?.length && { metadata }),
 			},
 		],
 		S: container.S,

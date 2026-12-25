@@ -1,6 +1,9 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { existsSync } from 'node:fs';
 import { resolve } from 'path';
+
+const fixtures = resolve(__dirname, 'vendor/wallet-core-fixtures');
 
 export default defineConfig({
 	plugins: [react()],
@@ -11,6 +14,9 @@ export default defineConfig({
 	},
 	test: {
 		globals: true,
+		env: !process.env.WALLET_CORE_VECTORS && existsSync(fixtures)
+			? { WALLET_CORE_VECTORS: fixtures }
+			: {},
 		setupFiles: ['./setup-vitest.ts'],
 		exclude: [
 			'lib/**',

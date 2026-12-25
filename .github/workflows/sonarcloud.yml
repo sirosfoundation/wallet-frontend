@@ -33,6 +33,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - uses: ./.github/actions/wallet-core
+
       - name: Run tests with coverage
         run: pnpm test:coverage
 

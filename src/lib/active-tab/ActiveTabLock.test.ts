@@ -168,6 +168,12 @@ describe('ActiveTabLock', () => {
 			await vi.waitFor(() => expect(lock.getSnapshot().state).toBe('active'));
 		});
 
+		it('checks for a free lock after a slow WebView start', async () => {
+			vi.spyOn(locks, 'request').mockRejectedValueOnce(new DOMException('Startup timeout', 'TimeoutError'));
+			await startActiveTab();
+			expect(locks.request).toHaveBeenLastCalledWith(LOCK_NAME, { ifAvailable: true }, expect.any(Function));
+		});
+
 		it('becomes inactive when another tab is active', async () => {
 			await startActiveTab();
 			const { lock } = createTab();

@@ -1,89 +1,18 @@
 import { useContext, useCallback } from 'react';
 import SessionContext from '@/context/SessionContext';
 import { logger } from '@/logger';
-import { OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/config';
-import { base64url } from 'jose';
-import {
-	applySelectiveDisclosure,
-	type ClaimPath,
-} from '@/lib/verifiable-credentials';
-import { detectCredentialFormat, VerifiableCredentialFormat } from 'wallet-common';
+import { OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE, OPENID4VCI_PROOF_TYPE_PRECEDENCE, WIA_ENABLED, BACKEND_URL } from '@/config';
+import type { ProofObject, SignHandlerRequest, SignResponse } from '@/lib/openid-flow/transports/OIDFlowWebSocketTransport';
 import { attestFlowIfEnabled, buildClientAttestationPop } from '@/lib/services/WIA';
 import { buildDPoPProof } from '@/lib/utils/dpop';
 import { useHttpClient } from './useHttpClient';
 import { useWscdManagerClient } from './useWscdManagerClient';
-import { IWscdManagerClient } from '@/lib/wscd-manager';
 
-interface ProofTypeConfig {
-	key_attestations_required?: Record<string, unknown> | null;
-	proof_signing_alg_values_supported: string[];
-}
+type OIDFlowSignRequest = Pick<SignHandlerRequest, 'flowId' | 'action' | 'params'>;
+type OIDFlowSignOptions = OIDFlowSignRequest['params'];
 
-interface ProofTypesSupported {
-	jwt?: ProofTypeConfig;
-	attestation?: ProofTypeConfig;
-	cwt?: ProofTypeConfig;
-}
-
-export type OIDFlowSignOptions = {
-	audience?: string;
-	nonce?: string;
-	issuer?: string;
-	proofType?: string;
-	proofTypesSupported?: ProofTypesSupported;
-	count?: number;
-	origin?: string;
-	responseUri?: string;
-	credentialsToInclude?: Array<{
-		credentialId: string;
-		credentialQueryId?: string;
-		disclosedClaims?: ClaimPath[];
-		credentialRaw?: string;
-	}>;
-	verifierJwkThumbprint?: string;
-	htm?: string;
-	htu?: string;
-	dpopNonce?: string;
-	ath?: string;
-	keyId?: string;
-	attestationChallenge?: string;
-}
-
-export interface OIDFlowSignRequest {
-	flowId: string;
-	action: 'generate_proof' | 'sign_presentation' | 'sign_client_auth';
-	params: OIDFlowSignOptions;
-}
-
-/**
- * Individual proof object for OID4VCI
- */
-interface ProofObjectJwt {
-	proof_type: 'jwt';
-	jwt: string;
-}
-interface ProofObjectCwt {
-	proof_type: 'cwt';
-	cwt: string;
-}
-interface ProofObjectAttestation {
-	proof_type: 'attestation';
-	attestation: string;
-}
-export type ProofObject = ProofObjectJwt | ProofObjectCwt | ProofObjectAttestation;
-
-/**
- * Sign response to send back to server
- */
-export interface OIDFlowSignResponse {
-	proofJwt?: string;       // single proof (legacy)
-	proofs?: ProofObject[];  // batch proofs
-	vpToken?: string;
-	clientAttestation?: string;
-	clientAttestationPoP?: string;
-	dpopKeyId?: string;
-	dpopProof?: string;
-}
+export type OIDFlowSignResponse = Pick<SignResponse,
+	'proofs' | 'clientAttestation' | 'clientAttestationPoP' | 'dpopKeyId' | 'dpopProof'>;
 
 export function useOIDFlowSignHandler() {
 	const {
@@ -94,53 +23,6 @@ export function useOIDFlowSignHandler() {
 	} = useContext(SessionContext);
 	const httpClient = useHttpClient();
 	const wscd = useWscdManagerClient();
-
-	const signPresentation = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
-		const { audience, nonce, credentialsToInclude, responseUri, origin, verifierJwkThumbprint } = options;
-		if (!wscd) {
-			throw new Error('WscdManagerClient is not initialized');
-		}
-		if (!audience || !nonce) {
-			throw new Error('Missing audience or nonce for presentation signing');
-		}
-		if (!credentialsToInclude?.length) {
-			throw new Error('No credentials to include in presentation');
-		}
-
-		const vpTokenMap: Record<string, string[]> = {};
-		for (const c of credentialsToInclude) {
-			if (!c.credentialRaw) {
-				throw new Error(`Credential not in cache: ${c.credentialId}`);
-			}
-
-			if (!c.credentialQueryId) {
-				throw new Error(`Missing credentialQueryId for credential: ${c.credentialId}`);
-			}
-
-			const vpToken = await createVpToken(
-				wscd,
-				{
-					credentialRaw: c.credentialRaw,
-					disclosedClaims: c.disclosedClaims,
-				},
-				{
-					nonce,
-					audience,
-					responseUri,
-					origin,
-					verifierJwkThumbprint,
-				}
-			);
-
-			vpTokenMap[c.credentialQueryId] = [vpToken];
-		}
-
-		logger.debug(`[WS Sign Handler] Signed VP token(s) for ${Object.keys(vpTokenMap).length} query/queries`);
-
-		return {
-			vpToken: JSON.stringify(vpTokenMap)
-		};
-	}, [wscd]);
 
 	const generateProof = useCallback(async (options: OIDFlowSignOptions): Promise<OIDFlowSignResponse> => {
 		const { audience, nonce, proofTypesSupported, issuer, count = 1 } = options;
@@ -153,7 +35,15 @@ export function useOIDFlowSignHandler() {
 		if (!proofTypesSupported) {
 			throw new Error('Missing proofTypesSupported for proof generation');
 		}
-		logger.debug(`[WS Sign Handler] Received supported proof types: ${JSON.stringify(proofTypesSupported)}`);
+		if (!Number.isSafeInteger(count) || count < 1 || count > OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE) {
+			throw new Error('Invalid issuance request');
+		}
+		// Key generation updates the store, but must never cross an unlock.
+		const epoch = keystore.getWalletSession();
+		const assertActive = () => {
+			if (epoch == null || keystore.getWalletSession() !== epoch) throw new Error('Issuance session ended');
+		};
+		assertActive();
 
 		// Select proof type
 		logger.debug(`[WS Sign Handler] Selecting proof type from precedence: ${OPENID4VCI_PROOF_TYPE_PRECEDENCE}`);
@@ -164,6 +54,7 @@ export function useOIDFlowSignHandler() {
 		if (proofType === 'attestation') {
 			try {
 				const keypairs = await wscd.generateKeypairs(count);
+				assertActive();
 
 				const response = await api.post('/wallet-provider/key-attestation/generate', {
 					jwks: keypairs.map(kp => kp.publicKey),
@@ -178,8 +69,10 @@ export function useOIDFlowSignHandler() {
 				const proofs: ProofObject[] = [{ proof_type: 'attestation', attestation: keyAttestation }];
 
 				logger.debug(`[WS Sign Handler] Generated attestation proof for ${count} key(s)`);
+				assertActive();
 				return { proofs };
 			} catch (err) {
+				assertActive();
 				// An attestation proof is Tier 3 (best-effort) per config.ts's
 				// WIA_ENABLED docs: it should never block issuance. Fall back to a
 				// jwt proof when the issuer accepts one, instead of failing the
@@ -200,19 +93,14 @@ export function useOIDFlowSignHandler() {
 				issuer,
 			}));
 
-			const proof_jwts = await wscd.generateOpenid4vciProofs(requests);
-
-			const proofs: ProofObject[] = proof_jwts.map(jwt => ({
-				proof_type: proofType,
-				jwt,
-			}));
-
-			logger.debug(`[WS Sign Handler] Generated ${proofs.length} proof(s)`);
-			return { proofs };
+			const signed = await wscd.generateOpenid4vciProofs(requests);
+			assertActive();
+			if (signed.length !== count) throw new Error('Unexpected issuance proof count');
+			return { proofs: signed.map(jwt => ({ proof_type: 'jwt', jwt })) };
 		}
 
 		throw new Error(`Unsupported proof type requested: ${proofType}`);
-	}, [wscd, api]);
+	}, [wscd, api, keystore]);
 
 	const signClientAuth = useCallback(async (
 		options: OIDFlowSignOptions,
@@ -286,202 +174,10 @@ export function useOIDFlowSignHandler() {
 				return await signClientAuth(request.params, request.flowId);
 			case 'generate_proof':
 				return await generateProof(request.params);
-			case 'sign_presentation':
-				return await signPresentation(request.params);
 			default:
 				throw new Error(`Unknown sign action: ${request.action}`);
 		}
-	}, [keystore, generateProof, signPresentation, signClientAuth]);
+	}, [keystore, generateProof, signClientAuth]);
 
-	return { handleSignRequest, signPresentation, generateProof };
-}
-
-async function createVpToken(
-	wscd: IWscdManagerClient,
-	credentialData: {
-		credentialRaw: string;
-		disclosedClaims?: ClaimPath[];
-	},
-	params: {
-		nonce: string;
-		audience: string;
-		responseUri?: string;
-		origin?: string;
-		verifierJwkThumbprint?: string;
-	}
-) {
-	const { credentialRaw, disclosedClaims } = credentialData;
-	const { nonce, audience, responseUri, origin, verifierJwkThumbprint } = params;
-
-	switch (detectCredentialFormat(credentialRaw)) {
-			case VerifiableCredentialFormat.DC_SDJWT:
-			case VerifiableCredentialFormat.VC_SDJWT:
-			case VerifiableCredentialFormat.JWT_VC_JSON:
-				return await createVpTokenFromSdJwt(
-					wscd,
-					{
-						credentialRaw,
-						disclosedClaims: disclosedClaims ?? [],
-					},
-					{
-						nonce,
-						audience,
-					}
-				);
-			case VerifiableCredentialFormat.MSO_MDOC:
-				return await createVpTokenFromMdoc(
-					wscd,
-					{
-						credentialRaw,
-						disclosedClaims: disclosedClaims ?? [],
-					},
-					{
-						nonce,
-						audience,
-						responseUri,
-						origin,
-						verifierJwkThumbprint,
-					}
-				);
-			// `vc+sd-jwt` is VC-JOSE-COSE's media type for a VCDM 2.0 credential
-			// secured as an SD-JWT — not for an IETF SD-JWT VC, which is
-			// `dc+sd-jwt`. A verifier asking for `vc+sd-jwt` is therefore
-			// asking for a VCDM 2.0 credential and expects it inside a VCDM 2.0
-			// VerifiablePresentation, not a bare SD-JWT with a key-binding JWT.
-			// Nothing is lost by not using KB-JWT here: DIIP v5 discloses every
-			// claim, so there are no disclosures to withhold, and holder
-			// binding comes from the holder-signed presentation envelope.
-			case VerifiableCredentialFormat.VCDM2_SDJWT:
-			case VerifiableCredentialFormat.VCDM2_JOSE:
-			case VerifiableCredentialFormat.LDP_VC:
-				return await createVpTokenFromVcdm2(
-					wscd,
-					{ credentialRaw },
-					{ nonce, audience }
-				);
-			default:
-				throw new Error('Unsupported credential format for presentation signing');
-		}
-}
-
-async function createVpTokenFromSdJwt(
-	wscd: IWscdManagerClient,
-	credentialData: {
-		credentialRaw: string;
-		disclosedClaims: ClaimPath[];
-	},
-	params: {
-		nonce: string;
-		audience: string;
-	}
-): Promise<string> {
-	const { credentialRaw, disclosedClaims } = credentialData;
-	const { nonce, audience } = params;
-
-	const credential = await applySelectiveDisclosure(credentialRaw, disclosedClaims);
-	const vpjwt = await wscd.signSdJwtPresentation({
-		audience,
-		nonce,
-		verifiableCredential: credential,
-	});
-	return vpjwt;
-}
-
-/**
- * Present a W3C VCDM 2.0 credential.
- *
- * There is no selective disclosure here: neither an enveloped credential nor a
- * plain Data Integrity proof supports it, so the whole credential is
- * presented. (`ecdsa-sd-2023` is the format's selective-disclosure mechanism,
- * and is not supported.) Any `disclosedClaims` the caller passes are therefore
- * deliberately ignored rather than silently appearing to filter anything.
- */
-async function createVpTokenFromVcdm2(
-	wscd: IWscdManagerClient,
-	credentialData: {
-		credentialRaw: string;
-	},
-	params: {
-		nonce: string;
-		audience: string;
-	}
-): Promise<string> {
-	const { credentialRaw } = credentialData;
-	const { nonce, audience } = params;
-
-	// A Data Integrity credential is stored as JSON text but must be
-	// presented as an object, so that it embeds in the presentation rather
-	// than being double-encoded as a string.
-	const credential = detectCredentialFormat(credentialRaw) === VerifiableCredentialFormat.LDP_VC
-		? JSON.parse(credentialRaw)
-		: credentialRaw;
-
-	const vpjwt = await wscd.signVcdm2Presentation({
-		nonce,
-		audience,
-		verifiableCredentials: [credential],
-	});
-
-	return vpjwt;
-}
-
-async function createVpTokenFromMdoc(
-	wscd: IWscdManagerClient,
-	credentialData: {
-		credentialRaw: string;
-		disclosedClaims: ClaimPath[];
-	},
-	params: {
-		nonce: string;
-		audience: string;
-		responseUri?: string;
-		origin?: string;
-		verifierJwkThumbprint?: string;
-	}
-): Promise<string> {
-	const { credentialRaw, disclosedClaims } = credentialData;
-	const { nonce, audience, responseUri, origin, verifierJwkThumbprint } = params;
-
-	if (!responseUri && !origin) {
-		throw new Error('Missing responseUri or origin for mdoc presentation');
-	}
-
-	if (responseUri && origin) {
-		throw new Error('Both responseUri and origin provided for mdoc presentation, only one should be provided');
-	}
-
-	if (!disclosedClaims?.length) {
-		throw new Error('disclosedClaims required for mdoc presentation');
-	}
-
-	let deviceResponseMDoc: Uint8Array;
-	if (responseUri) {
-		deviceResponseMDoc = await wscd.generateDeviceResponse({
-			credential: credentialRaw,
-			disclosedClaims,
-			sessionTranscript: {
-				clientId: audience,
-				responseUri,
-				nonce,
-				jwkThumbprint: verifierJwkThumbprint ?? undefined,
-			},
-		});
-
-	} else if (origin) {
-		deviceResponseMDoc = await wscd.generateDeviceResponseForDCAPI({
-			credential: credentialRaw,
-			disclosedClaims,
-			sessionTranscript: {
-				origin,
-				nonce,
-				jwkThumbprint: verifierJwkThumbprint ?? undefined,
-			},
-		});
-	} else {
-		throw new Error('Unexpected error: neither responseUri nor origin provided for mdoc presentation');
-	}
-
-	// Both WSCD calls above are typed `Promise<Uint8Array>`, so there is no
-	// encodable-object case to narrow for here.
-	return base64url.encode(deviceResponseMDoc);
+	return { handleSignRequest };
 }

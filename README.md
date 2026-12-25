@@ -37,8 +37,8 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
 
 ## Prerequisites
 
-- Node.js
-- pnpm
+- Node.js 22.13+ and the pnpm version pinned in `package.json`
+- Git, Make, Python 3, Rust via rustup and wasm-pack 0.15.0
 
 ## Installation
 
@@ -79,15 +79,13 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
 
   **Runtime variables (injected at container startup):**
   - `BASE_PATH`: Base path for asset loading (default is `/`). Used for sub-path deployments.
-  - `WS_URL`: The URL of the websocket service.
+  - `WS_URL`: WebSocket endpoint for issuance and renewal.
   - `WALLET_BACKEND_URL`: The URL of your backend service.
   - `DID_KEY_VERSION`: DID key version format (e.g., `jwk_jcs-pub`).
   - `LOG_LEVEL`: Set the log level of the browser console. Supported options: `"error" | "info" | "warn" | "debug"`. Defaults to `info`.
   - `WEBAUTHN_RPID`: WebAuthn relying party ID (when running locally, set to `localhost`). This must match the `config.webauthn.rp.id` setting in `wallet-backend-server`.
   - `OPENID4VCI_REDIRECT_URI`: Redirect uri after authentication and token request at the authorization server in OID4VCI flow.
   - `OPENID4VCI_PROOF_TYPE_PRECEDENCE`: Proof type precedence for OID4VCI (e.g., `"attestation,jwt"`).
-  - `OPENID4VP_SAN_DNS_CHECK`: Verify at the OID4VP incoming authorization request that the SAN contained in the certificate is the same with the response_uri (`true` or `false`).
-  - `OPENID4VP_SAN_DNS_CHECK_SSL_CERTS`: Flag to switch (`true` or `false`) the Subject Alternative Name validation of the certificates during the OpenID4VP.
   - `MULTI_LANGUAGE_DISPLAY`: Enable or disable multi-language support (`true` or `false`). If left empty, it will be handled as `false`.
   - `STATIC_PUBLIC_URL`: The installation's public url.
   - `STATIC_NAME`: The installation's public name.
@@ -97,6 +95,7 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
   - `OPENID4VCI_MAX_ACCEPTED_BATCH_SIZE`: Configure the maximum accepted batch size during an OpenID4VCI flow.
   - `OPENID4VCI_TRANSACTION_ID_POLLING_INTERVAL_IN_SECONDS`: Polling interval in seconds for transaction ID.
   - `OPENID4VCI_TRANSACTION_ID_LIFETIME_IN_SECONDS`: Lifetime in seconds of transaction ID.
+  - [`WALLET_ENGINE_MODE`](docs/presentation-network.md) selects `remote` (default, requires WMP), `local` or `local-first` for QR codes and links. Keep `websocket` in `ALLOWED_TRANSPORTS` for issuance and renewal.
   - `OHTTP_KEY_CONFIG`: URL of OHTTP key config endpoint.
   - `OHTTP_RELAY`: URL of OHTTP relay endpoint.
   - `VCT_REGISTRY_URL`: URL of the Type Metadata registry for SD-JWT VC credentials.
@@ -112,16 +111,24 @@ Our Web Wallet provides a range of features tailored to enhance the credential m
   - `WELLKNOWN_APPLE_APPIDS`: Used to generate the `.well-known/apple-app-site-association` file, used for IOS wrappers. This should be in the format `"<APP_ID>,<APP_ID>,<APP_ID>,..."` Can be left blank.
   - `WELLKNOWN_ANDROID_PACKAGE_NAMES_AND_FINGERPRINTS`: Used to generate the `.well-known/assetlinks.json` file, used for Android wrappers. This should be in the format `"<PKG_NAME>::<FINGERPRINT>,<PKG_NAME>::<FINGERPRINT>,<PKG_NAME>::<FINGERPRINT>,..."` Can be left blank.
 
-- Install dependencies:
+- Install dependencies and build the browser engine from source.
+
     ```bash
-    pnpm install
+    pnpm install --frozen-lockfile
+    pnpm wallet-core
     ```
+
+    Run `pnpm wallet-core` before Docker and production builds. It stages the [pinned commit](.siros-wallet-core-rev) from a sibling checkout or GitHub over SSH.
+    For local changes, use `pnpm wallet-core:dev ../siros-wallet-core` with optional `--watch`, `--test` or `--proofs`. Restart Vite after switching builds.
+    For the optional prover, follow `docs/browser/how-to/build-from-source.md` in the matching core checkout and run `pnpm wallet-prover` after the pinned build.
 
 - Start the development server:
 
     ```bash
     pnpm start
     ```
+
+[AppProvider](src/AppProvider.tsx) accepts a strong authentication provider for payments. The default passkey prompt confirms presence only. Experimental proofs require existing credentials with auxiliary data, which WebSocket issuance cannot import.
 
 ## Pre-commit Hook
 

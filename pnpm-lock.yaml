@@ -36,9 +36,6 @@ importers:
       '@owf/mdoc':
         specifier: ^0.10.0
         version: 0.10.0
-      '@sd-jwt/core':
-        specifier: ^0.25.1
-        version: 0.25.1
       '@sirosfoundation/authzen-client':
         specifier: workspace:*
         version: link:packages/authzen-client
@@ -51,6 +48,9 @@ importers:
       '@sirosfoundation/result':
         specifier: workspace:*
         version: link:packages/result
+      '@sirosfoundation/siros-wallet-core':
+        specifier: link:vendor/siros-wallet-core
+        version: link:vendor/siros-wallet-core
       '@sirosfoundation/token-status-list':
         specifier: workspace:*
         version: link:packages/token-status-list
@@ -66,9 +66,6 @@ importers:
       axios:
         specifier: ^1.22.0
         version: 1.22.0(debug@4.4.3(supports-color@11.0.0))(supports-color@11.0.0)
-      cbor-x:
-        specifier: 1.6.4
-        version: 1.6.4(patch_hash=5dd1073cc30388a0a34fca92d7f5da906a96613928a9f7c06340303fea8838e5)
       color-convert:
         specifier: ^3.1.3
         version: 3.1.3

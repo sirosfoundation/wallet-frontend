@@ -107,15 +107,10 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState) return;
-
-		const S = getCalculatedWalletState();
-		if (!S) return;
-
-		const sessionsWithTx = S.credentialIssuanceSessions.filter(
+		const sessionsWithTx = getCalculatedWalletState?.()?.credentialIssuanceSessions.filter(
 			(session) => session.credentialEndpoint?.transactionId
 		);
-		setPendingTransactions(sessionsWithTx);
+		setPendingTransactions(sessionsWithTx ?? null);
 	}, [getCalculatedWalletState]);
 
 	const initializeEngine = useCallback(async (useCache: boolean) => {
@@ -204,7 +199,7 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 			return null;
 		}
 		// Create a map of instances grouped by credentialIdentifier
-		const instancesMap = credentials.reduce((acc: Record<number, Instance[]>, vcEntity: WalletStateCredential) => {
+		const instancesMap = credentials.reduce((acc: Record<number, Omit<Instance, 'sigCount'>[]>, vcEntity: WalletStateCredential) => {
 			if (!acc[vcEntity.batchId]) {
 				acc[vcEntity.batchId] = [];
 			}
@@ -214,7 +209,6 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 			acc[vcEntity.batchId].push({
 				instanceId: vcEntity.instanceId,
 				credentialId: vcEntity.credentialId,
-				sigCount: presentations.filter(x => x.usedCredentialIds.includes(vcEntity.credentialId)).length,
 				statusList,
 			});
 			return acc;
@@ -270,6 +264,8 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 					};
 				})
 		);
+		// Unlock, replacement or logout can race a parser that fetches issuer metadata.
+		if (getCalculatedWalletState() !== S) return null;
 		filteredVcEntityList = filteredVcEntityList.filter((vcEntity) => vcEntity !== null);
 
 		// Sorting by id
@@ -281,30 +277,17 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	const getData = useCallback(async () => {
 		try {
 			const storedCredentials = await fetchVcData();
-			if (storedCredentials != null && (credentialNumber.current !== null && storedCredentials.length > credentialNumber.current)) {
+			if (!storedCredentials) return;
+			if (credentialNumber.current !== null && storedCredentials.length > credentialNumber.current) {
 				setLatestCredentials(storedCredentials.length > 0 ? new Set([storedCredentials[0].batchId]) : new Set());
 				setTimeout(() => {
 					setLatestCredentials(new Set());
 				}, 2000);
 			}
-			setVcEntityList((prev) => {
-				if (
-					!prev ||
-					prev.length !== storedCredentials.length ||
-					prev.some((vc, i) => {
-						const next = storedCredentials[i];
-						return vc.batchId !== next.batchId
-							|| vc.sigCount !== next.sigCount
-							|| vc.isExpired !== next.isExpired
-							|| vc.isBatchExhausted !== next.isBatchExhausted
-							|| vc.isReuseForbidden !== next.isReuseForbidden;
-					})
-				) {
-					return storedCredentials;
-				}
-				return prev;
-			});
-			credentialNumber.current = storedCredentials?.length;
+			// A replacement or a change in which copy was used can keep the same
+			// batch ID and aggregate count. Publish the fresh per-copy information.
+			setVcEntityList(storedCredentials);
+			credentialNumber.current = storedCredentials.length;
 
 		} catch (error) {
 			logger.error('Failed to fetch data', error);
@@ -316,7 +299,9 @@ export const CredentialsContextProvider = ({ children }: React.PropsWithChildren
 	}, []);
 
 	useEffect(() => {
-		if (!getCalculatedWalletState || !isLoggedIn) {
+		if (!isLoggedIn || !getCalculatedWalletState?.()) {
+			credentialNumber.current = null;
+			setVcEntityList(null);
 			return;
 		}
 		logger.debug("Triggerring getData()")

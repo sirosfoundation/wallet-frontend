@@ -19,7 +19,7 @@ export function friendlyNameResolver({
 	issuerDisplayArray,
 	fallbackName = "Verifiable Credential",
 }: FriendlyNameResolverOptions): FriendlyNameCallback {
-	return async (preferredLangs: string[] = ["en-US"]): Promise<string | null> => {
+	return async (preferredLangs: string[] = ["en-US"], localizedFallback = fallbackName): Promise<string | null> => {
 		// 1) Credential display name
 		const credentialDisplayLocalized = matchDisplayByLocale(
 			credentialDisplayArray,
@@ -40,6 +40,6 @@ export function friendlyNameResolver({
 			return issuerDisplayLocalized.name;
 		}
 
-		return fallbackName;
+		return localizedFallback;
 	};
 }

@@ -1,409 +1,74 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { SignJWT, generateKeyPair, exportJWK, compactDecrypt } from 'jose';
+import { afterEach, expect, it, vi } from 'vitest';
 import { DCAPISession } from './DCAPISession';
-import { DCAPIWalletCompanionMode } from './modes';
 
-// Mock the mode class
-vi.mock('./modes', () => ({
-	DCAPIWalletCompanionMode: vi.fn(),
-}));
-
-// Valid DCQL query for tests
-const validDcqlQuery = {
-	credentials: [
-		{
-			id: 'test-credential',
-			format: 'dc+sd-jwt',
-			meta: { vct_values: ['https://example.com/credential'] },
-		},
-	],
-};
-
-async function createSignedJwt(payload: Record<string, unknown>, options: { alg?: string } = {}) {
-	const { alg = 'ES256' } = options;
-	const { privateKey, publicKey } = await generateKeyPair(alg);
-	const jwk = await exportJWK(publicKey);
-
-	const jwt = await new SignJWT(payload)
-		.setProtectedHeader({ alg, typ: 'oauth-authz-req+jwt', jwk })
-		.sign(privateKey);
-
-	return { jwt, jwk, privateKey, publicKey };
-}
-
-function createMockMode() {
-	return {
-		initialize: vi.fn().mockResolvedValue(undefined),
-		originHandshake: vi.fn().mockResolvedValue('https://verifier.example.com'),
-		send: vi.fn(),
-		close: vi.fn(),
-		verifiedOrigin: 'https://verifier.example.com',
-	};
-}
-
-describe('DCAPISession', () => {
-	let mockMode: ReturnType<typeof createMockMode>;
-
-	beforeEach(() => {
-		mockMode = createMockMode();
-		vi.mocked(DCAPIWalletCompanionMode).mockImplementation(function () {
-			return mockMode as any;
-		});
-		vi.stubGlobal('opener', {}); // Just needs to be truthy for mode detection
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.clearAllMocks();
-	});
-
-	describe('constructor', () => {
-		it('parses request_id from URL', () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-
-			expect(session.requestId).toBe('test-request-123');
-		});
-
-		it('throws when request_id missing', () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			expect(() => new DCAPISession(url)).toThrow('Missing request_id');
-		});
-
-		it('throws when no supported mode detected', () => {
-			vi.stubGlobal('opener', null);
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			expect(() => new DCAPISession(url)).toThrow('Unable to detect DC API mode');
-		});
-	});
-
-	describe('initialize()', () => {
-		it('calls originHandshake with requestId and undefined expected_origins for unsigned request', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			expect(mockMode.originHandshake).toHaveBeenCalledWith(
-				expect.objectContaining({ requestId: 'test-request-123' }),
-				undefined,
-			);
-		});
-
-		it('calls originHandshake with expected_origins for signed request', async () => {
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com', 'https://alt.example.com'],
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			expect(mockMode.originHandshake).toHaveBeenCalledWith(
-				expect.objectContaining({ requestId: 'test-request-123' }),
-				['https://verifier.example.com', 'https://alt.example.com'],
-			);
-		});
-
-		it('calls verifySignature for signed requests', async () => {
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com'],
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-			const verifySpy = vi.spyOn(session.request, 'verifySignature');
-
-			await session.initialize();
-
-			expect(verifySpy).toHaveBeenCalled();
-		});
-	});
-
-	describe('verifiedOrigin', () => {
-		it('delegates to mode.verifiedOrigin', () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-
-			expect(session.verifiedOrigin).toBe('https://verifier.example.com');
-		});
-	});
-
-	describe('verifierJwkThumbprint()', () => {
-		it('returns null for dc_api mode', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-			url.searchParams.set('response_mode', 'dc_api');
-
-			const session = new DCAPISession(url);
-
-			expect(await session.verifierJwkThumbprint()).toBeNull();
-		});
-
-		it('returns null when no clientMetadata', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-			url.searchParams.set('response_mode', 'dc_api.jwt');
-
-			const session = new DCAPISession(url);
-
-			expect(await session.verifierJwkThumbprint()).toBeNull();
-		});
-
-		it('returns null when no enc key in jwks', async () => {
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com'],
-				response_mode: 'dc_api.jwt',
-				client_metadata: {
-					jwks: { keys: [{ kty: 'EC', use: 'sig', crv: 'P-256' }] },
-				},
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-
-			expect(await session.verifierJwkThumbprint()).toBeNull();
-		});
-
-		it('returns SHA-256 thumbprint for enc key', async () => {
-			const { publicKey } = await generateKeyPair('ECDH-ES');
-			const encJwk = await exportJWK(publicKey);
-			encJwk.use = 'enc';
-
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com'],
-				response_mode: 'dc_api.jwt',
-				client_metadata: { jwks: { keys: [encJwk] } },
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-
-			const thumbprint = await session.verifierJwkThumbprint();
-			expect(thumbprint).toMatch(/^[A-Za-z0-9_-]{43}$/);
-		});
-	});
-
-	describe('sendResponse()', () => {
-		it('calls mode.send() with vp_token for dc_api mode', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-			url.searchParams.set('response_mode', 'dc_api');
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			const vpToken = { credential: ['token'] };
-			await session.sendResponse(vpToken);
-
-			expect(mockMode.send).toHaveBeenCalledWith({
-				requestId: 'test-request-123',
-				payload: { vp_token: vpToken },
-			});
-		});
-
-		it('calls mode.close() after sending', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			await session.sendResponse({ credential: ['token'] });
-
-			expect(mockMode.close).toHaveBeenCalled();
-		});
-
-		it('encrypts response for dc_api.jwt mode', async () => {
-			const { publicKey, privateKey } = await generateKeyPair('ECDH-ES');
-			const encJwk = await exportJWK(publicKey);
-			encJwk.use = 'enc';
-			encJwk.kid = 'enc-key-1';
-
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com'],
-				response_mode: 'dc_api.jwt',
-				client_metadata: { jwks: { keys: [encJwk] } },
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			const vpToken = { credential: ['token1'] };
-			await session.sendResponse(vpToken);
-
-			// Verify send was called with encrypted JWE
-			const sendCall = mockMode.send.mock.calls[0][0];
-			expect(sendCall.requestId).toBe('test-request-123');
-			const jwe = sendCall.payload.response;
-			expect(jwe.split('.')).toHaveLength(5);
-
-			// Verify decryption yields original payload
-			const { plaintext } = await compactDecrypt(jwe, privateKey);
-			const decrypted = JSON.parse(new TextDecoder().decode(plaintext));
-			expect(decrypted.vp_token).toEqual(vpToken);
-		});
-
-		it('throws when dc_api.jwt lacks client_metadata.jwks', async () => {
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com'],
-				response_mode: 'dc_api.jwt',
-				client_metadata: {},
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			await expect(session.sendResponse({ credential: ['token'] })).rejects.toThrow(
-				'dc_api.jwt response_mode requires client_metadata.jwks',
-			);
-		});
-
-		it('throws when dc_api.jwt has no encryption key', async () => {
-			const { jwt } = await createSignedJwt({
-				nonce: 'test-nonce',
-				dcql_query: validDcqlQuery,
-				client_id: 'https://verifier.example.com',
-				expected_origins: ['https://verifier.example.com'],
-				response_mode: 'dc_api.jwt',
-				client_metadata: {
-					jwks: { keys: [{ kty: 'EC', use: 'sig', crv: 'P-256' }] },
-				},
-			});
-
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('request', jwt);
-			url.searchParams.set('client_id', 'https://verifier.example.com');
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			await expect(session.sendResponse({ credential: ['token'] })).rejects.toThrow(
-				'No encryption key found in client_metadata.jwks',
-			);
-		});
-	});
-
-	describe('sendErrorAndClose()', () => {
-		it('sends user_cancelled error', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			session.sendErrorAndClose('user_cancelled');
-
-			expect(mockMode.send).toHaveBeenCalledWith({
-				requestId: 'test-request-123',
-				payload: { error: 'user_cancelled' },
-			});
-			expect(mockMode.close).toHaveBeenCalled();
-		});
-
-		it('sends access_denied error', async () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-			await session.initialize();
-
-			session.sendErrorAndClose('access_denied');
-
-			expect(mockMode.send).toHaveBeenCalledWith({
-				requestId: 'test-request-123',
-				payload: { error: 'access_denied' },
-			});
-		});
-	});
-
-	describe('close()', () => {
-		it('delegates to mode.close()', () => {
-			const url = new URL('https://wallet.example.com/dc');
-			url.searchParams.set('request_id', 'test-request-123');
-			url.searchParams.set('nonce', 'test-nonce');
-			url.searchParams.set('dcql_query', JSON.stringify(validDcqlQuery));
-
-			const session = new DCAPISession(url);
-			session.close();
-
-			expect(mockMode.close).toHaveBeenCalled();
-		});
-	});
+const requestId = 'wallet-request';
+const origin = 'https://verifier.example';
+const url = new URL(`https://wallet.example/?request_id=${requestId}&client_id=${origin}&request=jar`);
+const response = { response: 'encrypted' };
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+	[origin, response], [origin, { error: 'access_denied' }], ['https://other.example', response],
+] as const)('binds Companion delivery to the verified opener at %s for %o', async (sender, data) => {
+	const opener = { postMessage: vi.fn() };
+	vi.stubGlobal('opener', opener);
+	const popup = new DCAPISession(url);
+	const result = popup.initialize(new AbortController().signal);
+	expect(opener.postMessage).toHaveBeenCalledWith({ type: 'WC_ORIGIN_CHECK', requestId }, '*');
+	window.dispatchEvent(new MessageEvent('message', {
+		source: opener as unknown as Window, origin: sender, data: { type: 'WC_ORIGIN_ACK', requestId },
+	}));
+	if (sender !== origin) {
+		await expect(result).rejects.toThrow();
+	} else {
+		expect(await result).toEqual({ protocol: 'openid4vp-v1-signed', data: '{"request":"jar"}', verifiedOrigin: origin });
+		popup.respond(data);
+		expect(opener.postMessage).toHaveBeenLastCalledWith({ type: 'WC_WALLET_RESPONSE', requestId, response: data }, origin);
+	}
+	expect(() => popup.respond(response)).toThrow();
+});
+
+it.each(['reply', 'abort'])('uses only the Android request and consumes its ID once on %s', async action => {
+	const protocol = 'openid4vp-v1-unsigned';
+	const request = { protocol, data: '{ "nonce": "native" }', verifiedOrigin: 'android:apk-key-hash:' + 'A'.repeat(43) };
+	const completeDcApiRequest = vi.fn();
+	const send = vi.fn().mockReturnValue(true);
+	const getDcApiRequest = vi.fn(() => JSON.stringify(request));
+	vi.stubGlobal('opener', null);
+	vi.stubGlobal('nativeWrapper', { getDcApiRequest, sendDcApiResponseForRequest: send, completeDcApiRequest });
+	const controller = new AbortController();
+	const native = new DCAPISession(url);
+	expect(await native.initialize(controller.signal)).toEqual(request);
+	expect(getDcApiRequest).toHaveBeenCalledWith(requestId);
+
+	if (action === 'reply') native.respond(response);
+	expect(completeDcApiRequest).not.toHaveBeenCalled();
+	controller.abort();
+	native.close();
+	expect(completeDcApiRequest.mock.calls).toEqual(action === 'reply' ? [[requestId]] : []);
+	const payload = action === 'reply' ? JSON.stringify({ protocol, data: response }) : '';
+	expect(send).toHaveBeenCalledExactlyOnceWith(requestId, payload, action === 'reply' ? undefined : 'cancelled');
+	expect(() => native.respond(response)).toThrow();
+});
+
+it('requires an app update instead of returning credentials to an unbound Android caller', async () => {
+	vi.stubGlobal('opener', null);
+	vi.stubGlobal('nativeWrapper', { sendDcApiResponse: vi.fn() });
+	await expect(new DCAPISession(url).initialize(new AbortController().signal))
+		.rejects.toMatchObject({ code: 'NATIVE_UPDATE_REQUIRED' });
+});
+
+it('preserves only the native selection in picker order and never infers it from callback IDs', async () => {
+	const request = { protocol: 'openid4vp-v1-unsigned', data: '{}', verifiedOrigin: origin };
+	const selection = [{ queryIndex: 2, credentialId: '101' }, { queryIndex: 0, credentialId: '102' }];
+	const callback = new URL(url);
+	callback.searchParams.append('selected_credential_id', '999');
+	vi.stubGlobal('opener', null);
+	for (const expected of [request, { ...request, selection }]) {
+		vi.stubGlobal('nativeWrapper', { getDcApiRequest: () => JSON.stringify(expected), sendDcApiResponseForRequest: vi.fn() });
+		const session = new DCAPISession(callback);
+		expect(await session.initialize(new AbortController().signal)).toStrictEqual(expected);
+		session.close();
+	}
 });

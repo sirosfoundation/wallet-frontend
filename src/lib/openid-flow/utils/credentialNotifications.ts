@@ -5,7 +5,7 @@
  * Extracted from useOID4VCIFlow for testability.
  */
 
-import type { IOIDFlowTransport } from '../types/IOIDFlowTransport';
+import type { OIDFlowWebSocketTransport } from '../transports/OIDFlowWebSocketTransport';
 import type { OID4VCIFlowResult } from '../types/OID4VCITypes';
 
 /**
@@ -16,7 +16,7 @@ import type { OID4VCIFlowResult } from '../types/OID4VCITypes';
  * This is a pure function — safe to call from hooks, callbacks, or tests.
  */
 export function dispatchCredentialNotifications(
-	transport: IOIDFlowTransport | null | undefined,
+	transport: Pick<OIDFlowWebSocketTransport, 'sendCredentialNotification'> | null | undefined,
 	credentials: OID4VCIFlowResult['credentials'],
 	flowId?: string,
 ): void {

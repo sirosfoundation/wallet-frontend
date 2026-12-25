@@ -1,9 +1,9 @@
-import { OIDFlowCallbackURL } from '../types';
+import type { OIDFlowCallbackURL } from '../types/OIDFlowTypes';
 
 /**
  * Parses a callback URL to determine the OpenID flow type and relevant parameters.
  */
-export function parseOIDFlowCallbackUrl(url: URL, routerState: any): OIDFlowCallbackURL {
+export function parseOIDFlowCallbackUrl(url: URL, routerState?: any): OIDFlowCallbackURL {
 	// credential offer
 	if (
 		url.protocol === 'openid-credential-offer:' ||
@@ -40,6 +40,7 @@ export function parseOIDFlowCallbackUrl(url: URL, routerState: any): OIDFlowCall
 		(
 			url.searchParams.get('response_mode') === 'dc_api' ||
 			url.searchParams.get('response_mode') === 'dc_api.jwt' ||
+			url.searchParams.has('request_protocol') ||
 			url.searchParams.get('request')
 		)
 	) return {
@@ -51,7 +52,8 @@ export function parseOIDFlowCallbackUrl(url: URL, routerState: any): OIDFlowCall
 	// authorization request
 	if (
 		url.searchParams.get('client_id') &&
-		url.searchParams.get('request_uri')
+		(url.searchParams.has('request_uri') ||
+			(url.searchParams.has('response_type') && url.searchParams.has('dcql_query')))
 	) return {
 		protocol: 'oid4vp',
 		type: 'presentation_request',

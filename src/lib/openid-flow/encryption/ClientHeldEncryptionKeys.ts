@@ -15,6 +15,19 @@ import { ClientHeldEncryptionError, LEGACY_SECRET_MEMBER } from '../errors';
 import { isSupportedAlg, isSupportedEnc } from './algorithms';
 import { carriesLegacySecretMember } from './legacy-secret-members';
 
+// This issuance path cannot store auxiliary data. Don't expose it as display
+// metadata or acknowledge credentials whose openings would be discarded.
+export function carriesAuxiliaryData(body: Record<string, unknown>): boolean {
+	const pending: unknown[] = [body];
+	while (pending.length) {
+		const value = pending.pop();
+		if (!value || typeof value !== 'object') continue;
+		if (Object.hasOwn(value, 'auxiliary_data')) return true;
+		for (const child of Object.values(value)) pending.push(child);
+	}
+	return false;
+}
+
 /** Credentials per response the engine accepts as a count (go-wallet-backend contract F.5). */
 const MAX_CREDENTIAL_COUNT = 256;
 
@@ -247,6 +260,10 @@ export class ClientHeldEncryptionKeys {
 				'LEGACY_SECRET_MEMBER: the credential response carries a superseded secret member',
 				LEGACY_SECRET_MEMBER,
 			);
+		}
+
+		if (carriesAuxiliaryData(body)) {
+			throw new ClientHeldEncryptionError('Unsupported credential auxiliary data');
 		}
 
 		const credentials = ClientHeldEncryptionKeys.#credentialsOf(body);

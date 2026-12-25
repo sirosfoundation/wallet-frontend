@@ -90,6 +90,9 @@
 		"reportIssueButton": "Ilmoita Ongelmasta",
 		"title": "Tapahtui odottamaton virhe"
 	},
+	"history": {
+		"detailsUnavailable": "Tämän esityksen yhteydessä jakamiesi tietojen yksityiskohdat eivät ole saatavilla."
+	},
 	"issuance": {
 		"credentialsHaveErrors": "Vastaanotettavan todistuksen vahvistuksessa havaittiin virheitä.",
 		"error": "Myöntämisvirhe",
@@ -324,6 +327,10 @@
 				"description": "Todentaja ei toimittanut kelvollisia tietoja vahvistusta varten.",
 				"title": "Todentaja ei ole luotettu"
 			},
+			"NATIVE_UPDATE_REQUIRED": {
+				"description": "Päivitä Android-lompakkosovellus ja aloita pyyntö uudelleen.",
+				"title": "Lompakko on päivitettävä"
+			},
 			"NO_CREDENTIAL_SELECTION_POPUP": {
 				"description": "Lompakko ei voinut avata todistuksen valintanäyttöä. Yritä uudelleen.",
 				"title": "Todistuksen valinta ei käytettävissä"
@@ -432,6 +439,11 @@
 			"title": "Todistuksen myöntämisvirhe"
 		},
 		"vpFlowError": {
+			"dcApiFailed": "Laitteesi ei voinut palauttaa vastausta pyynnön lähettäneelle sovellukselle.",
+			"deliveryUnknown": "Toimitusta ei voitu vahvistaa. Tarkista asia pyynnön lähettäjältä ennen kuin yrität uudelleen.",
+			"historyFailed": "Lompakkosi ei voinut tallentaa tätä pyyntöä historiaan.",
+			"invalidAnswer": "Vastauksesi lähetettiin, mutta pyynnön lähettäjältä saatiin virheellinen vastaus.",
+			"transportDisabled": "Lompakkosi tarjoaja on poistanut todistusten jakamisen QR-koodeilla ja linkeillä käytöstä. Ota yhteyttä tarjoajaan toiminnon ottamiseksi käyttöön.",
 			"description": "Todistuksen todentamisessa tapahtui virhe. Yritä uudelleen.",
 			"title": "Todennusvirhe"
 		}
@@ -717,48 +729,40 @@
 			"title": "Onnistui!"
 		},
 		"error": {
-			"close": "Sulje"
+			"close": "Sulje",
+			"releaseError": "Lähetetäänkö seuraava virhe pyytäjälle?",
+			"sendError": "Lähetä virhe"
 		},
 		"overview": {
+			"client": "Pyytäjän ilmoittama nimi",
+			"copy": "Kopio lompakossa",
+			"credential": "Valitse todistus",
 			"decline": "Hylkää",
+			"incomplete": "Pyynnön voi hyväksyä vasta, kun kaikki tiedot voidaan näyttää yhdessä.",
+			"many": "Valitse yksi tai useampi todistus",
+			"multipleTransactions": "Voit hyväksyä vain yhden tapahtuman kerrallaan.",
+			"optional": "Valinnainen",
+			"plan": "Valitse vastaustapa",
+			"proof": "Mitä todistat",
 			"purpose": "Tarkoitus",
+			"registration": {
+				"intended_use_mismatch": "Ilmoitettu käyttötarkoitus poikkeaa rekisteröidystä.",
+				"not_evaluated": "Pyytäjän rekisteröintiä ei tarkistettu.",
+				"over_request": "Pyytäjä pyytää enemmän tietoja kuin sen rekisteröinti sallii.",
+				"unregistered": "Pyytäjällä ei ole rekisteröintivarmennetta."
+			},
 			"requestedInformation": "Pyydetyt tiedot",
 			"requester": "Pyytäjä",
+			"transactionAuthentication": "Tämä lompakko ei tue tapahtuman edellyttämää vahvaa tunnistautumista.",
+			"reviewPayment": "Tarkista maksun tiedot",
 			"share": "Jaa",
 			"switchCredential": "Vaihda todistus",
 			"switchCredentialAria": "Vaihda todistus: {{name}}, {{count}} saatavilla",
-			"title": "Pyyntö jakaa tietoja"
+			"title": "Pyyntö jakaa tietoja",
+			"unavailable": "Kuva ei ole saatavilla"
 		},
 		"sharing": {
 			"sending": "Lähetetään..."
-		}
-	},
-	"protocolSteps": {
-		"common": {
-			"error": "Virhe tapahtui"
-		},
-		"oid4vci": {
-			"awaitingAuthorizationResponse": "Odotetaan valtuutusta...",
-			"awaitingTxCode": "Odotetaan tapahtumakoodia...",
-			"completed": "Todistus vastaanotettu",
-			"exchangingToken": "Vaihdetaan tokenia...",
-			"fetchingIssuerMetadata": "Haetaan myöntäjän metatietoja...",
-			"idle": "Valmis",
-			"parsingOffer": "Jäsennetään todistustarjousta...",
-			"requestingAuthorization": "Pyydetään valtuutusta...",
-			"requestingCredential": "Pyydetään todistusta...",
-			"storingCredential": "Tallennetaan todistusta..."
-		},
-		"oid4vp": {
-			"awaitingConsent": "Vahvista todistuksen jakaminen...",
-			"awaitingCredentialSelection": "Valitse esitettävät todistukset...",
-			"completed": "Esitys lähetetty",
-			"creatingPresentation": "Luodaan esitystä...",
-			"fetchingVerifierMetadata": "Haetaan todentajan metatietoja...",
-			"idle": "Valmis",
-			"matchingCredentials": "Etsitään vastaavia todistuksia...",
-			"parsingRequest": "Jäsennetään valtuutuspyyntöä...",
-			"sendingResponse": "Lähetetään vastausta..."
 		}
 	},
 	"pwaInstallPrompt": {
@@ -838,11 +842,6 @@
 	"syncPopup": {
 		"description": "Näyttää siltä, että olet <strong>muokannut lompakkoasi toisessa istunnossa</strong>. Käytä <strong>passkeytäsi</strong> synkronoidaksesi lompakon.",
 		"title": "Synkronoi lompakko"
-	},
-	"takeOverTabPopup": {
-		"description": "Lompakko on jo auki toisessa välilehdessä tässä selaimessa. Siirtyminen tähän välilehteen kirjaa sinut ulos toisesta välilehdestä.",
-		"takeOver": "Käytä tässä",
-		"title": "Lompakko on käytössä toisessa välilehdessä"
 	},
 	"tenantSelector": {
 		"closePopup": "Sulje ikkuna",

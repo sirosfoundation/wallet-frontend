@@ -44,6 +44,8 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.git_ref || github.ref }}
 
+      - uses: ./.github/actions/wallet-core
+
       - name: Set up QEMU
         # Pinned version: https://github.com/docker/setup-qemu-action/releases/tag/v4.4.0
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1

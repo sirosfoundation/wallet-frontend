@@ -53,6 +53,7 @@ beforeEach(() => {
 			}),
 		},
 		keystore: {
+			getWalletSession: vi.fn(() => 1),
 			exportToWscdContainer: vi.fn(async () => ({ container: true })),
 			importFromWscdContainer: vi.fn(async () => {
 				order.push('import');
@@ -110,6 +111,14 @@ describe('WscdManagerClientContextProvider', () => {
 		expect(order).toEqual(['import', 'update', 'commit']);
 		expect(session.api.updatePrivateData).toHaveBeenCalledWith({ private: 'data' });
 		expect(commit).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not upload a pending key after the wallet unlock changes', async () => {
+		renderProvider();
+		const pending = hoisted.instance!.exporter!({ container: true });
+		vi.mocked(session.keystore.getWalletSession).mockReturnValue(2);
+		await expect(pending).rejects.toThrow('Wallet session ended');
+		expect(order).toEqual(['import']);
 	});
 
 	it('disposes the client on unmount', () => {

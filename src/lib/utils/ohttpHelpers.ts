@@ -201,7 +201,30 @@ export const fetchKeyConfig = async (gatewayKeysUrl: string): Promise<HpkeConfig
 	}
 }
 
-export const encryptedHttpRequest = async (relayUrl: string, keysInfo: HpkeConfig, requestParams: HttpRequestParameters) => {
+async function postToRelay(relayUrl: string, requestParams: HttpRequestParameters, body: ArrayBuffer) {
+	const relayHeaders: Record<string, string> = { 'Content-Type': 'message/ohttp-req' };
+	// Forward the request's own bearer
+	const requestAuthorization = requestParams.headers?.Authorization;
+	if (requestAuthorization) {
+		relayHeaders['Authorization'] = requestAuthorization;
+	}
+
+	const res2 = await fetch(relayUrl, {
+		method: 'POST',
+		headers: relayHeaders,
+		body,
+	});
+
+	// Handle response (ciphertext of the Encapsulated Response)
+	if (!res2.ok) throw new Error(`Relay HTTP ${res2.status}`);
+
+	return res2.arrayBuffer()
+}
+
+export const encryptedHttpRequest = async (
+	relayUrl: string, keysInfo: HpkeConfig, requestParams: HttpRequestParameters,
+	transport?: { rawBody: Uint8Array; submit(ciphertext: ArrayBuffer): Promise<ArrayBuffer> },
+) => {
 	if (!keysInfo) {
 		logger.error("Keys Info is unset")
 		return
@@ -240,7 +263,9 @@ export const encryptedHttpRequest = async (relayUrl: string, keysInfo: HpkeConfi
 	const ephemeralPublic = sender.enc;
 
 	let body;
-	if (requestParams.headers && requestParams.headers['Content-Type'] === 'application/json') { // TODO: assuming json or forms only
+	if (transport) {
+		body = transport.rawBody;
+	} else if (requestParams.headers && requestParams.headers['Content-Type'] === 'application/json') { // TODO: assuming json or forms only
 		logger.debug('parsing as json');
 		body = requestParams.body ? new TextEncoder().encode(JSON.stringify(requestParams.body)) : new TextEncoder().encode('{}')
 	} else {
@@ -270,23 +295,10 @@ export const encryptedHttpRequest = async (relayUrl: string, keysInfo: HpkeConfi
 		new Uint8Array(ct2)
 	)
 
-	const relayHeaders: Record<string, string> = { 'Content-Type': 'message/ohttp-req' };
-	// Forward the request's own bearer
-	const requestAuthorization = (requestParams.headers as Record<string, string> | undefined)?.['Authorization'];
-	if (requestAuthorization) {
-		relayHeaders['Authorization'] = requestAuthorization;
-	}
-
-	const res2 = await fetch(relayUrl, {
-		method: 'POST',
-		headers: relayHeaders,
-		body: toArrayBuffer(encapsulatedRequest) as ArrayBuffer,
-	});
-
-	// Handle response (ciphertext of the Encapsulated Response)
-	if (!res2.ok) throw new Error(`Relay HTTP ${res2.status}`);
-
-	const responseBuffer = await res2.arrayBuffer()
+	const ciphertext = toArrayBuffer(encapsulatedRequest) as ArrayBuffer;
+	const responseBuffer = transport
+		? await transport.submit(ciphertext)
+		: await postToRelay(relayUrl, requestParams, ciphertext);
 
 	const plaintextBhttp = await decryptEncapsulatedResponse(
 		suite,

@@ -12,49 +12,40 @@ const useFetchPresentations = (keystore, batchId = null, transactionId = null) =
 	const { parseCredential, credentialEngine } = useContext(CredentialsContext);
 
 	useEffect(() => {
+		let active = true;
 		const fetchPresentations = async () => {
-			logger.debug('FetchPresentations');
 			try {
-				let presentations = await keystore.getAllPresentations();
+				let presentations = await keystore.getAllPresentations() ?? [];
+				if (!active) return;
+				if (transactionId != null) {
+					presentations = presentations.filter((p) => p.transactionId === Number(transactionId));
+				}
+
 				if (presentations.length === 0) {
 					setHistory([]);
 					return;
 				}
 
-				const allCredentials = (await keystore.getAllCredentials()) || [];
+				const needCredentials = batchId != null || presentations.some(p => p.data);
+				const allCredentials = needCredentials ? await keystore.getAllCredentials() ?? [] : [];
 				const credentialById = new Map(
 					allCredentials.map(c => [String(c.credentialId), c])
 				);
 
-				if (batchId) {
-					const instances = allCredentials.filter((credential) => credential.batchId === parseInt(batchId));
-					const credentialsIds = instances.map((instance) => instance.credentialId);
-
-					const transactionIds = presentations.filter((p) =>
-						credentialsIds.reduce((acc, val) => acc || p.usedCredentialIds.includes(val), false)
-					).map(p => p.transactionId);
-
-					presentations = presentations.filter((p) =>
-						transactionIds.includes(p.transactionId)
+				if (batchId != null) {
+					const matching = presentations.filter(p =>
+						p.usedCredentialIds.some(id => credentialById.get(String(id))?.batchId === Number(batchId))
 					);
-
-					if (presentations.length === 0) {
-						setHistory([]);
-						return;
-					}
+					const transactionIds = new Set(matching.map(p => p.transactionId));
+					presentations = presentations.filter(p => transactionIds.has(p.transactionId));
 				}
 
-				if (transactionId) {
-					presentations = presentations.filter((p) => p.transactionId === parseInt(transactionId));
-					if (presentations.length === 0) {
-						setHistory([]);
-						return;
-					}
-				}
-
-				const presentationsTransformed = await Promise.all(presentations
-					.sort(reverse(compareBy(presentation => presentation.presentationTimestampSeconds)))
+				const sorted = presentations.slice()
+					.sort(reverse(compareBy(presentation => presentation.presentationTimestampSeconds)));
+				const presentationsTransformed = await Promise.allSettled(sorted
 					.map(async (presentation) => {
+						// Usage-only history has no disclosed credential to parse.
+						if (!presentation.data) return { presentation };
 
 						const firstUsedId = String(presentation.usedCredentialIds?.[0] ?? "");
 						const firstVC = credentialById.get(firstUsedId);
@@ -65,6 +56,7 @@ const useFetchPresentations = (keystore, batchId = null, transactionId = null) =
 							credentialIssuerIdentifier: firstVC?.credentialIssuerIdentifier ?? null,
 						});
 
+						if (!parsedCredential) return { presentation };
 						const { credentialVerifyingEngine } = await credentialEngine;
 						const result = await credentialVerifyingEngine.verify({ rawCredential: presentation.data, opts: {} });
 
@@ -76,17 +68,20 @@ const useFetchPresentations = (keystore, batchId = null, transactionId = null) =
 						}
 					})
 				);
-				const presentationsGroupedByTransactionId = presentationsTransformed.reduce((acc, p) => {
-					acc[p.presentation.transactionId] = acc[p.presentation.transactionId] ? [...acc[p.presentation.transactionId], p] : [p];
+				const presentationsGroupedByTransactionId = presentationsTransformed.reduce((acc, result, i) => {
+					const p = result.status === "fulfilled" ? result.value : { presentation: sorted[i] };
+					(acc[p.presentation.transactionId] ??= []).push(p);
 					return acc;
 				}, {});
-				setHistory(presentationsGroupedByTransactionId);
-			} catch (error) {
-				logger.error('Error fetching presentations:', error);
+				if (active) setHistory(sorted.length ? presentationsGroupedByTransactionId : []);
+			} catch {
+				if (active) setHistory([]);
+				logger.error('Error fetching presentations');
 			}
 		};
 
 		fetchPresentations();
+		return () => { active = false; };
 	}, [keystore, batchId, transactionId, credentialEngine, parseCredential]);
 
 	return history;

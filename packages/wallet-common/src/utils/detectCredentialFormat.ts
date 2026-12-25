@@ -39,6 +39,8 @@ export function isLdpVc(raw: string): boolean {
  */
 export function isMdoc(raw: string): boolean {
 	try {
+		// A compact IssuerSigned contains only issuerAuth (CBOR A1 6A "issuerAuth").
+		if (raw.startsWith('oWppc3N1ZXJBdXRo')) return true;
 		const bytes = base64url.decode(raw.slice(0, 4));
 		return (
 			(bytes[0] === 0xA2 && bytes[1] === 0x6A) ||

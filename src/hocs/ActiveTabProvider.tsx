@@ -1,4 +1,3 @@
-import { TakeOverTabPopup } from '@/components/Popups/TakeOverTabPopup';
 import Spinner from '@/components/Shared/Spinner';
 import { SESSION_STATE_KEY } from '@/api';
 import { ActiveTabLock, type HandOverSession } from '@/lib/active-tab';
@@ -27,7 +26,7 @@ const SESSION_KEYS = [
 	SESSION_TAB_ID_KEY,
 	SESSION_TENANT_KEY,
 ];
-// Keeps a tab that handed over from grabbing the lock back after its reload.
+const isForeground = () => !document.hidden && document.hasFocus();
 const SESSION_HANDED_OVER_KEY = 'activeTab:handedOver';
 
 export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
@@ -43,7 +42,9 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 		}
 
 		sessionStorage.clear();
-		sessionStorage.setItem(SESSION_HANDED_OVER_KEY, 'true');
+		// If both windows report focus, don't claim the lock back on reload.
+		// A background tab may already have regained focus by the time it mounts.
+		if (isForeground()) sessionStorage.setItem(SESSION_HANDED_OVER_KEY, 'true');
 		// After the lock has sent the session and released.
 		setTimeout(() => window.location.reload(), 0);
 
@@ -80,20 +81,10 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 		}
 	}, []);
 
-	const handleTakeOver = async () => {
-		sessionStorage.removeItem(SESSION_HANDED_OVER_KEY);
-
-		try {
-			await lock?.takeOver();
-		} catch (err) {
-			logger.error('Failed to take over tab', err);
-		}
-	};
-
 	useEffect(() => {
 		const lock = new ActiveTabLock({ onTakenOver, onHandedOver });
 		lock.start({
-			passive: sessionStorage.getItem(SESSION_HANDED_OVER_KEY) !== null,
+			passive: document.hidden || sessionStorage.getItem(SESSION_HANDED_OVER_KEY) !== null,
 		});
 		setLock(lock);
 		return () => lock.dispose();
@@ -105,27 +96,32 @@ export const ActiveTabProvider: FC<PropsWithChildren> = ({ children }) => {
 	);
 
 	useEffect(() => {
-		if (!lockState?.state) return;
+		if (!lock || lockState?.state !== 'inactive' || window.top !== window) return;
 
-		const original = document.title;
-
-		if (lockState.state === 'inactive') {
-			document.title = `[Inactive] ${original}`;
-		}
-
-		return () => {
-			document.title = original;
+		// Keep the callback and its opener in this window. Only the foreground
+		// wallet may ask the current owner to hand over.
+		let moving = false;
+		const activate = async () => {
+			if (moving || !isForeground() || lock.getSnapshot().state !== 'inactive') return;
+			moving = true;
+			sessionStorage.removeItem(SESSION_HANDED_OVER_KEY);
+			try {
+				await lock.takeOver();
+			} catch (err) {
+				logger.error('Failed to activate wallet', err);
+			} finally {
+				moving = false;
+			}
 		};
-	}, [lockState?.state]);
 
-	if (!lockState?.state) return <Spinner />;
+		window.addEventListener('focus', activate);
+		document.addEventListener('visibilitychange', activate);
+		if (!sessionStorage.getItem(SESSION_HANDED_OVER_KEY)) void activate();
+		return () => {
+			window.removeEventListener('focus', activate);
+			document.removeEventListener('visibilitychange', activate);
+		};
+	}, [lock, lockState?.state]);
 
-	switch (lockState.state) {
-		case 'pending':
-			return <Spinner />;
-		case 'inactive':
-			return <TakeOverTabPopup onTakeOver={handleTakeOver} />;
-		case 'active':
-			return children;
-	}
+	return lockState?.state === 'active' ? children : <Spinner />;
 };

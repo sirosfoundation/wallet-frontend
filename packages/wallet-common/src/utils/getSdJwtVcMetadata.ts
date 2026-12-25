@@ -181,7 +181,10 @@ async function fetchAndMergeMetadata(
 			return metadata;
 		}
 		if ('error' in parent) return parent;
-		merged = deepMerge(parent, metadata);
+		// TS12 declarations belong to the leaf type. Inheriting or combining
+		// them could enable a transaction the issuer did not specify.
+		const { category: _category, transaction_data_types: _types, ...inherited } = parent;
+		merged = deepMerge(inherited, metadata);
 	} else {
 		merged = metadata;
 	}

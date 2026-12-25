@@ -14,17 +14,20 @@ export const WscdManagerClientContextProvider: FC<PropsWithChildren> = ({
 	children,
 }) => {
 	const { api, keystore } = useContext(SessionContext);
-	const [client, setClient] = useState<WscdManagerClient | null>(null);
+	// Never attach an old client's queued operations to a newly unlocked wallet.
+	const epoch = keystore.getWalletSession();
+	const [active, setActive] = useState<{ epoch: number; client: WscdManagerClient } | null>(null);
+	const client = active && active.epoch === epoch ? active.client : null;
 
 	useEffect(() => {
-		const c = new WscdManagerClient();
-		setClient(c);
-
+		if (epoch === null) return;
+		const client = new WscdManagerClient();
+		setActive({ epoch, client });
 		return () => {
-			setClient(null);
-			void c.dispose();
+			setActive(null);
+			void client.dispose();
 		};
-	}, []);
+	}, [epoch]);
 
 	useEffect(() => {
 		if (!client) return;
@@ -32,10 +35,11 @@ export const WscdManagerClientContextProvider: FC<PropsWithChildren> = ({
 		client.setContainerExporter(async (container) => {
 			const [, newPrivateData, commit] =
 				await keystore.importFromWscdContainer(container);
+			if (keystore.getWalletSession() !== epoch) throw new Error('Wallet session ended');
 			await api.updatePrivateData(newPrivateData);
 			await commit();
 		});
-	}, [client, keystore, api]);
+	}, [client, keystore, api, epoch]);
 
 	const value = useMemo(() => ({ wscdManagerClient: client }), [client]);
 

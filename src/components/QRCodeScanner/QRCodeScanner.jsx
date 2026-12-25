@@ -134,7 +134,6 @@ const QRScanner = ({ onClose }) => {
 
 			const videoElement = webcamRef.current.video;
 			const qrScanner = new QrScanner(videoElement, (result) => {
-				logger.debug('decoded qr code:', result);
 				setQrDetected(true);
 				// Redirect to the URL found in the QR code
 				const scannedUrl = result.data;
@@ -151,11 +150,10 @@ const QRScanner = ({ onClose }) => {
 						case 'credential_offer':
 						case 'presentation_request':
 							url.search = result.url.search;
-							url.searchParams.set('wwwallet_camera_was_used', 'true');
 							window.location.href = url.toString();
 							break;
 						default:
-							logger.error('Unsupported QR code type:', result);
+							logger.error('Unsupported QR code type:', result.type);
 							displayError({
 								title: t('qrCodeScanner.unsupportedTitle'),
 								description: t('qrCodeScanner.unsupportedDescription'),

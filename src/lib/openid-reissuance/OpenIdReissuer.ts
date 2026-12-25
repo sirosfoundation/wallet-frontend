@@ -208,6 +208,7 @@ export class OpenIdReissuer {
 
 		try {
 			await this.#withLock(async (signal) => {
+				if (this.#disposed) return;
 				ran = true;
 				const success = await this.#reissue(batchId, signal);
 				// A page flow in this tab took over, it is not a failure.

@@ -11,11 +11,13 @@ const WSCD_WORKER_TIMEOUT_MS = 5000;
 // response back through the host's onmessage handler.
 const { FakeWorker, workerInstances } = vi.hoisted(() => {
 	class FakeWorker {
+		static blocked = false;
 		onmessage: ((event: { data: unknown }) => void) | null = null;
 		onerror: ((event: { message?: string }) => void) | null = null;
 		onmessageerror: ((event: unknown) => void) | null = null;
 		posted: Array<WorkerMessage & { id: number }> = [];
 		constructor() {
+			if (FakeWorker.blocked) throw new DOMException('Worker blocked', 'SecurityError');
 			workerInstances.push(this as unknown as FakeWorker);
 		}
 		postMessage(message: WorkerMessage & { id: number }) {
@@ -50,6 +52,7 @@ const publicKeyJwk: JWK = {
 const publicKeyKid = 'q95J3MNIjVVGXyrmJVm5Vfr6E-iGfIF0Bo4XZAGhFf4';
 
 beforeEach(() => {
+	FakeWorker.blocked = false;
 	workerInstances.length = 0;
 	vi.clearAllMocks();
 	if (!('Worker' in window)) {
@@ -178,12 +181,30 @@ describe('WscdManagerWorkerHost.isAvailable', () => {
 		await expect(promise).resolves.toBe(false);
 	});
 
+	it('allows another host when a WebView blocks construction', async () => {
+		FakeWorker.blocked = true;
+		const host = new WscdManagerWorkerHost();
+		await host.initialize();
+		await expect(host.isAvailable()).resolves.toBe(false);
+	});
+
+	it('terminates the worker and allows another host when startup fails', async () => {
+		const { host, worker } = await makeHost();
+		const terminate = vi.spyOn(workerInstances[0], 'terminate');
+		const pending = host.isAvailable();
+		worker.onerror?.({ message: 'Worker script blocked' });
+		await expect(pending).resolves.toBe(false);
+		expect(terminate).toHaveBeenCalledOnce();
+	});
+
 	it('returns false when the environment has no Worker', async () => {
-		const { host } = await makeHost();
+		const host = new WscdManagerWorkerHost();
 		const original = (window as unknown as { Worker: unknown }).Worker;
 		(window as unknown as { Worker: unknown }).Worker = undefined;
 
 		try {
+			await host.initialize();
+			expect(workerInstances).toHaveLength(0);
 			await expect(host.isAvailable()).resolves.toBe(false);
 		} finally {
 			(window as unknown as { Worker: unknown }).Worker = original;

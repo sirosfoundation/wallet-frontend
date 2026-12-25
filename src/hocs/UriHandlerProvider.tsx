@@ -126,7 +126,7 @@ export const UriHandlerProvider = ({ children }: React.PropsWithChildren) => {
 
 		const result = parseOIDFlowCallbackUrl(u);
 		if (['oid4vci', 'oid4vp'].includes(result.protocol)) {
-			const target = buildPath(`cb?${result.url.searchParams.toString()}`);
+			const target = buildPath(`cb${result.url.search}`);
 			setUrl(new URL(target, window.location.origin).href);
 			navigate(target);
 		}

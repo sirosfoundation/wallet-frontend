@@ -35,9 +35,10 @@ vi.mock('@/lib/utils/lock', () => ({ withLock: (...a: any[]) => (withLock as any
 
 const refreshCredential = vi.fn();
 const handleReceivedCredentials = vi.fn();
+const closeIssuance = vi.fn();
 vi.mock('@/hooks/useOID4VCIFlow', () => ({
 	OID4VCI_FLOW_LOCK: 'oid4vci-flow',
-	useOID4VCIFlow: () => ({ refreshCredential, handleReceivedCredentials }),
+	useOID4VCIFlow: () => ({ refreshCredential, handleReceivedCredentials, closeIssuance }),
 }));
 
 const parseOID4VCIRefreshEntry = vi.fn();
@@ -197,6 +198,7 @@ describe('OpenIdReissuanceContextProvider', () => {
 
 			expect(ok).toBe(true);
 			expect(blockUpdates).toHaveBeenCalledWith('oid4vci-reissue');
+			expect(closeIssuance).toHaveBeenCalledTimes(1);
 			expect(unblockUpdates).toHaveBeenCalledTimes(1);
 		});
 
@@ -244,6 +246,7 @@ describe('OpenIdReissuanceContextProvider', () => {
 
 			await expect(reissueOptions[0].reissue(1, new AbortController().signal))
 				.rejects.toThrow('network');
+			expect(closeIssuance).toHaveBeenCalledTimes(1);
 			expect(unblockUpdates).toHaveBeenCalledTimes(1);
 		});
 
@@ -264,6 +267,7 @@ describe('OpenIdReissuanceContextProvider', () => {
 			const signal = new AbortController().signal;
 			await reissueOptions[0].reissue(9, signal);
 
+			expect(refreshCredential).toHaveBeenCalledWith(9, signal);
 			expect(handleReceivedCredentials).toHaveBeenCalledWith(
 				['c'],
 				'https://issuer.example',

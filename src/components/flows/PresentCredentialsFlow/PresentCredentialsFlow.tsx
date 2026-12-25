@@ -1,4 +1,5 @@
 import {
+	Fragment,
 	useContext,
 	useEffect,
 	useId,
@@ -9,32 +10,23 @@ import {
 	type ReactElement,
 } from 'react';
 import { Navigate } from 'react-router';
-import { CircleCheckIcon, CircleXIcon, IdCardIcon } from 'lucide-react';
+import { CircleCheckIcon, CircleXIcon } from 'lucide-react';
+import { beginReview, imageSource, reviewText } from '@sirosfoundation/siros-wallet-core/review.js';
 import type {
 	PresentationErrorState,
 	PresentationResult,
 	PresentCredentialsFlowView,
-	PresentCredentialsRequest,
-	PresentCredentialsResult,
 } from './types';
 import Spinner from '@/components/Shared/Spinner';
 import { useTenant } from '@/context/TenantContext';
 import Button from '@/components/Buttons/Button';
 import { H1 } from '@/components/Shared/Heading';
 import Header from '@/components/Layout/Header';
-import {
-	SwitchCredentialPopup,
-	type SwitchCredentialPopupState
-} from '@/components/Popups/SwitchCredentialPopup';
 import { useTranslation } from 'react-i18next';
-import {
-	truncateByWords,
-	ensureStringIsImageDataUri,
-	imageBytesToDataUri,
-} from '@/lib/utils';
-import { logger } from '@/logger';
+import { SwitchCredentialPopup } from '@/components/Popups/SwitchCredentialPopup';
+import { CredentialSlot } from './CredentialSlot';
+import { Hint, text, useReviewDetails } from './ReviewDetails';
 import SessionContext from '@/context/SessionContext';
-import { formatDate } from 'wallet-common';
 
 type PresentCredentialsFlowProps = {
 	view: PresentCredentialsFlowView;
@@ -70,6 +62,8 @@ const PresentCredentialsFlowRouter: FC<PresentCredentialsFlowRouterProps> = ({
 			return <PresentationLoadingScreen />;
 		case 'request':
 			return <PresentationOverviewScreen {...view} />;
+		case 'held-error':
+			return <PresentationHeldErrorScreen {...view} />;
 		case 'sharing':
 			return <PresentationSharingScreen {...view} />;
 		case 'shared':
@@ -99,177 +93,181 @@ const PresentationLoadingScreen: FC = () => (
 	</FlowScreen>
 );
 
-type PresentationOverviewScreenProps = {
-	request: PresentCredentialsRequest;
-	onAccept: (result: PresentCredentialsResult) => void;
-	onDecline: () => void;
+type PresentationOverviewScreenProps = Omit<Extract<PresentCredentialsFlowView, { status: 'request' }>, 'status'>;
+
+// Only choices made on this exact screen can be returned to the wallet.
+export const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = (props) => {
+	const [current, setCurrent] = useState({ request: props.request, key: 0 });
+	if (current.request !== props.request) {
+		setCurrent({ request: props.request, key: current.key + 1 });
+		return null;
+	}
+	return <PresentationConsent key={`${current.key}-${props.strongAuthentication}`} {...props} />;
 };
 
-/**
- * Screen that shows the overview of the presentation request,
- * including the verifier information, purpose, and requested credentials.
- */
-const PresentationOverviewScreen: FC<PresentationOverviewScreenProps> = ({
+const PresentationConsent: FC<PresentationOverviewScreenProps> = ({
 	request,
+	dcApi,
+	strongAuthentication,
 	onAccept,
 	onDecline,
 }) => {
 	const { t } = useTranslation();
-	const { verifier, queries, sets } = request;
+	const { verifier, plans, ui_labels: labels } = request;
+	const planName = useId();
+	const [switching, setSwitching] = useState<number>();
+	const [review, setReview] = useState(() => beginReview(request, strongAuthentication, dcApi ? 'dc_api' : 'link'));
+	const { fields, display } = useReviewDetails((image, loaded) => setReview(state => state?.image(image, loaded)));
 
-	// The requested credentials, in order.
-	const requested = sets.flatMap((set) =>
-		set.options.flat().flatMap((id) => {
-			const query = queries.find((q) => q.id === id);
-			return query && query.matches.length > 0 ? [query] : [];
-		}),
+	if (!review) return null;
+	const { ready, actions, choice, transactions, confirming, slots, complete, missingAuthentication } = review;
+	const active = slots.find(({ index }) => index === switching);
+
+	function accept() {
+		if (!choice) return setReview(review.confirm());
+		setReview(null);
+		onAccept(choice);
+	}
+
+	const disclosures = slots.filter(({ slot }) => !slot.transaction);
+	const renderSlot = ({ slot, index, picks }: typeof slots[number]) => (
+		<div className="flex flex-col gap-4">
+			<CredentialSlot slot={slot} picks={picks} choose={i => setReview(review.select(index, i))} fields={fields} />
+			{!slot.multiple && picks.length === 1 && slot.options.length > 1 && (
+				<div className="px-4 pt-4 pb-1 -mx-4 border-t border-t-lm-gray-600 dark:border-t-dm-gray-400">
+					<Button
+						variant="link"
+						linkClassName="flex items-center gap-1"
+						ariaLabel={t('presentCredentialsFlow.overview.switchCredentialAria', {
+							name: reviewText(slot.options[picks[0]].card.title),
+							count: slot.options.length,
+						})}
+						onClick={() => setSwitching(index)}
+					>
+						{t('presentCredentialsFlow.overview.switchCredential')}
+						<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" strokeWidth={2} className="w-6 h-6" aria-hidden="true" >
+							<rect x="4" y="4" width="19" height="14" rx="2" fill="transparent" className="stroke-lm-gray-700 dark:stroke-dm-gray-300" />
+							<rect x="2" y="7" width="19" height="14" rx="2" className="fill-lm-gray-700 dark:fill-dm-gray-300" />
+							<text x="11" y="18" textAnchor="middle" fontSize="12" fontWeight="600" className="fill-white dark:fill-black">
+								{slot.options.length - 1}
+							</text>
+						</svg>
+					</Button>
+				</div>
+			)}
+		</div>
 	);
-
-	// State: chosen batchId per query. Swap = change one entry.
-	const [selection, setSelection] = useState<Record<string, number>>(() =>
-		Object.fromEntries(requested.map((q) => [q.id, q.matches[0]?.batchId])),
-	);
-
-	const [
-		switchCredentialState,
-		setSwitchCredentialState,
-	] = useState<SwitchCredentialPopupState | null>(null);
-
-	const swap = (queryId: string, batchId: number) =>
-		setSelection((prev) => ({ ...prev, [queryId]: batchId }));
-
-
-	// Derived, display-ready. The render map just reads this.
-	const view = requested.map((q) => ({
-		id: q.id,
-		selected: q.matches.find((m) => m.batchId === selection[q.id]),
-		alternatives: q.matches.filter((m) => m.batchId !== selection[q.id]),
-		total: q.matches.length,
-	}));
 
 	const buttons = (
 		<>
-			<Button
-				variant="primary"
-				size="lg"
-				onClick={() =>
-					onAccept(
-						view.flatMap((entry) =>
-							entry.selected
-								? [{ queryId: entry.id, batchId: entry.selected.batchId }]
-								: [],
-						),
-					)
-				}
-			>
-				{t('presentCredentialsFlow.overview.share')}
+			<Button variant="primary" size="lg" disabled={!ready} onClick={accept}>
+				{text(actions.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}
+				{dcApi && confirming && <> · {text(labels.affirmative_action_label || t('presentCredentialsFlow.overview.share'))}</>}
 			</Button>
-			{/* TODO: We need a outline delete variant... */}
-			<Button variant="outline" size="lg" onClick={onDecline}>
-				{t('presentCredentialsFlow.overview.decline')}
+			<Button variant="outline" size="lg" onClick={() => { setReview(null); onDecline(); }}>
+				{text(actions.denial_action_label || t('presentCredentialsFlow.overview.decline'))}
 			</Button>
 		</>
 	);
 
-	const singlePurpose =
-		sets.length === 1 && sets[0].purpose != null ? sets[0].purpose : null;
-
 	return (
-		<FlowScreen buttons={buttons}>
+		<FlowScreen key={confirming ? 'transaction' : 'disclosure'} buttons={buttons}>
 			<div className="mt-4">
-				<H1 heading={t('presentCredentialsFlow.overview.title')} />
+				<H1 heading={text(actions.transaction_title || t('presentCredentialsFlow.overview.title'))} />
 			</div>
-			<dl>
+			<dl className="wrap-break-word">
 				<dt className="font-bold not-first:mt-4">{t('presentCredentialsFlow.overview.requester')}</dt>
-				{[verifier.name, verifier.domain].map((info) => (
-					<dd key={info} className="mt-2">
-						{info}
-					</dd>
-				))}
-				{singlePurpose && (
-					<>
-						<dt className="font-bold not-first:mt-4">{t('presentCredentialsFlow.overview.purpose')}</dt>
-						<dd className="mt-2">
-							<Purpose purpose={singlePurpose} />
-						</dd>
-					</>
-				)}
+				{imageSource(verifier.icon) && <dd><img className="max-h-8 max-w-8" src={imageSource(verifier.icon)} alt="" /></dd>}
+				{verifier.name && <dd className="mt-2">{text(verifier.name)}</dd>}
+				<dd className="mt-2">
+					{verifier.domain && verifier.domain !== verifier.id
+						? <details><summary><bdi>{verifier.domain}</bdi></summary><bdi>{verifier.id}</bdi></details>
+						: <bdi>{verifier.id}</bdi>}
+				</dd>
+				{verifier.client_name && <dd className="mt-2">{t('presentCredentialsFlow.overview.client')} · {text(verifier.client_name)}</dd>}
 			</dl>
-			<div className="mt-4">
-				<h2 className="font-bold">
-					{t('presentCredentialsFlow.overview.requestedInformation')}
-				</h2>
+			{fields(verifier.items, true)}
+			{missingAuthentication && <p role="status" className="mt-4 text-sm text-lm-red dark:text-dm-red-light">
+				{t('presentCredentialsFlow.overview.transactionAuthentication')}
+			</p>}
+			{labels.security_hint && <Hint value={labels.security_hint} />}
+			{plans.length > 1 && (
+				<fieldset className="mt-4">
+					<legend className="font-bold">{t('presentCredentialsFlow.overview.plan')}</legend>
+					{plans.map((plan, i) => (
+						<label key={i} className="mt-2 flex items-center gap-2">
+							<input type="radio" name={planName} checked={review.plan === i}
+								onChange={() => setReview(review.selectPlan(i))} />
+							<span>{plan.slots.map(({ transaction, options }, j) => (
+								<span key={j} className="block">
+									{transaction && <strong>{text(transaction.ui_labels.transaction_title)} · </strong>}
+									<bdi>{[...new Set(options.map(o => reviewText(o.card.title)))].join(' / ')}</bdi>
+								</span>
+							))}</span>
+						</label>
+					))}
+				</fieldset>
+			)}
+			{slots.map(entry => {
+				const { slot: { transaction }, index, picks } = entry;
+				if (!transaction) return null;
+				const { ui_labels, payment, items } = transaction;
+				return <section key={`${review.plan}-${index}`} className="mt-4 space-y-2 border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4 whitespace-pre-wrap wrap-break-word">
+					{(!confirming || !picks.length) && <h2 className="font-bold">{text(ui_labels.transaction_title)}</h2>}
+					{payment && <dl className={confirming ? 'space-y-2' : 'grid grid-cols-2 gap-2 text-sm'}>
+						{[payment.counterparty, payment.amount].map((item, index) => item && (
+							<Fragment key={index}>
+								<dt>{text(item.label)}</dt>
+								<dd className={confirming ? 'text-2xl font-bold' : 'font-bold'}>{display(item.value, item.label)}</dd>
+							</Fragment>
+						))}
+					</dl>}
+					{ui_labels.security_hint && <Hint value={ui_labels.security_hint} />}
+					{!!picks.length && !confirming && payment
+						? <Button variant="link" onClick={() => setReview(review.back())}>{t('presentCredentialsFlow.overview.reviewPayment')}</Button>
+						: fields(items)}
+					{renderSlot(entry)}
+				</section>;
+			})}
+			{!!disclosures.length && <div className="mt-4">
+				<h2 className="font-bold">{t('presentCredentialsFlow.overview.requestedInformation')}</h2>
 				<ul>
-					{view.map((entry) => (
-						<li key={entry.id} className="mt-2">
-							<div className="border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4 flex flex-col gap-4">
-								<div
-									className="px-3 py-1 rounded-md flex justify-between items-center bg-(--bg-color) text-(--text-color)"
-									style={
-										{
-											'--bg-color':
-												entry.selected?.display.backgroundColor ?? 'var(--color-primary)',
-											'--text-color':
-												entry.selected?.display.textColor ?? '#fff',
-										} as React.CSSProperties
-									}
-								>
-									<h3 className="font-bold" aria-live="polite" aria-atomic="true">{entry.selected.display.name}</h3>
-									{entry.selected?.display.logo ? (
-										<img className="max-h-8 max-w-8" src={entry.selected.display.logo} alt="" />
-									) : (
-										<IdCardIcon size={24} aria-hidden="true" />
-									)}
-								</div>
-								<dl>
-									{entry.selected?.fields.map((field) => (
-										<ClaimDetails key={field.path} name={field.name} value={field.value} />
-									))}
-								</dl>
-								{entry.alternatives.length > 0 && (
-									<div className="px-4 pt-4 pb-1 -mx-4 border-t border-t-lm-gray-600 dark:border-t-dm-gray-400">
-										<Button
-											variant="link"
-											linkClassName="flex items-center gap-1"
-											aria-label={t('presentCredentialsFlow.overview.switchCredentialAria', {
-												name: entry.selected?.display.name ?? '',
-												count: entry.total,
-											})}
-											onClick={() =>
-												setSwitchCredentialState({
-													id: entry.id,
-													selected: entry.selected,
-													alternatives: entry.alternatives,
-												})
-											}
-										>
-											{t('presentCredentialsFlow.overview.switchCredential')}
-											<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" strokeWidth={2} className="w-6 h-6" aria-hidden="true" >
-												<rect x="4" y="4" width="19" height="14" rx="2" fill="transparent" className="stroke-lm-gray-700 dark:stroke-dm-gray-300" />
-												<rect x="2" y="7" width="19" height="14" rx="2" className="fill-lm-gray-700 dark:fill-dm-gray-300" />
-												<text x="11" y="18" textAnchor="middle" fontSize="12" fontWeight="600" className="fill-white dark:fill-black">
-													{entry.alternatives.length}
-												</text>
-											</svg>
-										</Button>
-									</div>
-								)}
-							</div>
+					{disclosures.map(entry => (
+						<li key={`${review.plan}-${entry.index}`} className="mt-2 border border-lm-gray-700 dark:border-dm-gray-400 rounded-md p-4">
+							{renderSlot(entry)}
 						</li>
 					))}
 				</ul>
+			</div>}
+			{active && <SwitchCredentialPopup
+				options={active.slot.options}
+				selected={active.picks[0]}
+				onClose={() => setSwitching(undefined)}
+				selectCredential={i => setReview(review.select(active.index, i))}
+			/>}
+			{!!slots.length && !complete && <p role="status" className="mt-4 text-sm text-lm-red dark:text-dm-red-light">
+				{transactions.length > 1 ? t('presentCredentialsFlow.overview.multipleTransactions') : t('presentCredentialsFlow.overview.incomplete')}
+			</p>}
+		</FlowScreen>
+	);
+};
+
+const PresentationHeldErrorScreen: FC<Extract<PresentCredentialsFlowView, { status: 'held-error' }>> = ({
+	recipient, error, title, description, onClose,
+}) => {
+	const { t } = useTranslation();
+	return (
+		<FlowScreen buttons={<>
+			<Button variant="primary" size="lg" onClick={() => onClose('return')}>{t('presentCredentialsFlow.error.sendError')}</Button>
+			<Button variant="outline" size="lg" onClick={() => onClose('dismiss')}>{t('common.cancel')}</Button>
+		</>}>
+			<H1 heading={title || t('openIdCallback.vpFlowError.title')} />
+			{description && <p role="alert" className="my-4">{description}</p>}
+			<p>{t('presentCredentialsFlow.error.releaseError')}</p>
+			<div className="mt-4 rounded-md bg-lm-gray-200 p-4 wrap-break-word dark:bg-dm-gray-800">
+				<bdi className="block font-semibold">{recipient}</bdi>
+				<bdi className="mt-1 block text-sm">{error}</bdi>
 			</div>
-			{switchCredentialState && (
-				<SwitchCredentialPopup
-					switchCredentialState={switchCredentialState}
-					setSwitchCredentialState={setSwitchCredentialState}
-					selectCredential={(batchId) => {
-						logger.debug('Switching credential', { batchId });
-						swap(switchCredentialState.id, batchId);
-						setSwitchCredentialState(null);
-					}}
-				/>
-			)}
 		</FlowScreen>
 	);
 };
@@ -339,7 +337,7 @@ const PresentationCompleteScreen: FC<PresentationCompleteScreenProps> = ({
 	const closable = typeof onClose === 'function';
 	const buttons = closable ? (
 		<Button variant="primary" size="lg" onClick={() => onClose()}>
-			{t('common.close')}
+			{result.redirectUri ? t('common.continue') : t('common.close')}
 		</Button>
 	) : undefined;
 
@@ -353,7 +351,8 @@ const PresentationCompleteScreen: FC<PresentationCompleteScreenProps> = ({
 			/>
 			<div className="pt-6 space-y-4" role="status">
 				<h1 className="text-2xl font-bold">{t('presentCredentialsFlow.completed.title')}</h1>
-				<p>{t('presentCredentialsFlow.completed.description', { verifierName: result.verifierName })}</p>
+				<p className="wrap-anywhere">{t('presentCredentialsFlow.completed.description', { verifierName: result.verifierName })}</p>
+				{result.warning && <p role="alert">{result.warning}</p>}
 				<hr className="border-lm-gray-300 dark:border-dm-gray-700" />
 				{!closable && <p>{t('presentCredentialsFlow.completed.redirecting')}</p>}
 			</div>
@@ -376,7 +375,7 @@ const PresentationErrorScreen: FC<PresentationErrorScreenProps> = ({
 		<FlowScreen
 			buttons={
 				<Button variant="primary" size="lg" onClick={state.onClose}>
-					{t('presentCredentialsFlow.error.close')}
+					{state.redirectUri ? t('common.continue') : t('presentCredentialsFlow.error.close')}
 				</Button>
 			}
 		>
@@ -398,10 +397,10 @@ const PresentationErrorScreen: FC<PresentationErrorScreenProps> = ({
 
 const FlowContainer: FC<PropsWithChildren> = ({ children }) => {
 	const { api } = useContext(SessionContext);
-	const { displayName, username } = api.getSession();
+	const session = api?.getSession();
 	return (
 		<div className="relative max-w-[500px] m-auto flex flex-col gap-4 min-h-screen">
-			<Header sticky={false} alwaysVisible username={displayName || username} />
+			<Header sticky={false} alwaysVisible username={session?.displayName || session?.username} />
 			{children}
 		</div>
 	);
@@ -422,7 +421,7 @@ const FlowScreen: FC<PropsWithChildren<{ buttons?: ReactElement }>> = ({
 			<div
 				ref={ref}
 				tabIndex={-1}
-				className="max-w-[500px] mx-6 mb-[25vh] focus:outline-none"
+				className="max-w-[500px] mx-6 mb-[max(25vh,13.5rem)] focus:outline-none"
 			>
 				{children}
 			</div>
@@ -436,98 +435,6 @@ const FlowScreen: FC<PropsWithChildren<{ buttons?: ReactElement }>> = ({
 					{buttons}
 				</div>
 			)}
-		</>
-	);
-};
-
-const Purpose: FC<{ purpose: string }> = ({ purpose }) => {
-	const { t } = useTranslation();
-	const id = useId();
-	const { text, truncated } = truncateByWords(purpose, 40);
-	const [expanded, setExpanded] = useState(false);
-
-	return (
-		<p>
-			<span id={id}>
-				{expanded ? purpose : text}
-			</span>
-			{truncated && (
-				<>
-					{' '}
-					{expanded && <br />}
-					<Button
-						onClick={() => setExpanded(!expanded)}
-						variant='link'
-						aria-expanded={expanded}
-						aria-controls={id}
-					>
-						{expanded ? t('common.showLess') : t('common.showMore')}
-					</Button>
-				</>
-			)}
-		</p>
-	);
-};
-
-const ClaimDetails: FC<{ name?: string; value: unknown }> = ({ name, value }) => {
-	const resolvedValue = (() => {
-		if (value === null || value === undefined) {
-			return '-';
-		}
-
-		if (Array.isArray(value)) {
-			return (
-				<ul>
-					{value.map((item, index) => (
-						<li key={index}>
-							<ClaimDetails value={item} />
-						</li>
-					))}
-				</ul>
-			);
-		}
-
-		if (value instanceof Date) return formatDate(value, 'date');
-
-		const imageSrc = typeof value === 'string'
-			? ensureStringIsImageDataUri(value)
-			: imageBytesToDataUri(value);
-		if (imageSrc) {
-			return <img className="max-w-xs" src={imageSrc} alt={name ?? 'image'} />;
-		}
-
-		if (typeof value === 'object') {
-			return (
-				<table className="text-sm">
-					<tbody>
-						{Object.entries(value).map(([key, val]) => (
-							<tr key={key} className="not-first:mt-1 not-first:pt-1 not-first:border-t not-first:border-t-lm-gray-300 dark:not-first:border-t-dm-gray-700">
-								<td className="font-bold p-1 pr-2">{key}</td>
-								<td className="p-1">
-									{
-										typeof val === 'object' || Array.isArray(val)
-											? <ClaimDetails value={val} />
-											: String(val)
-									}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			);
-		}
-
-		return String(value);
-	})();
-
-
-	return (
-		<>
-			{name && <dt className="font-bold not-first:mt-2 not-first:pt-2">{name}</dt>}
-			{name
-				? <dd className="mt-2 wrap-break-word">{resolvedValue}</dd>
-				: <div className="mt-2 wrap-break-word">{resolvedValue}</div>
-			}
 		</>
 	);
 };

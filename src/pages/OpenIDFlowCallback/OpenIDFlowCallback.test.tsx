@@ -2,11 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, waitFor } from '@testing-library/react';
+import useOID4VCIFlow from '@/hooks/useOID4VCIFlow';
 import OpenIDFlowCallback from './OpenIDFlowCallback';
 
-const { log, flow } = vi.hoisted(() => ({
+const { log, flow, transport } = vi.hoisted(() => ({
+	transport: { wallet: { present: vi.fn() } },
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	flow: {
+		closeIssuance: vi.fn(),
 		handleCredentialOffer: vi.fn(),
 		requestWithPreAuthorization: vi.fn(),
 		handleAuthorizationResponse: vi.fn(),
@@ -15,14 +18,12 @@ const { log, flow } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/logger', () => ({ logger: log, jsonToLog: (value: unknown) => JSON.stringify(value) }));
-vi.mock('@/context/OIDFlowTransportContext', () => ({ useOIDFlowTransport: () => ({ transportReady: true }) }));
 vi.mock('@/context/TenantContext', () => ({ useTenant: () => ({ buildPath: () => '/' }) }));
 vi.mock('react-router', () => ({ Navigate: () => null, useNavigate: () => vi.fn(), useLocation: () => ({ state: null }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useErrorDialog', () => ({ default: () => ({ displayError: vi.fn() }) }));
-vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: () => flow, OID4VCI_FLOW_LOCK: 'oid4vci-flow' }));
-vi.mock('@/hooks/useOID4VPFlow', () => ({ default: () => ({}) }));
-vi.mock('@/context/OpenID4VPContext', () => ({ default: {} }));
+vi.mock('@/hooks/useOID4VCIFlow', () => ({ default: vi.fn(() => flow), OID4VCI_FLOW_LOCK: 'oid4vci-flow' }));
+vi.mock('@/lib/utils/lock', () => ({ withLockOrSteal: (_name: string, task: () => Promise<unknown>) => task() }));
+vi.mock('@/hooks/useWalletCore', () => ({ useWalletCore: () => transport.wallet }));
 vi.mock('@/context/TxCodeInputContext', () => ({
 	useTxCodeInput: () => ({ requestTxCode: vi.fn(), state: { isOpen: false }, handleSubmit: vi.fn(), handleCancel: vi.fn() }),
 }));
@@ -30,16 +31,30 @@ vi.mock('@/components/Popups/TxCodeInputPopup', () => ({ TxCodeInputPopup: () =>
 vi.mock('@/components/Popups/IssuanceWarningPopup', () => ({ default: () => null }));
 vi.mock('@/components/Shared/Spinner', () => ({ default: () => null }));
 vi.mock('@/hooks/useStatusContext', () => ({ useStatusContext: () => ({ blockUpdates: () => () => undefined }) }));
-vi.mock('@/lib/utils/lock', () => ({ withLockOrSteal: (_name: string, task: () => Promise<unknown>) => task() }));
-vi.mock('@/lib/openid-flow/platforms/dc-api', () => ({ DCAPISession: {} }));
 vi.mock('@/components/flows/PresentCredentialsFlow', () => ({
-	ConformantCredentials: {},
-	PresentCredentialsFlow: () => null,
-	usePresentCredentialsFlow: () => ({}),
+	PresentCredentialsFlow: ({ view }: { view: { status: string } }) => <p>{view.status}</p>,
 }));
 
 const SEED = 'ef'.repeat(16);
 const CREDENTIAL = 'eyJhbGciOiJFUzI1NiJ9.issued.credential~disclosure~';
+
+it('opens a link once without the issuance socket and cancels it on account change', async () => {
+	window.history.pushState({}, '', '/cb?client_id=client&request_uri=https%3A%2F%2Fexample.org%2Frequest');
+	const link = window.location.href;
+	const { present } = transport.wallet;
+	present.mockImplementation((_, host) => host.review({ verifier: { id: 'example.org' } }));
+	const page = render(<OpenIDFlowCallback />, { reactStrictMode: true });
+	await page.findByText('request');
+	expect(useOID4VCIFlow).not.toHaveBeenCalled();
+	expect(present).toHaveBeenCalledExactlyOnceWith(link, expect.anything());
+	expect(window.location.search).toBe('');
+
+	transport.wallet = { present: vi.fn() };
+	page.rerender(<OpenIDFlowCallback />);
+	expect(present.mock.calls[0][1].signal.aborted).toBe(true);
+	expect(transport.wallet.present).not.toHaveBeenCalled();
+	expect(page.queryByText('request')).toBeNull();
+});
 
 describe('OpenIDFlowCallback: logging a completed offer', () => {
 	beforeEach(() => {

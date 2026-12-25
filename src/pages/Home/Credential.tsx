@@ -1,10 +1,9 @@
 // External libraries
-import React, { useState, useContext, useEffect, useCallback } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useTranslation, Trans } from 'react-i18next';
 import QRCode from 'react-qr-code';
 import i18n from '@/i18n';
-import { VerifiableCredentialFormat } from 'wallet-common';
 
 // Contexts
 import SessionContext from '@/context/SessionContext';
@@ -43,23 +42,12 @@ const Credential = () => {
 	const [showDeletePopup, setShowDeletePopup] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const screenType = useScreenType();
-	const {
-		generateEngagementQR,
-		startClient,
-		getMdocRequest,
-		sendMdocResponse,
-		terminateSession,
-	} = useMdocAppCommunication();
-	const [showMdocQR, setShowMdocQR] = useState(false);
-	const [mdocQRStatus, setMdocQRStatus] = useState(0); // 0 init; 1 loading; 2 finished;
-	const [shareWithQr, setShareWithQr] = useState(false);
-	const [mdocQRContent, setMdocQRContent] = useState('');
-	const [shareWithQrFilter, setShareWithQrFilter] = useState([]);
 	const navigate = useNavigate();
 	const { t } = useTranslation();
 
 	const { vcEntityList, fetchVcData, removeCredential } = useContext(CredentialsContext);
 	const vcEntity = useVcEntity(fetchVcData, vcEntityList, batchId);
+	const { start, state: sharing, close } = useMdocAppCommunication(vcEntity);
 
 	useEffect(() => {
 		if (vcEntity === undefined) {
@@ -107,67 +95,6 @@ const Credential = () => {
 		setShowDeletePopup(false);
 		void navigate(`${buildPath()}${window.location.search}`, { replace: true });
 	};
-
-	const generateQR = async () => {
-		setMdocQRStatus(0);
-		setMdocQRContent(await generateEngagementQR(vcEntity));
-		setShowMdocQR(true);
-		const client = await startClient();
-		if (!client) {
-			setMdocQRStatus(-1);
-		} else {
-			setMdocQRStatus(1);
-		}
-	};
-
-	const handleMdocRequest = useCallback(async () => {
-		const fields = await getMdocRequest();
-		setShareWithQrFilter(fields);
-		setMdocQRStatus(2);
-	}, [getMdocRequest]);
-
-	const handleMdocResponse = useCallback(async () => {
-		await sendMdocResponse();
-		setMdocQRStatus(4);
-	}, [sendMdocResponse]);
-
-	const consentToShare = () => {
-		setMdocQRStatus(3);
-	};
-
-	const cancelShare = () => {
-		setMdocQRStatus(0);
-		setShowMdocQR(false);
-		terminateSession();
-	};
-
-	useEffect(() => {
-		if (mdocQRStatus === 1) {
-			// Got client
-			handleMdocRequest();
-		} else if (mdocQRStatus === 3) {
-			// Got consent
-			handleMdocResponse();
-		}
-	}, [mdocQRStatus, handleMdocRequest, handleMdocResponse]);
-
-	useEffect(() => {
-		async function shareEligible(vcEntity) {
-			if (!window.nativeWrapper) {
-				setShareWithQr(false);
-				return;
-			}
-			if (vcEntity.format === VerifiableCredentialFormat.MSO_MDOC) {
-				setShareWithQr(true);
-			} else {
-				setShareWithQr(false);
-			}
-		}
-
-		if (vcEntity) {
-			shareEligible(vcEntity);
-		}
-	}, [vcEntity]);
 
 	const infoTabs = [
 		{
@@ -240,11 +167,11 @@ const Credential = () => {
 				)}
 			</div>
 			<div className="px-2 w-full">
-				{shareWithQr && (
+				{start && (
 					<Button
 						variant="primary"
 						additionalClassName="w-full my-2"
-						onClick={generateQR}
+						onClick={start}
 					>
 						{
 							<span className="px-1">
@@ -254,7 +181,7 @@ const Credential = () => {
 						{t('qrShareMdoc.shareUsingQR')}
 					</Button>
 				)}
-				<PopupLayout fullScreen={true} isOpen={showMdocQR}>
+				<PopupLayout fullScreen={true} isOpen={!!sharing}>
 					<div className="flex items-start justify-between mb-2">
 						<h2 className="text-lg font-bold mb-2 text-primary dark:text-white">
 							{t('qrShareMdoc.shareUsingQR')}
@@ -262,37 +189,30 @@ const Credential = () => {
 					</div>
 					<hr className="mb-2 border-t border-primary/80 dark:border-white/80" />
 					<span>
-						{mdocQRStatus === -1 && (
+						{sharing?.status === 'failed' && t('openIdCallback.vpFlowError.description')}
+						{sharing?.status === 'historyFailed' && t('openIdCallback.vpFlowError.historyFailed')}
+						{sharing?.status === 'unavailable' && (
 							<span className="text-lm-gray-800 italic dark:text-dm-gray-200 text-sm mt-2 mb-4">
 								{t('qrShareMdoc.enablePermissions')}
 							</span>
 						)}
-						{mdocQRStatus === 0 && (
+						{sharing?.status === 'qr' && (
 							<div className="flex items-center justify-center">
-								<QRCode value={mdocQRContent} />
+								<QRCode value={sharing.qr} />
 							</div>
 						)}
-						{(mdocQRStatus === 1 || mdocQRStatus === 3) && (
+						{(sharing?.status === 'starting' || sharing?.status === 'sending') && (
 							<span className="text-lm-gray-800 italic dark:text-dm-gray-200 text-sm mt-2 mb-4">
 								{t('qrShareMdoc.communicating')}
 							</span>
 						)}
-						{mdocQRStatus === 2 && (
+						{sharing?.status === 'consent' && (
 							<span className="pb-16">
+								{!sharing.trusted && <strong>{t('openIdCallback.nonTrustedVerifier.title')}</strong>}
 								<p className="text-lm-gray-800 dark:text-dm-gray-200 text-sm mt-2 mb-4">
 									{t('qrShareMdoc.nearbyVerifierRequested')}{' '}
 									<strong>
-										{shareWithQrFilter
-											.map((key) =>
-												key
-													.split('_')
-													.map(
-														(word) =>
-															`${word[0].toUpperCase()}${word.slice(1)}`,
-													)
-													.join(' '),
-											)
-											.join(', ')}
+										{sharing.claims.map(key => key.replaceAll('_', ' ')).join(', ')}
 									</strong>
 								</p>
 								<CredentialImage
@@ -313,23 +233,23 @@ const Credential = () => {
 								<div
 									className={`flex justify-between pt-4 z-10 ${screenType !== 'desktop' && 'fixed bottom-0 left-0 right-0 bg-white dark:bg-dm-gray-800 flex px-6 pb-6 shadow-2xl rounded-t-lg w-auto'}`}
 								>
-									<Button onClick={cancelShare}>{t('common.cancel')}</Button>
-									<Button variant="primary" onClick={consentToShare}>
+									<Button onClick={close}>{t('common.cancel')}</Button>
+									<Button variant="primary" onClick={sharing.approve}>
 										{t('qrShareMdoc.send')}
 									</Button>
 								</div>
 							</span>
 						)}
-						{mdocQRStatus === 4 && (
+						{(sharing?.status === 'success' || sharing?.status === 'historyFailed') && (
 							<span className="flex items-center justify-center mt-10">
 								<BookCheck color="green" size={100} />
 							</span>
 						)}
-						{![1, 2].includes(mdocQRStatus) && (
+						{sharing?.status !== 'consent' && (
 							<div
 								className={`flex justify-end pt-4 z-10 ${screenType !== 'desktop' && 'fixed bottom-0 left-0 right-0 bg-white dark:bg-dm-gray-800 flex px-6 pb-6 shadow-2xl rounded-t-lg w-auto'}`}
 							>
-								<Button variant="primary" onClick={() => setShowMdocQR(false)}>
+								<Button variant="primary" onClick={close}>
 									{t('messagePopup.close')}
 								</Button>
 							</div>

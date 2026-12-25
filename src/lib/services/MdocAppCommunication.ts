@@ -1,306 +1,162 @@
-import { IMdocAppCommunication } from "../interfaces/IMdocAppCommunication";
-import { DataItem, parse } from "@auth0/mdl";
-import { cborDecode, cborEncode, getCborEncodeDecodeOptions, setCborEncodeDecodeOptions } from "@auth0/mdl/lib/cbor";
-import { v4 as uuidv4 } from 'uuid';
-import { decryptMessage, hexToUint8Array, uint8ArrayToBase64Url, deriveSharedSecret, getKey, uint8ArraytoHexString, getSessionTranscriptBytes, getDeviceEngagement, encryptUint8Array } from "../utils/mdocProtocol";
-import { base64url } from "jose";
-import { useCallback, useContext, useMemo, useRef } from "react";
-import SessionContext from "@/context/SessionContext";
-import { toBase64 } from "@/lib/utils";
-import { generateRandomIdentifier } from "../utils/generateRandomIdentifier";
-import { VerifiableCredentialFormat } from "wallet-common";
-import { WalletStateUtils } from "@/services/WalletStateUtils";
-import { logger } from '@/logger';
+import { DataItem, parse } from '@auth0/mdl';
+import { cborDecode, cborEncode } from '@auth0/mdl/lib/cbor';
+import { AuthZENClient } from '@sirosfoundation/authzen-client';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { VerifiableCredentialFormat } from 'wallet-common';
+import { BACKEND_URL } from '@/config';
+import type { ExtendedVcEntity } from '@/context/CredentialsContext';
+import SessionContext from '@/context/SessionContext';
+import { useHttpClient } from '@/hooks/useHttpClient';
+import { DEFAULT_TENANT_ID, getTenantFromUrlPath } from '@/lib/tenant';
+import { fromBase64, fromBase64Url, toBase64 } from '@/lib/utils';
+import { getCredentialType } from '@/lib/utils/getCredentialType';
+import { extractIssuerSignedB64 } from '@/lib/verifiable-credentials/formats/mdoc';
+import { getLeastUsedCredentialInstance } from '@/lib/verifiable-credentials/instances';
+import { presentableCopies } from '@/lib/wallet-core/WalletCore';
+import { WalletStateUtils } from '@/services/WalletStateUtils';
 
-export function useMdocAppCommunication(): IMdocAppCommunication {
-	let ephemeralKeyRef = useRef<CryptoKeyPair | null>(null);
-	const uuid = uuidv4();
-	let deviceEngagementBytesRef = useRef<any>(null);
-	let credentialRef = useRef<any>(null);
-	let sessionDataEncodedRef = useRef<Buffer | null>(null);
-	let fieldsPEXRef = useRef<any[]>([]);
-	let sessionTranscriptBytesRef = useRef<Buffer | null>(null);
-	let skDeviceRef = useRef<CryptoKey>(null);
-	const assumedChunkSize = 512;
+type Sharing =
+	| { status: 'starting' | 'sending' | 'success' | 'failed' | 'unavailable' | 'historyFailed' }
+	| { status: 'qr'; qr: string }
+	| { status: 'consent'; claims: string[]; trusted: boolean; approve(): void };
 
-	const { keystore, api } = useContext(SessionContext);
-	const { updatePrivateData } = api;
-	const { addPresentations, generateDeviceResponseWithProximity } = keystore;
-
-	const storeVerifiablePresentation = useCallback(
-		async (presentation: string, _presentationSubmission: any, usedCredentialId: number, audience: string) => {
-			try {
-				const transactionId = WalletStateUtils.getRandomUint32();
-				const [, newPrivateData, keystoreCommit] = await addPresentations([presentation].map((vpData, _index) => {
-					logger.debug("Presentation: ")
-
-					return {
-						transactionId: transactionId,
-						data: vpData,
-						usedCredentialIds: [usedCredentialId],
-						audience: audience,
-					}
-				}));
-				await updatePrivateData(newPrivateData);
-				await keystoreCommit();
-				logger.debug("Presentations added")
-
-			} catch (e) {
-				logger.debug("Failed to reach server: Presentation history not stored");
-			}
-		},
-		[updatePrivateData, addPresentations]
-	);
-
-
-	const generateEngagementQR = useCallback(async (vcEntity: any) => {
-		const keyPair = await crypto.subtle.generateKey(
-			{
-				name: "ECDH",
-				namedCurve: "P-256", // the named curve for P-256
-			},
-			true, // whether the key is extractable (e.g., can be exported)
-			["deriveKey", "deriveBits"] // can be used for signing and verification
-		);
-		ephemeralKeyRef.current = keyPair;
-
-		const publicKeyJWK = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
-
-		// const uuid =  '00179c7a-eec6-4f88-8646-045fda9ac4d8'
-
-		const deviceEngagement = getDeviceEngagement(uuid, publicKeyJWK);
-
-		const options = getCborEncodeDecodeOptions();
-		options.variableMapSize = true;
-		setCborEncodeDecodeOptions(options);
-		const cbor = cborEncode(deviceEngagement);
-
-		deviceEngagementBytesRef.current = DataItem.fromData(deviceEngagement);
-		credentialRef.current = vcEntity;
-
-		return `mdoc:${uint8ArrayToBase64Url(cbor)}`;
-	}, [uuid]);
-
-	const startClient = useCallback(async (): Promise<boolean> => {
-		/* @ts-ignore */
-		if (window.nativeWrapper) {
-			/* @ts-ignore */
-			await nativeWrapper.bluetoothTerminate(); // Terminate any pending ble connections
-			try {
-				/* @ts-ignore */
-				const client = await window.nativeWrapper.bluetoothCreateClient(uuid);
-				return client;
-			} catch (e) {
-					logger.debug(e);
-					/* @ts-ignore */
-					logger.debug(await nativeWrapper.bluetoothStatus());
-					logger.debug("Could not initialize BLE client");
-				return false;
-			}
-		}
-		return false;
-	}, [uuid]);
-
-	const getMdocRequest = useCallback(async (): Promise<string[]> => {
-		let aggregatedData = [];
-		/* @ts-ignore */
-		if (window.nativeWrapper) {
-			logger.debug("Created BLE client");
-			try {
-				let dataReceived = [1];
-				while (dataReceived[0] === 1) {
-					/* @ts-ignore */
-					dataReceived = JSON.parse(await window.nativeWrapper.bluetoothReceiveFromServer());
-					// this.assumedChunkSize = Math.max(this.assumedChunkSize, dataReceived.length);
-					aggregatedData = [...aggregatedData, ...dataReceived.slice(1)];
-				}
-			} catch (e) {
-				logger.debug("Error receiving");
-				logger.debug(e);
-			}
-		}
-		logger.debug('Assumed chunk size: ', assumedChunkSize);
-		const sessionMessage = uint8ArraytoHexString(new Uint8Array(aggregatedData));
-		const decoded = cborDecode(hexToUint8Array(sessionMessage));
-		const readerKey = decoded.get('eReaderKey');
-		const verifierData = decoded.get('data');
-		const coseKey = cborDecode(new Uint8Array(readerKey.buffer));
-		const verifierJWK = {
-			kty: "EC",
-			alg: "ECDH",
-			crv: "P-256",
-			x: uint8ArrayToBase64Url(coseKey.get(-2)),
-			y: uint8ArrayToBase64Url(coseKey.get(-3))
-		}
-		const verifierPublicKey = await crypto.subtle.importKey("jwk", verifierJWK, { name: "ECDH", namedCurve: "P-256" }, true, []);
-		sessionTranscriptBytesRef.current = getSessionTranscriptBytes(
-			deviceEngagementBytesRef.current, // DeviceEngagementBytes
-			decoded.get('eReaderKey'), // EReaderKeyBytes
-		);
-		const zab = await deriveSharedSecret(ephemeralKeyRef.current.privateKey, verifierPublicKey);
-		const salt = await crypto.subtle.digest("SHA-256", sessionTranscriptBytesRef.current);
-		skDeviceRef.current = await getKey(zab, salt, "SKDevice");
-		const skReader = await getKey(zab, salt, "SKReader");
-		const iv = new Uint8Array([
-			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // identifier
-			0x00, 0x00, 0x00, 0x01 // message counter
-		]);
-
-		let decryptedVerifierData;
-		try {
-			decryptedVerifierData = await decryptMessage(skReader, iv, verifierData, true);
-		} catch (e) {
-			logger.debug(e);
-		}
-		const fieldKeys: string[] = [];
-		if (decryptedVerifierData) {
-			const mdocRequestDecoded = cborDecode(decryptedVerifierData);
-			const fields: Map<string, boolean> = mdocRequestDecoded.get("docRequests")[0].get("itemsRequest").data.get("nameSpaces").get("eu.europa.ec.eudi.pid.1");
-
-			const fieldsPEX = [];
-			fields.forEach((value, key) => {
-				fieldKeys.push(key);
-				fieldsPEX.push({
-					"name": key,
-					"path": [
-						`$['eu.europa.ec.eudi.pid.1']['${key}']`
-					],
-					"intent_to_retain": value
-				},)
-			})
-			fieldsPEXRef.current = fieldsPEX;
-		}
-
-		return fieldKeys;
+// The native SDK owns engagement, reader authentication, BLE and delivery.
+// A session is scoped to the one card opened by the user and one approval.
+export function useMdocAppCommunication(card: ExtendedVcEntity | null) {
+	const session = useContext(SessionContext);
+	const httpClient = useHttpClient();
+	const epoch = session.keystore.getWalletSession();
+	const latest = useRef({ session, card });
+	latest.current = { session, card };
+	const [state, setState] = useState<Sharing | null>(null);
+	const stop = useRef<() => void>(undefined);
+	const close = useCallback(() => {
+		stop.current?.();
+		setState(null);
 	}, []);
+	useEffect(() => close, [close, epoch, card?.batchId]);
 
-	const sendMdocResponse = useCallback(async (): Promise<void> => {
-		const fullPEX = {
-			"id": "MdocPID",
-			"title": "MDOC PID",
-			"description": "Placeholder description",
-			"input_descriptors": [
-				{
-					"id": "eu.europa.ec.eudi.pid.1",
-					"format": {
-						"mso_mdoc": {
-							"alg": [
-								"ES256"
-							]
-						},
+	const bridge = window.top === window ? window.nativeWrapper : undefined;
+	function selected() {
+		const { session: { keystore }, card: current } = latest.current;
+		const wallet = keystore.getCalculatedWalletState();
+		if (!wallet || !current || epoch == null || epoch !== keystore.getWalletSession() ||
+			current.format !== VerifiableCredentialFormat.MSO_MDOC || current.isExpired ||
+			!wallet.credentials.some(c => c.credentialId === current.credentialId && c.data === current.data)) return;
+		const copy = getLeastUsedCredentialInstance(current.batchId, [current], wallet);
+		if (copy && presentableCopies(wallet, [current]).includes(copy)) return copy;
+	}
+
+	async function start() {
+		const copy = selected();
+		if (!copy || stop.current) return;
+		const { credentialId: id, batchId, format, data } = copy;
+		const docType = getCredentialType(card.parsedCredential);
+		const on: typeof bridge.onProximityRequest = bridge.onProximityRequest.bind(bridge);
+		let deny: (() => void) | undefined;
+		let approved: string[] | undefined;
+		let signing: 'pending' | 'signed' | undefined;
+		function active() {
+			if (stop.current !== end) return false;
+			const current = selected();
+			return current?.credentialId === id && current.data === data && current.kid === copy.kid;
+		}
+		const timer = setTimeout(() => end('failed'), 120_000);
+		function end(status?: 'failed' | 'unavailable') {
+			if (stop.current !== end) return;
+			stop.current = undefined;
+			clearTimeout(timer);
+			deny?.();
+			remove.forEach(off => off());
+			void bridge.proximityStop({}).catch(() => {});
+			if (status) setState({ status });
+		}
+
+		const remove = [
+			// A one-copy native family needs a representative at index zero.
+			on('credentials', () => active() ? [{ id, format, raw: data, batch_id: batchId, instance_id: 0 }] : []),
+			on('readerTrust', async ({ x5chain }) => {
+				if (!active()) return { trusted: false };
+				const hash = await crypto.subtle.digest('SHA-256', Uint8Array.from(fromBase64(x5chain[0])));
+				const id = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+				const client = new AuthZENClient({
+					httpClient, tenantId: getTenantFromUrlPath() ?? DEFAULT_TENANT_ID, baseUrl: BACKEND_URL,
+					getAuthToken: async () => {
+						const token = await session.authTokens.ensureBackendToken();
+						if (!active()) throw new Error('Presentation ended');
+						return token.raw;
 					},
-					"constraints": {
-						"limit_disclosure": "required",
-						"fields": fieldsPEXRef.current
-					}
+				});
+				const result = await client.evaluate({
+					subject: { type: 'key', id }, resource: { type: 'x5c', id, key: x5chain }, action: { name: 'mdoc-reader-auth' },
+				});
+				return { trusted: active() && result.ok && result.value.decision === true };
+			}),
+			on('consent', request => {
+				const { requestedClaims: claims, families, readerTrust } = request;
+				if (!active() || deny || request.docType !== docType || !claims.length ||
+					!families.some(f => f.credentialId === id)) return { approved: false };
+				return new Promise(resolve => {
+					deny = () => resolve({ approved: false });
+					setState({ status: 'consent', claims, trusted: readerTrust?.trusted === true, approve() {
+						if (approved) return;
+						if (!active()) return end('failed');
+						approved = claims;
+						setState({ status: 'sending' });
+						resolve({ approved: true, credentialId: id });
+					} });
+				});
+			}),
+			on('sign', async ({ credentialId, disclosedClaims, sessionTranscript }) => {
+				if (!active() || signing || credentialId !== id || !approved ||
+					JSON.stringify(approved) !== JSON.stringify(disclosedClaims)) throw new Error('No matching approval');
+				signing = 'pending';
+				const issuerSigned = cborDecode(fromBase64Url(extractIssuerSignedB64(data)));
+				const mdoc = parse(cborEncode({ version: '1.0', documents: [{ docType, issuerSigned }], status: 0 }));
+				const namespaces = mdoc.documents[0].issuerSigned.nameSpaces;
+				const fields = disclosedClaims.map(name => {
+					// Native supplies flat identifiers. Never guess between two namespaces.
+					const matches = Object.keys(namespaces).filter(ns => namespaces[ns].some(item => item.elementIdentifier === name));
+					if (matches.length !== 1 || /'/.test(matches[0] + name)) throw new Error('Cannot resolve requested claim');
+					return { path: [`$['${matches[0]}']['${name}']`] };
+				});
+				const definition = { input_descriptors: [{ id: docType, constraints: { fields } }] };
+				// Kotlin sends the bare array. mdl requires SessionTranscriptBytes (tag 24).
+				const transcript = cborEncode(new DataItem({ buffer: fromBase64(sessionTranscript) }));
+				const { deviceResponseMDoc } = await latest.current.session.keystore.generateDeviceResponseWithProximity(mdoc, definition, transcript);
+				if (!active()) throw new Error('Presentation ended');
+				const deviceResponse = toBase64(Uint8Array.from(deviceResponseMDoc.encode()));
+				signing = 'signed';
+				return { deviceResponse };
+			}),
+			on('complete', async ({ success }) => {
+				if (!success || signing !== 'signed' || !active()) return end('failed');
+				end();
+				const { keystore, api } = latest.current.session;
+				setState({ status: 'success' });
+				try {
+					const [, encrypted, commit] = await keystore.addPresentations([{
+						transactionId: WalletStateUtils.getRandomUint32(), audience: 'Proximity Mode', usedCredentialIds: [id], data: '',
+					}]);
+					if (epoch !== keystore.getWalletSession()) return;
+					await api.updatePrivateData(encrypted);
+					await commit();
+				} catch {
+					setState(s => s?.status === 'success' ? { status: 'historyFailed' } : s);
 				}
-			]
+			}),
+		];
+		stop.current = end;
+		setState({ status: 'starting' });
+		try {
+			const { mdocUri } = await bridge.proximityStart({ mode: 'peripheral' });
+			if (!active() || !mdocUri?.startsWith('mdoc:')) return end('failed');
+			setState(s => s?.status === 'starting' ? { status: 'qr', qr: mdocUri } : s);
+		} catch {
+			end('unavailable');
 		}
+	}
 
-		// const presentationDefinition = fullPEX;
-		const credentialBytes = base64url.decode(credentialRef.current.data);
-		const issuerSigned = cborDecode(credentialBytes);
-		// const descriptor = presentationDefinition.input_descriptors.filter((desc) => desc.id === descriptor_id)[0];
-		const descriptor = { "id": "eu.europa.ec.eudi.pid.1" }
-		const m = {
-			version: '1.0',
-			documents: [new Map([
-				['docType', descriptor.id],
-				['issuerSigned', issuerSigned]
-			])],
-			status: 0
-		};
-		const options = getCborEncodeDecodeOptions();
-		options.variableMapSize = true;
-		setCborEncodeDecodeOptions(options);
-		const encoded = cborEncode(m);
-		const mdoc = parse(encoded);
-
-		const { deviceResponseMDoc } = await generateDeviceResponseWithProximity(mdoc, fullPEX, sessionTranscriptBytesRef.current);
-
-		// encrypt mdoc response
-		const ivEncryption = new Uint8Array([
-			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, // identifier
-			0x00, 0x00, 0x00, 0x01 // message counter
-		]);
-
-		const { ciphertext } = (await encryptUint8Array(skDeviceRef.current, deviceResponseMDoc.encode(), ivEncryption));
-		const encryptedMdoc = ciphertext;
-
-		const sessionData = {
-			data: new Uint8Array(encryptedMdoc),
-			// data: encryptedMdoc,
-			status: 20
-		}
-
-		sessionDataEncodedRef.current = cborEncode(sessionData);
-
-		if (sessionDataEncodedRef.current) {
-			let toSendBytes = Array.from(sessionDataEncodedRef.current);
-			while (toSendBytes.length > (assumedChunkSize - 1)) {
-				const chunk = [1, ...toSendBytes.slice(0, (assumedChunkSize - 1))]
-				/* @ts-ignore */
-				await nativeWrapper.bluetoothSendToServer(JSON.stringify(chunk));
-				toSendBytes = toSendBytes.slice((assumedChunkSize - 1));
-			}
-			/* @ts-ignore */
-			await nativeWrapper.bluetoothSendToServer(JSON.stringify([0, ...toSendBytes]));
-
-			const presentationSubmission = {
-				id: generateRandomIdentifier(8),
-				definition_id: fullPEX.id,
-				descriptor_map: [
-					{
-						id: fullPEX.input_descriptors[0].id,
-						format: VerifiableCredentialFormat.MSO_MDOC,
-						path: `$`
-					}
-				],
-			};
-
-			const presentations = "b64:" + toBase64(new TextEncoder().encode(base64url.encode((deviceResponseMDoc.encode()))));
-			await storeVerifiablePresentation(presentations, presentationSubmission, credentialRef.current.credentialId, "Proximity Mode");
-		}
-
-		/* @ts-ignore */
-		await nativeWrapper.bluetoothTerminate();
-		return;
-	}, [generateDeviceResponseWithProximity, storeVerifiablePresentation]);
-
-	const terminateSession = useCallback(
-		async (): Promise<void> => {
-			const sessionData = {
-				data: new Uint8Array([]),
-				status: 20
-			}
-
-			const options = getCborEncodeDecodeOptions();
-			options.variableMapSize = true;
-			setCborEncodeDecodeOptions(options);
-			const sessionDataEncoded = cborEncode(sessionData);
-			/* @ts-ignore */
-			await nativeWrapper.bluetoothSendToServer(JSON.stringify([0, ...sessionDataEncoded]));
-
-			/* @ts-ignore */
-			await nativeWrapper.bluetoothTerminate();
-		},
-		[],
-	);
-
-	return useMemo(
-		() => ({
-			generateEngagementQR,
-			startClient,
-			getMdocRequest,
-			sendMdocResponse,
-			terminateSession
-		}),
-		[
-			generateEngagementQR,
-			startClient,
-			getMdocRequest,
-			sendMdocResponse,
-			terminateSession
-		]
-	);
+	const supported = bridge?.proximityStart && bridge.proximityStop && bridge.onProximityRequest && selected();
+	return { start: supported ? start : undefined, state, close };
 }

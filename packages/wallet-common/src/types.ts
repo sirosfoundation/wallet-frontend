@@ -1,5 +1,5 @@
 import { CredentialParsingError } from "./error";
-import { ClaimMetadataEntry } from "./schemas/SdJwtVcTypeMetadataSchema";
+import { ClaimMetadataEntry, type TypeMetadata } from "./schemas/SdJwtVcTypeMetadataSchema";
 
 export enum VerifiableCredentialFormat {
 	VC_SDJWT = "vc+sd-jwt",
@@ -62,7 +62,8 @@ export type MetadataWarning = {
 export type CredentialClaimPath = Array<string>;
 
 export type FriendlyNameCallback = (
-	preferredLangs?: string[]
+	preferredLangs?: string[],
+	localizedFallback?: string,
 ) => Promise<string | null>;
 
 export type ImageDataUriCallback = (
@@ -89,13 +90,16 @@ export type TypeMetadataResult = {
 	claims?: Array<AugmentedClaimMetadataEntry>;
 };
 
+type TransactionMetadata = Pick<TypeMetadata, 'category' | 'transaction_data_types'>;
+
 export type ParsedCredential = {
 	metadata: {
 		credential: {
 			format: VerifiableCredentialFormat.VC_SDJWT | VerifiableCredentialFormat.DC_SDJWT,
 			vct: string,
 			name: FriendlyNameCallback,
-			TypeMetadata: TypeMetadataResult,
+			TypeMetadata: TypeMetadataResult & TransactionMetadata,
+			configurationMetadata?: TransactionMetadata,
 			image: {
 				dataUri: ImageDataUriCallback,
 			},

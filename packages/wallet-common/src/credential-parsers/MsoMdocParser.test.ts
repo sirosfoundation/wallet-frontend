@@ -1,6 +1,8 @@
 
 
 import { assert, expect, describe, it, vi } from "vitest";
+import { cborDecode, cborEncode } from "@auth0/mdl/lib/cbor";
+import { base64url } from "jose";
 import { Context } from "../interfaces";
 import { MsoMdocParser, cborToPlain } from './MsoMdocParser';
 import { defaultHttpClient } from "../defaultHttpClient";
@@ -51,6 +53,17 @@ const context: Context = {
 const httpClient = defaultHttpClient;
 
 describe("The MsoMdocParser", () => {
+
+	it("reads an IssuerSigned containing only issuerAuth", async () => {
+		const { parse } = MsoMdocParser({ httpClient, context });
+		const signed = cborDecode(base64url.decode(issuerSignedB64U));
+		const rawCredential = base64url.encode(cborEncode(new Map([["issuerAuth", signed.get("issuerAuth")]])));
+		const result = await parse({ rawCredential });
+		assert(result.success);
+		assert(result.value.metadata.credential.format === VerifiableCredentialFormat.MSO_MDOC);
+		expect(result.value.metadata.credential.doctype).toBe("eu.europa.ec.eudi.pid.1");
+		expect(result.value.signedClaims).toEqual({});
+	});
 
 
 	it("should parse a Base64-URL-encoded IssuerSigned object in mso_mdoc format", async () => {

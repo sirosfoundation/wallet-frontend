@@ -1,5 +1,6 @@
 // External libraries
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 // Components
 import Slider from '../Shared/Slider';
@@ -15,6 +16,9 @@ import { BookCheck } from 'lucide-react';
 const HistoryDetailContent = ({ historyItem }) => {
 	const [currentSlide, setCurrentSlide] = React.useState(1);
 	const screenType = useScreenType();
+	const { t } = useTranslation();
+	const credentials = historyItem.filter(item => item.parsedCredential);
+	if (!historyItem.length) return null;
 
 	const renderSlideContent = (vcEntity, index) => (
 		<div
@@ -34,19 +38,24 @@ const HistoryDetailContent = ({ historyItem }) => {
 					<p className='text-sm text-lm-gray-800 dark:text-dm-gray-200'>{formatDate(historyItem[0].presentation.presentationTimestampSeconds)}</p>
 				</div>
 			</div>
-			<div>
+			{credentials.length < historyItem.length && (
+				<p className="px-2 mb-4 text-lm-gray-800 dark:text-dm-gray-200">
+					{t('history.detailsUnavailable')}
+				</p>
+			)}
+			{credentials.length > 0 && (
 				<Slider
-					items={historyItem} // note: a HistoryItem is an array of presentations that happened in a single OpenID4VP transaction
+					items={credentials}
 					renderSlideContent={renderSlideContent}
 					onSlideChange={(currentIndex) => setCurrentSlide(currentIndex + 1)}
 					className='px-2'
 				/>
-			</div>
+			)}
 
 			{/* Render details of the currently selected credential */}
-			{historyItem[currentSlide - 1] && (
+			{credentials[currentSlide - 1] && (
 				<div className={`pt-5 ${screenType !== 'mobile' ? 'overflow-y-auto items-center custom-scrollbar max-h-[30vh]' : ''} `}>
-					<CredentialInfo parsedCredential={historyItem[currentSlide - 1].parsedCredential} />
+					<CredentialInfo parsedCredential={credentials[currentSlide - 1].parsedCredential} />
 				</div>
 			)}
 		</div>

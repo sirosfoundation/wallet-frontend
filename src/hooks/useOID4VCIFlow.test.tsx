@@ -16,13 +16,13 @@ const { transport } = vi.hoisted(() => ({
 	transport: {
 		releaseFlow: vi.fn(),
 		startOID4VCIFlow: vi.fn(),
-		isConnected: vi.fn().mockReturnValue(true),
 	},
 }));
 
-vi.mock('@/context/OIDFlowTransportContext', () => ({
-	useOIDFlowTransportSafe: () => ({ transport, transportType: 'websocket' }),
-}));
+vi.mock('./useIssuanceTransport', () => {
+	const session = { socket: transport, connect: async () => transport, close: vi.fn() };
+	return { useIssuanceTransport: () => session };
+});
 
 vi.mock('@/lib/services/OpenID4VCIHelper', () => ({
 	useOpenID4VCIHelper: () => ({ getCredentialIssuerMetadata: vi.fn() }),

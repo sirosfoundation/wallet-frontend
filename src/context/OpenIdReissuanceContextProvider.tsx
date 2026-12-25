@@ -25,7 +25,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 	const { isLoggedIn, keystore } = useContext(SessionContext);
 	const { vcEntityList } = useContext(CredentialsContext);
 
-	const { refreshCredential, handleReceivedCredentials } = useOID4VCIFlow();
+	const { refreshCredential, handleReceivedCredentials, closeIssuance } = useOID4VCIFlow();
 
 	const [reissuer, setReissuer] = useState<OpenIdReissuer | null>(null);
 
@@ -44,7 +44,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 			const unblockUpdates = blockUpdates('oid4vci-reissue');
 
 			try {
-				const refreshResult = await refreshCredential(batchId);
+				const refreshResult = await refreshCredential(batchId, signal);
 				if (signal.aborted) return false;
 				if (!refreshResult.success || !refreshResult?.credentials?.length) {
 					logger.warn('Failed to refresh credentials');
@@ -72,6 +72,7 @@ export const OpenIdReissuanceContextProvider: FC<PropsWithChildren> = ({
 
 				return true;
 			} finally {
+				closeIssuance();
 				unblockUpdates();
 			}
 		};

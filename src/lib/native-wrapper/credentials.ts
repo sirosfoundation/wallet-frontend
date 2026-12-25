@@ -1,174 +1,47 @@
-import { ExtendedVcEntity } from '@/context/CredentialsContext';
-import {
-	CredentialDisplayProperties,
-	CredentialRegistryEntry,
-	SdJwtClaim,
-	SdJwtRegistryEntry,
-	MdocRegistryEntry,
-	MdocField,
-} from './types';
-import {
-	shapeCredential,
-	extractAvailableClaims,
-} from '@/lib/services/CredentialMatchingService';
-import { getElementPropValue } from '@/lib/utils';
-import { getCredentialType } from '../utils/getCredentialType';
+import i18n from '@/i18n';
+import type { ExtendedVcEntity } from '@/context/CredentialsContext';
+import type { CredentialRegistryEntry } from './types';
+import type { WalletCore } from '../wallet-core/WalletCore';
 
-const REGISTRY_RESERVED_CLAIMS = new Set([
-	'iss',
-	'iat',
-	'exp',
-	'nbf',
-	'vct',
-	'cnf',
-	'jti',
-	'status',
-	'arf',
-	'vct#integrity',
-	'trust_anchor',
-]);
-
-/**
- * Prepare credentials for native wrapper consumption by shaping them into
- * a registry format.
- */
+/** Register the shape of an eligible copy, even when the visible copy has already been used. */
 export async function prepareCredentialsForNativeWrapper(
 	credentials: ExtendedVcEntity[],
-	preferredLangs: string[] = ['en-US'],
+	language: string,
+	locales: string[],
+	core: WalletCore,
 ): Promise<CredentialRegistryEntry[]> {
 	const entries: CredentialRegistryEntry[] = [];
+	const cards = await core.picker();
 
-	for (const credential of credentials) {
-		const shaped = shapeCredential(credential);
-		if (!shaped) continue;
-
-		const display = await getCredentialDisplayInfo(credential, preferredLangs);
-
-		const metadataByPath = getMetadataByPath(credential);
-
-		entries.push(
-			(shaped.credential_format === 'mso_mdoc'
-				? shapeMdocEntry
-				: shapeJwtClaims)(credential, shaped, metadataByPath, display),
-		);
+	for (const copy of credentials) {
+		const { batchId, parsedCredential } = copy;
+		const card = copy.instances.map(i => cards.get(String(i.credentialId))).find(Boolean);
+		if (!card) continue;
+		const { type, ancestors, systems, ordinary, subtitles, claimLabels } = card;
+		const { credential, issuer } = parsedCredential.metadata;
+		const id = String(batchId);
+		// Android can relabel a stored picker entry while the wallet is locked.
+		const titles = { ...card.titles };
+		for (const locale of new Set([language, ...locales])) {
+			const fallback = i18n.t('pageCredentials.addCard.title', { lng: locale });
+			titles[locale] ||= card.titles[locale.split('-')[0]] || card.titles[''] || (await credential.name?.([locale, locale.split('-')[0], 'en'], fallback)) || fallback;
+		}
+		for (const { path, display } of credential.TypeMetadata?.claims ?? []) {
+			const key = JSON.stringify(path);
+			if (!claimLabels[key]) continue;
+			for (const { locale, label } of display ?? []) claimLabels[key][locale] ||= label;
+		}
+		const display = {
+			title: titles[language], titles, claimLabels, subtitles,
+			subtitle: getReadableIssuerName(issuer?.name) || null,
+		};
+		const shape = { systems, ordinary };
+		entries.push('doctype' in credential
+			? { format: 'mdoc', id, docType: type, shape, display }
+			: { format: 'sd-jwt', id, verifiableCredentialType: type, ancestors, shape, display });
 	}
 
 	return entries;
-}
-
-async function getCredentialDisplayInfo(
-	credential: ExtendedVcEntity,
-	preferredLangs: string[],
-): Promise<CredentialDisplayProperties> {
-	const credentialNameFn =
-		credential.parsedCredential?.metadata?.credential?.name;
-	const title = credentialNameFn
-		? await credentialNameFn(preferredLangs)
-		: getCredentialType(credential.parsedCredential) || 'Credential';
-	const issuerName = getReadableIssuerName(
-		credential.parsedCredential?.metadata?.issuer?.name,
-	);
-
-	return {
-		title: title ?? 'Credential',
-		subtitle: issuerName ? `Issued by ${issuerName}` : undefined,
-	};
-}
-
-function getMetadataByPath(
-	credential: ExtendedVcEntity,
-): Map<string, { locale: string; label: string }[]> {
-	const metadataByPath = new Map<string, { locale: string; label: string }[]>();
-	const claimMetadata =
-		credential.parsedCredential?.metadata?.credential?.TypeMetadata?.claims ??
-		[];
-
-	for (const claim of claimMetadata) {
-		if (Array.isArray(claim.path) && Array.isArray(claim.display)) {
-			metadataByPath.set(claim.path.join('.'), claim.display);
-		}
-	}
-
-	return metadataByPath;
-}
-
-function shapeMdocEntry(
-	credential: ExtendedVcEntity,
-	shaped: any,
-	metadataByPath: Map<string, { locale: string; label: string }[]>,
-	display: CredentialDisplayProperties,
-): MdocRegistryEntry {
-	const fields: MdocField[] = [];
-
-	for (const [namespace, elements] of Object.entries(shaped.namespaces)) {
-		for (const [element, value] of Object.entries(elements as object)) {
-			const identifier = element;
-			const displayLabels: Record<string, string> = {};
-			const meta = metadataByPath.get([namespace, identifier].join('.'));
-
-			if (meta) {
-				for (const d of meta) {
-					if (d.locale && d.label) {
-						displayLabels[d.locale] = d.label;
-					}
-				}
-			}
-
-			if (Object.keys(displayLabels).length < 1) {
-				displayLabels['en'] = humanReadableClaimFromPath(identifier);
-			}
-
-			fields.push({ namespace, identifier, value, display: displayLabels });
-		}
-	}
-
-	return {
-		format: 'mdoc',
-		id: String(credential.batchId),
-		docType: shaped.doctype,
-		fields,
-		display,
-	};
-}
-
-function shapeJwtClaims(
-	credential: ExtendedVcEntity,
-	shaped: any,
-	metadataByPath: Map<string, { locale: string; label: string }[]>,
-	display: CredentialDisplayProperties,
-): SdJwtRegistryEntry {
-	const signedClaims = credential.parsedCredential?.signedClaims ?? {};
-
-	const availableClaims = extractAvailableClaims(credential).filter((claim) => {
-		const rootKey = claim.split('.')[0];
-		return !REGISTRY_RESERVED_CLAIMS.has(rootKey);
-	});
-
-	const claims: SdJwtClaim[] = [];
-
-	for (const claimPath of availableClaims) {
-		const value = getElementPropValue(signedClaims, claimPath);
-		const displayLabels: Record<string, string> = {};
-		const meta = metadataByPath.get(claimPath);
-
-		if (meta) {
-			for (const d of meta) {
-				if (d.locale && d.label) {
-					displayLabels[d.locale] = d.label;
-				}
-			}
-		}
-
-		claims.push({ path: claimPath, value, display: displayLabels });
-	}
-
-	return {
-		format: 'sd-jwt',
-		id: String(credential.batchId),
-		verifiableCredentialType: shaped.vct,
-		claims,
-		display,
-	};
 }
 
 /**
@@ -185,10 +58,4 @@ function getReadableIssuerName(raw: string | undefined): string | undefined {
 			.trim();
 
 	return findAttribute('O') || findAttribute('CN') || raw;
-}
-
-function humanReadableClaimFromPath(path: string): string {
-	const parts = path.split('.');
-	const lastPart = parts.at(-1) ?? path;
-	return lastPart.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }

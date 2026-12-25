@@ -1,19 +1,4 @@
-/**
- * Tests for OID4VCI §11 credential notification across transports.
- *
- * Covers:
- * - dispatchCredentialNotifications utility function
- * - NullOIDFlowTransport.sendCredentialNotification (no-op)
- * - OIDFlowDirectTransport.sendCredentialNotification (no-op)
- * - OIDFlowHttpProxyTransport.sendCredentialNotification (no-op)
- * - OIDFlowTransportWithRetry delegate
- */
-
 import { describe, it, expect, vi } from 'vitest';
-import { OIDFlowTransportWithRetry } from '../decorators/OIDFlowTransportWithRetry';
-import { NullOIDFlowTransport } from '../types/IOIDFlowTransport';
-import { OIDFlowDirectTransport } from '../transports/OIDFlowDirectTransport';
-import { OIDFlowHttpProxyTransport } from '../transports/OIDFlowHttpProxyTransport';
 import { dispatchCredentialNotifications } from '../utils/credentialNotifications';
 
 // ─── dispatchCredentialNotifications ──────────────────────────────────────────
@@ -78,67 +63,5 @@ describe('dispatchCredentialNotifications', () => {
 		);
 		expect(transport.sendCredentialNotification).toHaveBeenCalledTimes(1);
 		expect(transport.sendCredentialNotification).toHaveBeenCalledWith('flow-42', 'notif-1', 'credential_accepted');
-	});
-});
-
-// ─── NullOIDFlowTransport ─────────────────────────────────────────────────────
-
-describe('NullOIDFlowTransport.sendCredentialNotification', () => {
-	it('is a no-op and does not throw', () => {
-		const t = new NullOIDFlowTransport();
-		expect(() => {
-			t.sendCredentialNotification('f', 'n', 'credential_accepted');
-		}).not.toThrow();
-	});
-});
-
-// ─── OIDFlowDirectTransport ───────────────────────────────────────────────────
-
-describe('OIDFlowDirectTransport.sendCredentialNotification', () => {
-	it('is a no-op and does not throw', () => {
-		const t = new OIDFlowDirectTransport();
-		expect(() => {
-			t.sendCredentialNotification('flow-1', 'notif-1', 'credential_accepted');
-		}).not.toThrow();
-	});
-});
-
-// ─── OIDFlowHttpProxyTransport ────────────────────────────────────────────────
-
-describe('OIDFlowHttpProxyTransport.sendCredentialNotification', () => {
-	it('is a no-op and does not throw', () => {
-		const mockHttpClient = {
-			get: vi.fn(),
-			post: vi.fn(),
-			put: vi.fn(),
-			delete: vi.fn(),
-		} as any;
-		const t = new OIDFlowHttpProxyTransport(mockHttpClient);
-		expect(() => {
-			t.sendCredentialNotification('flow-1', 'notif-1', 'credential_accepted');
-		}).not.toThrow();
-	});
-});
-
-// ─── OIDFlowTransportWithRetry ────────────────────────────────────────────────
-
-describe('OIDFlowTransportWithRetry.sendCredentialNotification', () => {
-	it('delegates to inner transport', () => {
-		const inner = {
-			connect: vi.fn(),
-			disconnect: vi.fn(),
-			isConnected: vi.fn(() => true),
-			startOID4VCIFlow: vi.fn(),
-			startOID4VPFlow: vi.fn(),
-			request: vi.fn(),
-			onProgress: vi.fn(() => () => {}),
-			onError: vi.fn(() => () => {}),
-			sendCredentialNotification: vi.fn(),
-		};
-		const retry = new OIDFlowTransportWithRetry(inner as any);
-		retry.sendCredentialNotification('flow-1', 'notif-1', 'credential_accepted');
-		expect(inner.sendCredentialNotification).toHaveBeenCalledWith(
-			'flow-1', 'notif-1', 'credential_accepted',
-		);
 	});
 });

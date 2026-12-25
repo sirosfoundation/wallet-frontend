@@ -2,6 +2,7 @@ import { CredentialParsingError } from "../error";
 import { Context, CredentialParser, HttpClient, CredentialIssuerInfo } from "../interfaces";
 import { DataItem, DeviceSignedDocument, parse } from "@auth0/mdl";
 import { fromBase64Url } from "../utils/util";
+import { isMdoc } from "../utils/detectCredentialFormat";
 import { FriendlyNameCallback, ImageDataUriCallback, ParsedCredential, VerifiableCredentialFormat, TypeMetadataResult, RenderingCallback } from "../types";
 import { cborDecode, cborEncode } from "@auth0/mdl/lib/cbor";
 import { IssuerSigned } from "@auth0/mdl/lib/mdoc/model/types";
@@ -21,24 +22,6 @@ import { CredentialRenderingService } from "../rendering";
 type IssuerMetadata = z.infer<typeof OpenidCredentialIssuerMetadataSchema>;
 
 export function MsoMdocParser(args: { context: Context, httpClient: HttpClient, authzenClient?: IAuthZENClient }): CredentialParser {
-
-	function canParseMsoMdoc(raw: unknown): raw is string {
-
-		if (typeof raw !== "string") return false;
-
-		const bytes = fromBase64Url(raw);
-		if (
-			(bytes[0] === 0xA2 && bytes[1] === 0x6A) ||
-			(bytes[0] === 0xB9 && bytes[1] === 0x00) ||
-			(bytes[0] === 0xA3 && bytes[1] === 0x67) ||
-			(bytes[0] === 0xA3 && bytes[1] === 0x66) ||
-			(bytes[0] === 0xA3 && bytes[1] === 0x69)
-		) {
-			return true;
-		}
-
-		return false;
-	}
 
 	function extractValidityInfo(issuerSigned: IssuerSigned): { validUntil?: Date, validFrom?: Date, signed?: Date } {
 		return issuerSigned.issuerAuth.decodedPayload.validityInfo;
@@ -166,7 +149,9 @@ export function MsoMdocParser(args: { context: Context, httpClient: HttpClient, 
 		try {
 			const credentialBytes = fromBase64Url(rawCredential);
 			const issuerSigned: Map<string, unknown> = cborDecode(credentialBytes);
-			const [header, _, payload, sig] = issuerSigned.get('issuerAuth') as Array<Uint8Array>;
+			// mdl requires a namespace map. Adapt only its temporary display document.
+			if (!issuerSigned.has('nameSpaces')) issuerSigned.set('nameSpaces', new Map());
+			const [, , payload] = issuerSigned.get('issuerAuth') as Array<Uint8Array>;
 			const decodedIssuerAuthPayload: DataItem = cborDecode(payload);
 			const docType = decodedIssuerAuthPayload.data.get('docType');
 			const m = {
@@ -218,7 +203,7 @@ export function MsoMdocParser(args: { context: Context, httpClient: HttpClient, 
 
 		async parse({ rawCredential, credentialIssuer }) {
 
-			if (!canParseMsoMdoc(rawCredential)) {
+			if (typeof rawCredential !== "string" || !isMdoc(rawCredential)) {
 				return {
 					success: false,
 					error: CredentialParsingError.UnsupportedFormat,

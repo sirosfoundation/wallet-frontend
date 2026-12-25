@@ -96,6 +96,18 @@ describe('CredentialsContextProvider', () => {
 		expect(provided?.vcEntityList?.[0].instances).toHaveLength(2);
 	});
 
+	it('publishes the new per-copy usage even when batch totals stay unchanged', async () => {
+		const credentials = [credential(), credential({ instanceId: 1, credentialId: 101 })];
+		const updated = (id: number) => walletState({
+			credentials, presentations: [{ usedCredentialIds: [id], presentationTimestampSeconds: 1800000000 }],
+		});
+		const view = await renderAndSettle({ walletState: updated(100) });
+		const counts = () => provided?.vcEntityList?.[0].instances.map(copy => copy.sigCount);
+		expect(counts()).toEqual([1, 0]);
+		view.rerender(tree({ walletState: updated(101) }));
+		await waitFor(() => expect(counts()).toEqual([0, 1]));
+	});
+
 	it('drops credentials it cannot parse', async () => {
 		parse.mockResolvedValue({ success: false });
 		render(tree());

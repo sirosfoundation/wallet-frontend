@@ -1,59 +1,43 @@
-import { WscdManagerJs } from '@sirosfoundation/wscd-manager-wasm';
+import type { WscdManagerJs } from '@sirosfoundation/wscd-manager-wasm';
 
-/**
- * Display properties for credential UI in Android's credential selector
- */
 export interface CredentialDisplayProperties {
 	title: string;
-	subtitle?: string;
-	icon?: string;
+	titles?: Record<string, string>;
+	subtitles?: Record<string, string>;
+	claimLabels?: Record<string, Record<string, string>>;
+	subtitle: string | null;
 }
 
-/**
- * Claim info with value and localized labels
- */
-export type SdJwtClaim = {
-	path: string;
-	value: unknown;
-	display: Record<string, string>;
-};
-
-
-/**
- * SD-JWT credential entry for OpenId4VpRegistry
- */
-export interface SdJwtRegistryEntry {
-	format: 'sd-jwt';
-	id: string;
-	verifiableCredentialType: string;
-	claims: SdJwtClaim[];
-	display: CredentialDisplayProperties;
-}
-
-export type MdocField = {
-	namespace: string;
-	identifier: string;
-	value: unknown;
-	display: Record<string, string>;
-}
-
-/**
- * mDOC credential entry for OpenId4VpRegistry
- */
-export interface MdocRegistryEntry {
-	format: 'mdoc';
-	id: string;
-	docType: string;
-	fields: MdocField[];
-	display: CredentialDisplayProperties;
-}
-
-export type CredentialRegistryEntry = SdJwtRegistryEntry | MdocRegistryEntry;
+export type CredentialRegistryEntry = { id: string; credentialId?: string; shape: { systems: string[]; ordinary: boolean }; display: CredentialDisplayProperties } & (
+	| { format: 'sd-jwt'; verifiableCredentialType: string; ancestors?: string[] }
+	| { format: 'mdoc'; docType: string }
+);
 
 export interface NativeWrapper {
-	updateAllCredentials(credentials: string, callbackUrl?: string): void;
-	sendDcApiResponse(response: string, error?: string): void;
+	proximityStart?(options: { mode: 'peripheral' }): Promise<{ mdocUri: string }>;
+	proximityStop?(options: object): Promise<void>;
+	onProximityRequest?<K extends keyof ProximityRequests>(name: K, handler: (request: ProximityRequests[K]) => unknown): () => void;
+	updateAllCredentials?(credentials: string, callbackUrl?: string): void;
+	/** Legacy bridge detected to display an update prompt. Cannot bind a reply to a caller. */
+	sendDcApiResponse?(response: string, error?: string): void;
+	getDcApiLanguage?(): string;
+	getDcApiRequest?(requestId: string): string | null;
+	completeDcApiRequest?(requestId: string): void;
+	sendDcApiResponseForRequest?(requestId: string, response: string, error?: string): boolean;
 	isKeystoreOpen(): Promise<boolean>;
 	startScanPhysicalId?(facetecApiUrl?: string): void;
 	callWscd(method: keyof WscdManagerJs, ...args: unknown[]): Promise<unknown>;
+}
+
+interface ProximityRequests {
+	credentials: null;
+	readerTrust: { x5chain: string[] };
+	consent: {
+		docType: string;
+		requestedClaims: string[];
+		families: { credentialId: number }[];
+		readerTrust?: { trusted: boolean } | null;
+	};
+	sign: { credentialId: number; disclosedClaims: string[]; sessionTranscript: string };
+	complete: { success: boolean };
 }

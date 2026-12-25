@@ -48,6 +48,8 @@ export const CredentialReusePolicySchema = z.object({
 
 const commonSchema = z.object({
 	credential_metadata: z.object({
+		category: z.string().optional().catch(undefined),
+		transaction_data_types: z.unknown().optional(),
 		display: z.array(z.object({
 			name: z.string(),
 			description: z.string().optional(),

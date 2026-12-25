@@ -6,7 +6,6 @@ import type {
 	CredentialConfigurationSupported,
 	OpenidCredentialIssuerMetadata
 } from 'wallet-common';
-import type { TrustEvaluation } from './TrustTypes';
 
 /**
  * Parameters for starting or continuing an OID4VCI flow
@@ -22,29 +21,6 @@ export interface OID4VCIFlowParams {
 
 	/** OAuth redirect URI for authorization code flow */
 	redirectUri?: string;
-
-	// ===== Wallet attestation (OAuth-Client-Attestation, all transports) =====
-	// Transport-agnostic on purpose: WIA/PoP generation (WIA.ts) happens once
-	// in useOID4VCIFlow.ts regardless of which transport is active, and each
-	// transport implementation (WebSocket today, WMP later) just forwards
-	// these two values in its own wire format - see
-	// go-wallet-backend's engine.ClientAttestationProvider, whose doc comment
-	// already documents "WebSocket FlowStartMessage, WMP flow params, native
-	// SDK flow start" as equally valid sources for the exact same two values.
-
-	/** Wallet Instance Attestation JWT (oauth-client-attestation+jwt) */
-	clientAttestation?: string;
-
-	/** Per-request PoP JWT bound to the WIA's cnf key (oauth-client-attestation-pop+jwt) */
-	clientAttestationPoP?: string;
-
-	// ===== Continuation parameters =====
-
-	/** Holder binding information (sent after user consent) */
-	holderBinding?: OID4VCIHolderBinding;
-
-	/** Selected credential configuration ID */
-	credentialConfigurationId?: string;
 
 	// ===== Authorization code flow =====
 
@@ -62,14 +38,6 @@ export interface OID4VCIFlowParams {
 
 	/** Opaque backend-signed context saved before the redirect */
 	authorizationContext?: string;
-
-	// ===== Resumption context (for same-tab redirect flow) =====
-
-	/** Issuer identifier for resumption */
-	issuerIdentifier?: string;
-
-	/** Credential configuration ID for resumption */
-	configurationId?: string;
 
 	// ===== Pre-authorized code flow =====
 
@@ -101,16 +69,6 @@ export interface OID4VCIRenewalParams {
 }
 
 /**
- * Holder binding information for credential issuance
- */
-export interface OID4VCIHolderBinding {
-	/** Binding method */
-	method: 'dpop' | 'attestation' | 'jwt_key';
-	/** Public key in JWK format */
-	publicKeyJwk: JsonWebKey;
-}
-
-/**
  * OID4VCI §11 notification events the backend will forward to the issuer.
  */
 export type CredentialNotificationEvent = 'credential_accepted' | 'credential_failure';
@@ -126,9 +84,6 @@ export interface OID4VCIFlowResult {
 
 	/** Issuer metadata */
 	issuerMetadata?: OpenidCredentialIssuerMetadata;
-
-	/** Issuer information including trust evaluation result */
-	issuerInfo?: OID4VCIIssuerInfo;
 
 	/** Credential issuer identifier (URL) — always populated when credentials are returned */
 	credentialIssuerIdentifier?: string;
@@ -256,22 +211,6 @@ export interface OID4VCITxCode {
 	length?: number;
 	/** Description to show the user */
 	description?: string;
-}
-
-/**
- * Credential issuer information for display.
- *
- * Extends TrustEvaluation for trust fields (`trustedStatus`, `reason`, `metadata`)
- * which are populated by the backend after PDP evaluation and made available
- * for UI designers to render trust indicators (shields, badges, warnings, etc.).
- */
-export interface OID4VCIIssuerInfo extends TrustEvaluation {
-	/** Issuer identifier (URL). Optional — omitted if backend doesn't provide a valid identifier. */
-	identifier?: string;
-	/** Display name */
-	name?: string;
-	/** Logo URL */
-	logo?: string;
 }
 
 /**
