@@ -89,7 +89,10 @@ export async function generateMdocDeviceResponse(
 		'P-521': 'ES512',
 		'Ed25519': 'EdDSA'
 	};
-	const alg = algByCrv[deviceKeyJwk.crv as string] ?? 'ES256';
+	const alg = algByCrv[deviceKeyJwk.crv as string];
+	if (!alg) {
+		throw new Error(`Unsupported device key curve: ${deviceKeyJwk.crv}`);
+	}
 	const signingKey = CoseKey.fromJwk({ ...deviceKeyJwk, alg });
 
 

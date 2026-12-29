@@ -230,7 +230,11 @@ export class DCAPIRequest {
 		}
 
 		const header = decodeProtectedHeader(this.data.rawJwt);
-		const alg = header.alg ?? 'ES256';
+		const alg = header.alg;
+
+		if (!alg) {
+			throw new Error('JWT header must contain alg');
+		}
 
 		if (!SUPPORTED_ALGS.has(alg)) {
 			throw new Error(`Unsupported JWT algorithm: ${alg}`);
