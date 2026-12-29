@@ -379,7 +379,8 @@ export function useApi({
 	const setSession = useCallback(async (
 		userRecord: any,
 		credential: PublicKeyCredential | null,
-		authenticationType: 'signup' | 'login'
+		authenticationType: 'signup' | 'login',
+		signedUpWithSecurityKey = false
 	): Promise<void> => {
 		setSessionState({
 			uuid: userRecord.uuid,
@@ -389,7 +390,7 @@ export function useApi({
 			authenticationType,
 			showWelcome: authenticationType === 'signup',
 			showLabelSecurityKey: authenticationType === 'signup',
-			showSecondSecurityKey: false,
+			showSecondSecurityKey: signedUpWithSecurityKey,
 		});
 
 		await addItem('users', userRecord.uuid, userRecord);
@@ -737,6 +738,7 @@ export function useApi({
 							},
 							credential,
 							'signup',
+							webauthnHints.includes('security-key'),
 						);
 						return Ok.EMPTY;
 

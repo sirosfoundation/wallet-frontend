@@ -298,7 +298,7 @@ const Signup = () => {
 				</OIDCGateBoundary>
 			)}
 			<LabelSecurityKeyPrompt />
-			{showSecondSecurityKey && (
+			{showSecondSecurityKey && !showLabelSecurityKey && (
 				<SecondSecurityKeyPopup onDone={onSecondSecurityKeyDone} onInlineChange={setSecondKeyInline} />
 			)}
 		</AuthLayout>
