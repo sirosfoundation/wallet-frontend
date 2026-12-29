@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as cbor from 'cbor-x';
 import { base64url, calculateJwkThumbprint } from 'jose';
 import { cborDecode, cborEncode, DataItem } from '@auth0/mdl/lib/cbor';
@@ -459,6 +459,25 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 		expect(bytes.length).toBeGreaterThan(0);
 	});
 
+	it('refuses a device key on an unsupported curve without signing', async () => {
+		const fixture = await buildSignedMdocFixture({
+			kty: 'OKP',
+			crv: 'Ed448',
+			x: base64url.encode(new Uint8Array(57)),
+		});
+		const sign = vi.fn();
+
+		await expect(
+			generateMdocDeviceResponse(
+				fixture.credential,
+				[[NAMESPACE, 'family_name']],
+				await oid4vpTranscript(),
+				sign,
+			),
+		).rejects.toThrow('Unsupported device key curve: Ed448');
+		expect(sign).not.toHaveBeenCalled();
+	});
+
 	function oid4vpTranscript() {
 		return buildOid4vpSessionTranscript({
 			clientId: 'x509_san_dns:verifier.example.com',
@@ -473,7 +492,9 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 	 * device public-key JWK it commits to. The device JWK is returned with `alg`
 	 * stripped so the response path must supply it.
 	 */
-	async function buildSignedMdocFixture(): Promise<{
+	async function buildSignedMdocFixture(
+		deviceKeyJwk?: Record<string, unknown>,
+	): Promise<{
 		credential: string;
 		deviceJwk: Record<string, unknown>;
 	}> {
@@ -484,10 +505,10 @@ describe('generateMdocDeviceResponse (real @owf/mdoc integration)', () => {
 			'jwk',
 			issuerKeys.privateKey,
 		)) as Record<string, unknown>;
-		const devicePubJwk = (await crypto.subtle.exportKey(
+		const devicePubJwk = deviceKeyJwk ?? ((await crypto.subtle.exportKey(
 			'jwk',
 			deviceKeys.publicKey,
-		)) as Record<string, unknown>;
+		)) as Record<string, unknown>);
 		delete devicePubJwk.alg;
 
 		const cert = await X509CertificateGenerator.createSelfSigned({

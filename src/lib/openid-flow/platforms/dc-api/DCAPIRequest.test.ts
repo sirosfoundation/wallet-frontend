@@ -384,6 +384,25 @@ describe('DCAPIRequest', () => {
 
 			await expect(request.verifySignature()).rejects.toThrow('Unsupported JWT algorithm: none');
 		});
+
+		it('throws when the JWT header has no alg', async () => {
+			const header = btoa(JSON.stringify({ typ: 'oauth-authz-req+jwt', kid: 'test' }));
+			const payload = btoa(
+				JSON.stringify({
+					nonce: 'test-nonce',
+					dcql_query: validDcqlQuery,
+					client_id: 'https://verifier.example.com',
+					expected_origins: ['https://verifier.example.com'],
+				}),
+			);
+
+			const url = new URL('https://wallet.example.com/dc');
+			url.searchParams.set('request', `${header}.${payload}.`);
+
+			const request = new DCAPIRequest(url);
+
+			await expect(request.verifySignature()).rejects.toThrow('JWT header must contain alg');
+		});
 	});
 
 	describe('getters', () => {
