@@ -29,7 +29,6 @@ type SessionState = {
 	webauthnCredentialCredentialId: string,
 	authenticationType: 'signup' | 'login',
 	showWelcome: boolean,
-	showLabelSecurityKey: boolean,
 	showSecondSecurityKey: boolean,
 }
 
@@ -102,7 +101,6 @@ export interface BackendApi {
 	updatePrivateDataEtag(resp: AxiosResponse): AxiosResponse,
 
 	updateShowWelcome(showWelcome: boolean): void,
-	updateShowLabelSecurityKey(show: boolean): void,
 	updateShowSecondSecurityKey(show: boolean): void,
 
 	addEventListener(type: ApiEventType, listener: EventListener, options?: boolean | AddEventListenerOptions): void,
@@ -350,15 +348,6 @@ export function useApi({
 		}
 	}, [sessionState, setSessionState]);
 
-	const updateShowLabelSecurityKey = useCallback((show: boolean): void => {
-		if (sessionState) {
-			setSessionState((prevState) => ({
-				...prevState,
-				showLabelSecurityKey: show,
-			}));
-		}
-	}, [sessionState, setSessionState]);
-
 	const updateShowSecondSecurityKey = useCallback((show: boolean): void => {
 		if (sessionState) {
 			setSessionState((prevState) => ({
@@ -389,7 +378,6 @@ export function useApi({
 			webauthnCredentialCredentialId: credential?.id,
 			authenticationType,
 			showWelcome: authenticationType === 'signup',
-			showLabelSecurityKey: authenticationType === 'signup',
 			showSecondSecurityKey: signedUpWithSecurityKey,
 		});
 
@@ -808,7 +796,6 @@ export function useApi({
 		post,
 
 		updateShowWelcome,
-		updateShowLabelSecurityKey,
 		updateShowSecondSecurityKey,
 
 		getSession,
@@ -837,7 +824,6 @@ export function useApi({
 		post,
 
 		updateShowWelcome,
-		updateShowLabelSecurityKey,
 		updateShowSecondSecurityKey,
 
 		getSession,

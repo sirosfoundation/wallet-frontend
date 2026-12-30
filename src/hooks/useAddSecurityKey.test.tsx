@@ -123,20 +123,6 @@ describe('useAddSecurityKey', () => {
 		expect(result.current.isActive).toBe(false);
 	});
 
-	it('asks for the label after the PRF step', async () => {
-		const { post, keystore, begin, finish } = setup();
-		await begin();
-		const getLabel = vi.fn(async () => {
-			expect(keystore.addPrf).toHaveBeenCalled();
-			return 'Backup key';
-		});
-
-		expect(await finish(getLabel)).toBe(true);
-		expect(getLabel).toHaveBeenCalledOnce();
-		expect(post).toHaveBeenCalledWith('/user/session/webauthn/register-finish',
-			expect.objectContaining({ nickname: 'Backup key' }));
-	});
-
 	it('does not register the key when the PRF step fails', async () => {
 		const { result, post, keystore, keystoreCommit, begin, finish } = setup();
 		keystore.addPrf.mockRejectedValue(new Error('prf failed'));

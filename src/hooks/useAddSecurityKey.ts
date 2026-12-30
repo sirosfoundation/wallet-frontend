@@ -72,7 +72,7 @@ export function useAddSecurityKey() {
 		}
 	}, [api]);
 
-	const finish = useCallback(async (nickname: string | (() => Promise<string>)): Promise<boolean> => {
+	const finish = useCallback(async (nickname: string): Promise<boolean> => {
 		if (!beginData || !pendingCredential) {
 			logger.error('Invalid state:', beginData, pendingCredential);
 			return false;
@@ -82,12 +82,11 @@ export function useAddSecurityKey() {
 				pendingCredential,
 				promptForPrfRetry,
 			);
-			const label = typeof nickname === 'function' ? await nickname() : nickname;
 			setIsSubmitting(true);
 			const response = pendingCredential.response as AuthenticatorAttestationResponse;
 			api.updatePrivateDataEtag(await api.post('/user/session/webauthn/register-finish', {
 				challengeId: beginData.challengeId,
-				nickname: label,
+				nickname,
 				credential: {
 					type: pendingCredential.type,
 					id: pendingCredential.id,

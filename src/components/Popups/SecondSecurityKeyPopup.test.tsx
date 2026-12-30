@@ -79,24 +79,13 @@ describe('SecondSecurityKeyPopup', () => {
 		expect(addKey.resolvePrfRetryPrompt).toHaveBeenCalledWith(true);
 	});
 
-	it.each([
-		['Confirm', 'Backup key'],
-		['Skip', ''],
-	])('asks for the label after PRF and finishes on %s', async (button, expectedLabel) => {
-		let label: string | undefined;
+	it('finishes without a label after the PRF step', async () => {
 		addKey.beginData = {};
 		addKey.pendingCredential = {};
-		addKey.finish = vi.fn(async (getLabel: () => Promise<string>) => {
-			label = await getLabel();
-			return true;
-		});
+		addKey.finish = vi.fn().mockResolvedValue(true);
 		const { onDone } = renderPopup();
 
-		fireEvent.change(await screen.findByPlaceholderText('Enter label'), { target: { value: '  Backup key  ' } });
-		fireEvent.click(screen.getByRole('button', { name: button }));
-
 		await waitFor(() => expect(onDone).toHaveBeenCalled());
-		expect(label).toBe(expectedLabel);
-		expect(addKey.finish).toHaveBeenCalledOnce();
+		expect(addKey.finish).toHaveBeenCalledWith('');
 	});
 });

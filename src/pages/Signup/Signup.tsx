@@ -22,7 +22,6 @@ import Button from '@/components/Buttons/Button';
 import TenantSelector from '@/components/TenantSelector/TenantSelector';
 import PolicyLinks from '@/components/Shared/PolicyLinks';
 import PasskeyInfoPopup from '@/components/Popups/PasskeyInfoPopup';
-import LabelSecurityKeyPrompt from '@/pages/Signup/LabelSecurityKeyPrompt';
 import SecondSecurityKeyPopup from '@/components/Popups/SecondSecurityKeyPopup';
 
 const FormInputRow = ({
@@ -97,17 +96,14 @@ const Signup = () => {
 	const inviteCode = new URLSearchParams(location.search).get('invite') || undefined;
 
 	const session = api.getSession();
-	let showLabelSecurityKey: boolean;
 	let showSecondSecurityKey: boolean;
 
 	if (session) {
-		showLabelSecurityKey = session.showLabelSecurityKey;
 		showSecondSecurityKey = session.showSecondSecurityKey;
 	} else {
-		showLabelSecurityKey = false;
 		showSecondSecurityKey = false;
 	}
-	useRedirectWhenLoggedIn(false, showLabelSecurityKey || showSecondSecurityKey);
+	useRedirectWhenLoggedIn(false, showSecondSecurityKey);
 
 	const onSecondSecurityKeyDone = useCallback(() =>
 		api.updateShowSecondSecurityKey(false),
@@ -297,8 +293,7 @@ const Signup = () => {
 					</form>
 				</OIDCGateBoundary>
 			)}
-			<LabelSecurityKeyPrompt />
-			{showSecondSecurityKey && !showLabelSecurityKey && (
+			{showSecondSecurityKey && (
 				<SecondSecurityKeyPopup onDone={onSecondSecurityKeyDone} onInlineChange={setSecondKeyInline} />
 			)}
 		</AuthLayout>
